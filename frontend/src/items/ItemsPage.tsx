@@ -1,6 +1,7 @@
 /* Module Hàng hoá (MOD-01 #5, brd.md 4.30 ITM-01..22) — wireframe duyệt 2026-10-08: docs/wireframes/hang-hoa.html.
    Tab Sản phẩm: bảng toàn chiều rộng sửa tại chỗ (ITM-01/13/16), xem nhanh (ITM-15), thao tác hàng loạt (ITM-11), hồ sơ trang riêng (ItemEditor).
    Các tab khác ở ItemTabs.tsx. Dữ liệu = kho hàng dùng chung với POS (sửa ở đây POS thấy ngay). */
+import { useGrow } from '../ui/grow';
 import { mainImg, Pic } from './Gallery';
 import { Check, Info, Menu, Pencil, Plus, ShoppingCart, Tag, X } from 'lucide-react';
 import { ccPct, cf } from '../lib/cc';
@@ -10,7 +11,7 @@ import { customers, pinned, products, store } from '../data/mock';
 import { lowToNeed } from '../lib/pur';
 import {
   applyCh, bgNew, bkNew, bkRows, brands, catItems, chErrors, chKey, cmOf, def, effWar, flab, flagsOf, GR, grK, gpTxt, HH, inherit, laiTxt, lastOf, leafItems, lowKs, lowOf, lowV,
-  noCost, P, pathOf, temAll, temOf, pGroups, sortBy, SRT, gdTxt, dmyOf, type Srt, priceTxt, REASONS, ROLES, skuE, spList, pText, ST, stMatch, stockSum, toCd, vHits, vkeys, vnE, vonTxt, allLines, szAll, type Bg, type Bk, type Ch, type Filt, } from '../lib/items';
+  noCost, P, pathOf, temAll, temOf, pGroups, sortBy, SRT, gdTxt, dmyOf, type Srt, priceTxt, REASONS, ROLES, skuE, spList, pText, ST, stMatch, cbParts, stockSum, toCd, vHits, vkeys, vnE, vonTxt, allLines, szAll, type Bg, type Bk, type Ch, type Filt, } from '../lib/items';
 import { canMake, costOf, fmt, GM, r100, tierN } from '../lib/pricing';
 import { ComboBox, PackBox, CbIn } from './ComboBox';
 import { SvcBox } from './SvcBox';
@@ -103,6 +104,7 @@ export function ItemsPage() {
   const list0 = tab === 'sp' ? sortBy(spList(q, f).filter((p) => !p.svc), srt) : [] /* DV-12C1: dịch vụ ở tab riêng */, sz1 = (p: Product) => szAll(p).find((v) => v?.length) ?? null;
   const list = szs ? [...list0].sort((a, b) => szSort(sz1(a), sz1(b), szs)) : list0;
   const ids = list.map((p) => p.id), cur = ids.includes(sel) ? sel : ids[0] ?? '';
+  const cbs = cbParts(); /* PERF-1: số đếm chip lọc */
   const picked = Object.keys(pick).filter((id) => pick[id] && P(id));
   const gdOn = !!cols.gd || srt === 'gia' || f.st === 'gia', ngN = tab === 'sp' && q.trim() && f.st === 'all' ? spList(q, { ...f, st: 'ngung' }).length : 0;
   /* HH-9C1: Sắp hết → Cần mua (mọi vai trò, như ghi Cần mua ở Kiểm kho) */
@@ -297,7 +299,7 @@ export function ItemsPage() {
               </fieldset>
               <button className="btn sm ghost" id="sel-x" onClick={() => { setPick({}); if (phone) { setPickOn(false); setTimeout(() => document.getElementById('b-pick')?.focus(), 30); } }}>Bỏ chọn</button>
             </div> : <span className="flex flex-wrap items-center" role="group" aria-label="Lọc trạng thái" data-testid="sp-st">
-              {STF.map(([k, n], i) => { const c = products.filter((p) => stMatch(p, k, f.gm)).length; return <Fragment key={k}>{i > 0 && <span className="text-muted text-[11px] px-0.5" aria-hidden>·</span>}
+              {STF.map(([k, n], i) => { const c = products.filter((p) => stMatch(p, k, f.gm, cbs)).length; return <Fragment key={k}>{i > 0 && <span className="text-muted text-[11px] px-0.5" aria-hidden>·</span>}
                 <button aria-pressed={f.st === k} className={`px-1.5 h-8 touch-44 text-[12.5px] border-b-2 cursor-pointer ${f.st === k ? 'border-primary text-soft-ink font-bold' : 'border-transparent text-muted hover:text-fg'}`} onClick={() => { setF({ ...f, st: k }); setPick({}); }}>{n}{c > 0 && <b className="ml-1 text-fg">{c}</b>}</button></Fragment>; })}
               {f.st === 'gia' && <select id="f-gm" aria-label="Giá chưa đổi quá" className="fld !h-8 !w-auto !py-0 ml-1.5" value={f.gm ?? 6} onChange={(e) => setF({ ...f, gm: +e.target.value })}>{[3, 6, 12].map((m) => <option key={m} value={m}>quá {m} tháng</option>)}</select>}
               {f.st === 'tem' && temAll().length > 0 && <button className="btn sm ml-1.5" data-testid="tem-all" onClick={() => setTem({ rows: temAll(), kind: 'ke' })}><Tag size={14} />In tem kệ cho tất cả ({temAll().length})</button>}
@@ -380,6 +382,7 @@ function SpTable({ al, gdOn, mode, onSkip, onPromote, szs, onSzs, q, list, cols,
   const on = (k: string) => !!cols[k];
   const cs = ['nm', 'cat', 'base', ...(gdOn ? ['gd'] : []), ...GR().map((g) => 'g:' + g).filter(on), ...['von', 'lai'].filter(on), 'stock', ...(mode === 'tam' ? ['sold'] : []), ...['min', 'ke', 'kt', 'bh', 'brand', 'line', 'no', 'bar', 'unit', 'lnho'].filter(on), 'act'];
   const allOn = list.length > 0 && list.every((p) => pick[p.id]);
+  const grow = useGrow(list.length, `${q}|${list.length}|${list[0]?.id}`, list.findIndex((p) => p.id === cur)); /* PERF-1 */
   const esc = () => { if (qv) setQv(null); else search(); };
   const vonCell = (p: Product, k: string | null) => {
     const cd = cmOf(p) === 'cd';
@@ -454,11 +457,12 @@ function SpTable({ al, gdOn, mode, onSkip, onPromote, szs, onSzs, q, list, cols,
           ? <th key={c}><span className="nmr"><input type="checkbox" aria-label="Chọn tất cả trong danh sách" checked={allOn} onChange={(e) => setPick(Object.fromEntries(list.map((p) => [p.id, e.target.checked])))} /> Hàng <span className="text-muted font-normal">(tên sửa tại chỗ)</span></span></th>
           : <th key={c} className={NR.has(c) || c.startsWith('g:') ? 'nr' : ''} title={c === 'bh' ? 'Bảo hành: gõ 12 (tháng) · 7n (ngày) · 1 năm · k = không · trống = theo nhóm' : c === 'lai' ? '(giá lẻ − vốn) ÷ vốn' : undefined}>{c === 'kt' ? <button className="btn sm ghost !h-6 !px-1" id="sort-sz" aria-label={'Sắp xếp theo kích thước' + (szs ? (szs === 1 ? ', đang tăng dần' : ', đang giảm dần') : '')} title="Sắp xếp theo số thứ nhất rồi thứ hai…; chưa có kích thước luôn cuối" onClick={onSzs}>Kích thước {szs === 1 ? '↑' : szs === -1 ? '↓' : '↕'}</button> : CHD[c] ?? 'Giá ' + c.slice(2)}{c === 'kt' && <span className="font-normal text-muted"> (không in)</span>}{c === 'stock' && <Pencil className="inline size-3 ml-0.5" aria-label="sửa được" />}</th>)}</tr></thead>
         <tbody>
-          {list.map((p) => { const a = td(p); return <Fragment key={p.id}>
+          {list.slice(0, grow.n).map((p) => { const a = td(p); return <Fragment key={p.id}>
             <tr data-id={p.id} className={p.id === cur ? 'on' : ''}>{cs.map((c) => <Fragment key={c}>{a[c]}</Fragment>)}</tr>
             {p.variants && (exp[p.id] ? vkeys(p) : vHits(q, p) ?? []).map((k) => { const b = vtd(p, k); return <tr key={k} className="vc" data-id={p.id} data-vid={k}>{cs.map((c) => <Fragment key={c}>{b[c] ?? <td />}</Fragment>)}</tr>; })}
             {qv === p.id && <tr className="qv" data-testid="qv"><td colSpan={cs.length}><QuickView p={p} onOpen={onOpen} onClose={() => setQv(null)} /></td></tr>}
           </Fragment>; })}
+          {grow.more && <tr><td colSpan={cs.length}><button ref={grow.ref} className="btn ghost w-full" data-testid="grow-more" onClick={grow.add}>Xem thêm · còn {grow.left} hàng</button></td></tr>}
           {!list.length && <tr><td colSpan={cs.length}><div className="py-8 text-center text-muted">Không có hàng nào</div></td></tr>}
         </tbody>
       </table>

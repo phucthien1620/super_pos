@@ -268,8 +268,15 @@ export const hist0: Invoice[] = [
   { no: '25100609', day: 0, time: '08:40', cid: 'c1', name: 'Anh Tùng – thợ điện', group: 'Thợ', by: 'Lan', pay: 'Tiền mặt 150.000 · Ghi nợ 87.500', lines: [{ pid: 'ong', vid: '21-1.6', unit: 'cây', qty: 5, total: 180500 }, { pid: 'co', vid: null, unit: 'cái', qty: 20, total: 57000 }] },
 ];
 
+/* PERF-1: số phiên bản danh mục — tăng khi hàng được sửa / nhận từ máy chủ (lib/sync.ts); bộ nhớ đệm chuỗi tìm (POS) theo số này */
+let ver = 0;
+export const catVer = () => ver, bumpCat = () => { ver++; };
+/* PERF-1: chỉ mục mã → vị trí (20.000 mã: find từng lần quá chậm). Mảng products bị sửa tại chỗ (thêm / xoá / thay) → kiểm lại vị trí, lệch thì lập lại */
+let IX = new Map<string, number>();
 export const byId = (id: string): Product => {
-  const p = products.find((x) => x.id === id);
+  let i = IX.get(id);
+  if (i === undefined || products[i]?.id !== id) { IX = new Map(products.map((x, j) => [x.id, j])); i = IX.get(id); }
+  const p = i === undefined ? undefined : products[i];
   if (!p) throw new Error('Không có hàng ' + id);
   return p;
 };

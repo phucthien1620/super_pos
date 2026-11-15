@@ -4,7 +4,7 @@
    Tồn không đi đường này: sửa tồn ở Hàng hoá là phiếu điều chỉnh (items.adjStock → POST inventory/adjust).
    Bước 7a: khách (sửa hồ sơ / ghi chú / địa chỉ nhớ → PUT như hàng), hoá đơn, trả hàng, thu nợ ở máy chủ.
    Bước 7b: NCC, phiếu nhập, đơn mua, trả nợ / trả hàng NCC, Cần mua, báo giá NCC ở máy chủ (pur.ts tính để hiện; máy chủ tính lại vốn, tồn). */
-import { attrDefs, cats, cmpSets, customers, links, pinned, products, reprint, shop, store, svcp, zones } from '../data/mock';
+import { attrDefs, bumpCat, cats, cmpSets, customers, links, pinned, products, reprint, shop, store, svcp, zones } from '../data/mock';
 import type { AttrDef, CashDoc, Category, Customer, Invoice, PinnedSet, Product } from './types';
 import { api, ApiErr, MOCK } from './api';
 import { cmOf, HH, onAdj } from './items';
@@ -26,6 +26,7 @@ let toast: (m: string) => void = () => {};
 let busy: Promise<void> = Promise.resolve();
 
 export function hydrate(c: Catalog, name: string, onToast: (m: string) => void) {
+  bumpCat(); /* PERF-1 */
   toast = onToast;
   store.user = name;
   products.splice(0, products.length, ...c.products);
@@ -109,9 +110,11 @@ export type PurSrv = Pick<PurState, 'sup' | 'rc' | 'po' | 'need' | 'open' | 'cre
 /* hàng sau phiếu nhập / trả NCC (vốn, tồn, cách tính vốn) + giá nhập gần nhất (M6): máy chủ là gốc, cập nhật kho dùng chung, không coi là sửa */
 /* BH-4: thêm / cập nhật hàng máy chủ vừa tạo (mã hàng tạm mua ngoài) vào danh mục đang mở */
 export function prodPut(ps: Product[] = []) {
+  bumpCat(); /* PERF-1 */
   for (const s of ps) { const p = products.find((y) => y.id === s.id); if (p) Object.assign(p, s); else products.push(s); snap.set(s.id, { k: key(s), p: structuredClone(s) }); } /* đã có trên máy chủ: không gửi tạo lại */
 }
 export function prodApply(ps: Product[] = [], last: LastBuy = {}) {
+  bumpCat(); /* PERF-1 */
   const at = new Date().toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit' }), seen = new Set<string>();
   for (const s of ps) {
     const p = products.find((y) => y.id === s.id);
@@ -131,6 +134,7 @@ export function prodApply(ps: Product[] = [], last: LastBuy = {}) {
 }
 /* Hồ sơ v3 · GĐ4: hàng máy chủ trả về sau rã / tách / chuyển loại → thay / thêm vào kho hàng dùng chung, không coi là sửa cần gửi lại */
 export function srvProducts(ps: Product[]) {
+  bumpCat(); /* PERF-1 */
   for (const s of ps) {
     const p = products.find((y) => y.id === s.id);
     if (p) { /* lần nhập gần nhất / NCC / ngày vốn: máy chủ gửi ô mẫu trống (số thật đến từ lastBuy khi tải) → không để bản cập nhật tự động xoá mất */
@@ -144,6 +148,7 @@ export async function srvPost<T>(path: string, body: unknown): Promise<T> { awai
 export async function srvGet<T>(path: string): Promise<T> { return api.get<T>(path); }
 /* In tem: thay hàng trên máy bằng bản máy chủ mới nhất (giá máy khác vừa đổi), không coi là sửa cần gửi lại */
 export async function fresh(ids: string[]) {
+  bumpCat(); /* PERF-1 */
   if (MOCK || !ids.length) return;
   await busy;
   for (const s of await api.get<Product[]>('catalog/products?ids=' + ids.map(encodeURIComponent).join(','))) {
@@ -179,7 +184,10 @@ export function push() {
       if (v === sSet[k]) continue;
       try { await api.put('catalog/settings/' + k, SET[k]()); sSet[k] = v; } catch (e) { fail('cấu hình', e); }
     }
-    for (const c of customers) {
+    let n = 0; /* PERF-1: dò thay đổi từng đợt 300 mục rồi nhường máy (20.000 mã dò một mạch = máy quầy khựng sau mỗi phím / cú bấm) */
+    const breathe = () => (++n % 300 ? undefined : new Promise((r) => setTimeout(r)));
+    for (const c of [...customers]) {
+      await breathe();
       const o = csnap.get(c.id), k = ckey(c);
       if (o?.k === k || c.id === 'walk') continue;
       try {
@@ -189,9 +197,11 @@ export function push() {
         fail('khách ' + c.name, e);
       }
     }
-    for (const p of products) {
+    for (const p of [...products]) {
+      await breathe();
       const o = snap.get(p.id), k = key(p);
       if (o?.k === k) continue;
+      bumpCat(); /* PERF-1: hàng đổi → chuỗi tìm POS dựng lại */
       try {
         const saved = await (o ? api.put<Product>('catalog/products/' + encodeURIComponent(p.id), p) : api.post<Product>('catalog/products', p));
         /* máy chủ là gốc: nhận lại trạng thái (nhân viên tạo hàng → chờ duyệt), giữ tồn đang hiện */

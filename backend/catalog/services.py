@@ -16,7 +16,7 @@ from core.models import audit, next_no
 from . import bars as bars_
 from . import khung, size
 from .codes import code_clash
-from .models import Category, CostLog, PriceLog, Product, Setting, StockDoc, StockMove, Variant
+from .models import Barcode, Category, CostLog, PriceLog, Product, Setting, StockDoc, StockMove, Variant
 
 # Thanh toán · QR: ngân hàng nhận chuyển khoản → mã BIN Napas (VietQR). Giao diện giữ cùng bảng (frontend/src/lib/vietqr.ts)
 BANKS = {'Vietcombank': '970436', 'VietinBank': '970415', 'BIDV': '970418', 'Agribank': '970405', 'Techcombank': '970407',
@@ -247,7 +247,7 @@ def _no_cv(attrs):
 
 def to_front(p: Product, mgr: bool, sm: dict, cc=None, ex=None):
     """Một hàng theo dạng frontend. Nhân viên ngoài (mgr=False) không nhận vốn (rules/security.md: backend lọc trường)."""
-    vs = [v for v in p.vars.all() if not v.gone]  # loại đã tách ra hàng riêng: giữ trong sổ kho, không hiện
+    vs = [v for v in (p._vs if hasattr(p, '_vs') else p.vars.all()) if not v.gone]  # loại đã tách ra hàng riêng: giữ trong sổ kho, không hiện
     bs, head = bars_.front(p)
     o = {
         'id': p.id, 'code': p.code, 'no': p.no or '', 'name': p.name, 'alias': p.alias, 'spec': p.spec, 'cat': p.cat_id, 'barcode': head, 'bars': bs,
@@ -332,8 +332,16 @@ def catalog(user):
     if getattr(settings, 'SEED_SVC', True):
         free_svc()
     sm = stock_map()
-    # ponytail: gửi cả danh mục một lần (POS tìm tức thì ở máy); phân trang khi > ~10.000 mã
-    ps = Product.objects.prefetch_related('vars', 'bars').order_by('code')
+    # gửi cả danh mục một lần (POS tìm tức thì ở máy). PERF-1: loại + mã vạch lấy 2 truy vấn rồi gom theo hàng
+    # (prefetch_related + .all() từng hàng tốn ~4 s / 20.000 mã); máy quầy vẽ dần nên 20.000 mã vẫn mượt
+    ps = list(Product.objects.order_by('code'))
+    vm, bm = {}, {}
+    for v in Variant.objects.order_by('id'):
+        vm.setdefault(v.product_id, []).append(v)
+    for b in Barcode.objects.order_by('id'):
+        bm.setdefault(b.product_id, []).append(b)
+    for p in ps:
+        p._vs, p._bs = vm.get(p.id, []), bm.get(p.id, [])
     ex = hh6_ex(user.mgr)
     shop = dict(setting('shop'))
     cc = shop.get('cc') if not user.mgr else None

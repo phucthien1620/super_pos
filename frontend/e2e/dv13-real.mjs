@@ -9,7 +9,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fail++;
 const { call } = await asUser('Chủ'), lan = (await asUser('Lan')).call;
 const T = Date.now() % 100000;
 const keo = (await call('GET', 'catalog')).products.find((p) => p.id === 'keo');
-await call('PUT', 'catalog/products/keo', { ...keo, warranty: '6 tháng', warrantyOwn: true });
+await call('PUT', 'catalog/products/keo', { ...keo, base: 24000, costMode: 'cd', costFix: 15000, warranty: '6 tháng', warrantyOwn: true } /* bộ khác có thể đã đổi giá / vốn keo */);
 await call('POST', 'inventory/adjust', { why: 'Kiểm kê', lines: [{ pid: 'bang', v: 50 }] });
 const stk = async (id) => (await call('GET', 'catalog')).products.find((p) => p.id === id).stock;
 const br = await chromium.launch(), errs = [];

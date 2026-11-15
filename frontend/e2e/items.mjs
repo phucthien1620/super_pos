@@ -29,7 +29,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
   await pg.click('[aria-label="Mở menu chức năng"]'); await w(250);
   await pg.getByRole('button', { name: 'Hàng hoá', exact: true }).click(); await w(200);
   ok((await pg.evaluate(() => location.hash)) === '#/hang-hoa' && await pg.locator('#sp-t').isVisible(), 'menu Hàng hoá → #/hang-hoa, bảng Sản phẩm');
-  ok((await pg.locator('[role=tablist] [role=tab]').count()) === 5 && !(await pg.locator('.sp2').count()), '5 tab; Sản phẩm là bảng toàn rộng (không chia đôi)');
+  ok((await pg.locator('[role=tablist] [role=tab]').count()) === 7 && !(await pg.locator('.sp2').count()), '7 tab; Sản phẩm là bảng toàn rộng (không chia đôi)');
   ok((await pg.locator('#sp-t tbody tr').first().getAttribute('data-id')) === 'p-cho1', 'hàng chờ duyệt (nhân viên tạo tại POS) lên đầu');
 
   /* ---------- tìm + ô chọn gõ tìm (UX-06) ---------- */

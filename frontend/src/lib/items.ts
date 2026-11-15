@@ -6,7 +6,7 @@ import { cf, ccPct } from './cc';
 import { codeOf, codeSugs, normVal } from './codes';
 import { barsOf, codeHit, noOf } from './bars';
 import { baseOf, costOf, fmt, GM, isNa, r100, r3, skuOf } from './pricing';
-import { match, norm, tokens } from './search';
+import { match, norm, tokens, viCmp } from './search';
 import type { AttrDef, Category, Product, Role } from './types';
 import { vparts } from './variant';
 import { sameWar } from './war';
@@ -18,7 +18,7 @@ export const ST = { ban: 'Đang bán', cho: 'Chờ duyệt', ngung: 'Ngừng bá
 export type St = keyof typeof ST;
 export const UNITS = ['cái', 'con', 'cây', 'bịch', 'hộp', 'thùng', 'bó', 'cuộn', 'mét', 'kg', 'lon', 'bộ', 'tấm', 'lít', 'gói', 'vỉ', 'chục'];
 export const uniq = <T,>(a: T[]) => [...new Set(a)];
-export const nat = (a: string[]) => [...a].sort((x, y) => x.localeCompare(y, 'vi', { numeric: true }));
+export const nat = (a: string[]) => [...a].sort(viCmp);
 export const money = (v: string) => +String(v).replace(/\D/g, '') || 0;
 const clone = <T,>(x: T): T => structuredClone(x);
 
@@ -42,7 +42,7 @@ export const defOf = (a: { key?: string; label: string; pre?: string; values: st
 /* ---------- loại (VAR-08): loại có thật = khoá trong variants.stock ---------- */
 export const vsort = (ks: string[]) => [...ks].sort((a, b) => {
   const x = vparts(a), y = vparts(b);
-  for (let i = 0; i < x.length; i++) { const c = String(x[i]).localeCompare(String(y[i]), 'vi', { numeric: true }); if (c) return c; }
+  for (let i = 0; i < x.length; i++) { const c = viCmp(String(x[i]), String(y[i])); if (c) return c; }
   return 0;
 });
 export const vkeys = (p: Product) => vsort(Object.keys(p.variants?.stock ?? {}));
@@ -204,11 +204,13 @@ export function sortBy(l: Product[], s: Srt) {
   const k = s === 'gia' ? (p: Product) => tOf(p.pAt) : s === 'nhap' ? (p: Product) => -tOf(p.inAt) : (p: Product) => -(tOf(p.made) || +(p.no ?? '').replace(/\D/g, '') || 0);
   return [...l].sort((a, b) => { const x = k(a), y = k(b); return Number.isNaN(x) ? (Number.isNaN(y) ? 0 : 1) : Number.isNaN(y) ? -1 : x - y; });
 }
-export function stMatch(p: Product, st: Filt['st'], gm = 6) {
+/* PERF-1: mã hàng là thành phần combo — lập một lần cho cả lượt lọc (trước: mỗi hàng quét lại cả danh mục, 20.000 mã = 400 triệu lần) */
+export const cbParts = () => new Set(products.flatMap((b) => b.cb?.items.map((k) => k.pid) ?? []));
+export function stMatch(p: Product, st: Filt['st'], gm = 6, cbs?: Set<string>) {
   if (p.svc) return false; /* DV-12C1: dịch vụ ở tab riêng → không vào danh sách / số đếm chip Sản phẩm (L3) */
   return st === 'all' ? p.st !== 'luu' && p.st !== 'tam' && p.st !== 'ngung' /* BH-4: mã tạm ở lọc riêng · HH-6: Đang bán = đang bán + chờ duyệt */
     : st === 'gia' ? (p.st === 'ban' || p.st === 'cho') && !p.svc && ((daysAgo(p.pAt) ?? 1e9) > gm * 30.4) : st === 'nopos' ? !!p.nopos && p.st !== 'luu'
-    : st === 'cb' ? !!p.cb && p.st !== 'luu' : st === 'incb' ? !p.cb && p.st !== 'luu' && products.some((b) => b.cb?.items.some((k) => k.pid === p.id)) /* HH-5a */
+    : st === 'cb' ? !!p.cb && p.st !== 'luu' : st === 'incb' ? !p.cb && p.st !== 'luu' && (cbs ?? cbParts()).has(p.id) /* HH-5a */
     : st === 'low' ? lowOf(p) : st === 'tem' ? temOf(p) : st === 'nocost' ? noCost(p) : st === 'noprice' ? noPrice(p) && p.st !== 'luu' : p.st === st;
 }
 /* H7 / H8: Mã số + mã vạch tìm riêng (bars.codeHit, vHits: đủ mã của loại) */
@@ -233,14 +235,15 @@ export function vHits(q: string, p: Product) {
 }
 export function spList(q: string, f: Filt) {
   const sq = splitQ(q); /* ô tìm hiểu cả mẫu kích thước (30x62, >=30x<70) như POS */
-  const l = products.filter((p) => stMatch(p, f.st, f.gm) && (!f.cat || branch(catOf(f.cat)!.c).includes(p.cat)) && (!f.brand || p.brand === f.brand) && (!f.line || p.line === f.line) && (!f.ke || (p.shelf ?? '') === f.ke) && (!f.av || avHas(p, f.av))
+  const cbs = f.st === 'incb' ? cbParts() : undefined;
+  const l = products.filter((p) => stMatch(p, f.st, f.gm, cbs) && (!f.cat || branch(catOf(f.cat)!.c).includes(p.cat)) && (!f.brand || p.brand === f.brand) && (!f.line || p.line === f.line) && (!f.ke || (p.shelf ?? '') === f.ke) && (!f.av || avHas(p, f.av))
     && (!f.sz?.some(Boolean) || szAll(p).some((v) => szOk(v, f.sz!))) && (!f.szNo || szNoP(p)) && (!f.szRv || szRvP(p))
     && (sq.sz.length ? (!sq.text || match(sq.text, pText(p))) && szAll(p).some((v) => szHit(v, sq.sz, () => pText(p))) : match(q, pText(p)) || codeHit(p, q, pText(p)) || !!vHits(q, p)?.length));
   if (q.trim()) {
     const r = (p: Product) => { const n = norm(p.name), t = norm(q).trim(); return n.startsWith(t) ? 0 : n.startsWith(t.split(/\s+/)[0]) ? 1 : 2; };
-    return l.sort((a, b) => r(a) - r(b) || a.name.localeCompare(b.name, 'vi', { numeric: true }));
+    return l.sort((a, b) => r(a) - r(b) || viCmp(a.name, b.name));
   }
-  return l.sort((a, b) => (a.st === 'cho' ? 0 : 1) - (b.st === 'cho' ? 0 : 1) || a.name.localeCompare(b.name, 'vi', { numeric: true }));
+  return l.sort((a, b) => (a.st === 'cho' ? 0 : 1) - (b.st === 'cho' ? 0 : 1) || viCmp(a.name, b.name));
 }
 
 /* ---------- ITM-13 sửa nhanh trong bảng: thay đổi chờ lưu, lưu một lượt; sửa tồn → phiếu điều chỉnh (INV-05) ---------- */

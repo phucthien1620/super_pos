@@ -1,8 +1,9 @@
 /* BC-1C1 (bo-cuc-1.html): Hàng hoá trên điện thoại (≤ 760px) — ô tìm + Lọc (số) + ⋯ · nhãn lọc đang bật · dòng gọn, bấm mở hồ sơ · Chọn */
+import { useGrow } from '../ui/grow';
 import { mainImg, Pic } from './Gallery';
 import { Fragment, type ReactNode } from 'react';
 import { products } from '../data/mock';
-import { agoTxt, allLines, brands, catItems, catOf, lowKs, lowOf, SRT, stMatch, stockSum, temOf, priceTxt, vkeys, type Filt, type Srt } from '../lib/items';
+import { agoTxt, allLines, brands, catItems, catOf, lowKs, lowOf, SRT, stMatch, cbParts, stockSum, temOf, priceTxt, vkeys, type Filt, type Srt } from '../lib/items';
 import { canMake } from '../lib/pricing';
 import type { Product } from '../lib/types';
 import { Combo } from '../ui/Combo';
@@ -31,6 +32,7 @@ export function SpPhoneBar({ search, f, setF, stf, n, pickOn, setPickOn, tools, 
   search: ReactNode; f: Filt; setF: (f: Filt) => void; stf: [Filt['st'], string][]; n: number; pickOn: boolean; setPickOn: (v: boolean) => void;
   tools: ReactNode; onSz: () => void; extra?: ReactNode;
 }) {
+  const cbs = cbParts(); /* PERF-1 */
   const sep = stf.findIndex((x) => x[0] === 'ngung');
   const lb = (t: string, el: ReactNode) => <div className="grid gap-0.5"><b className="text-[12.5px]">{t}</b>{el}</div>;
   return <PhoneBar search={search} tags={onTags(f, stf).map(([k, t, rm]) => [k, t, () => setF({ ...f, ...rm })])} onClear={() => setF(F0)} n={n} unit="hàng" tools={tools}
@@ -49,7 +51,7 @@ export function SpPhoneBar({ search, f, setF, stf, n, pickOn, setPickOn, tools, 
       <div role="radiogroup" aria-label="Trạng thái" className="grid grid-cols-2 gap-1">
         {stf.map(([k, t], i) => <Fragment key={k}>
           {i === sep && <div className="col-span-2 text-[11.5px] text-muted mt-1">Không đang bán</div>}
-          <PRadio on={f.st === k} onPick={() => setF({ ...f, st: k })} n={products.filter((p) => stMatch(p, k, f.gm)).length} data-st={k}>{t}</PRadio></Fragment>)}
+          <PRadio on={f.st === k} onPick={() => setF({ ...f, st: k })} n={products.filter((p) => stMatch(p, k, f.gm, cbs)).length} data-st={k}>{t}</PRadio></Fragment>)}
       </div>
       <button className="btn sm justify-self-start" id="b-szf" onClick={() => { close(); onSz(); }}>Lọc kích thước…</button>
     </>} />;
@@ -67,9 +69,10 @@ export function SpRows({ list, pickOn, pick, setPick, onOpen, al, gd }: {
   gd?: boolean; /* HH-6: xếp / lọc theo giá → "giá 8 tháng" đầu dòng phụ */
   list: Product[]; pickOn: boolean; pick: Record<string, boolean>; setPick: (x: Record<string, boolean>) => void; onOpen: (id: string) => void; al: boolean;
 }) {
+  const grow = useGrow(list.length, `${list.length}|${list[0]?.id}`); /* PERF-1: hook trước mọi return */
   if (!list.length) return <div className="py-8 text-center text-muted">Không có hàng nào</div>;
   return <div className="border-t border-line" id="sp-l" data-testid="sp-l">
-    {list.map((p) => <button key={p.id} data-id={p.id} aria-pressed={pickOn ? !!pick[p.id] : undefined}
+    {list.slice(0, grow.n).map((p) => <button key={p.id} data-id={p.id} aria-pressed={pickOn ? !!pick[p.id] : undefined}
       className={`grid ${pickOn ? 'grid-cols-[auto_40px_minmax(0,1fr)_auto]' : 'grid-cols-[40px_minmax(0,1fr)_auto]'} gap-x-2 gap-y-0.5 items-center w-full min-h-16 px-1.5 py-2 border-b border-line text-left cursor-pointer hover:bg-surface-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus`}
       onClick={() => (pickOn ? setPick({ ...pick, [p.id]: !pick[p.id] }) : onOpen(p.id))}>
       {pickOn && <input type="checkbox" tabIndex={-1} aria-hidden className="row-span-2 w-5 h-5 pointer-events-none" checked={!!pick[p.id]} readOnly />}
@@ -80,5 +83,6 @@ export function SpRows({ list, pickOn, pick, setPick, onOpen, al, gd }: {
         .filter(Boolean).flatMap((x, i) => (i ? [' · ', x] : [x]))}</span>
       <span className="text-right text-[12px] whitespace-nowrap">{stockTxt(p)}</span>
     </button>)}
+    {grow.more && <button ref={grow.ref} className="btn ghost w-full my-1" data-testid="grow-more" onClick={grow.add}>Xem thêm · còn {grow.left} hàng</button>}
   </div>;
 }

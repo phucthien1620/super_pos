@@ -1,8 +1,10 @@
+import { useGrow } from '../ui/grow';
+import { MOCK } from '../lib/api';
 import { ChevronDown, ArrowLeftRight, BadgeDollarSign, MoreHorizontal, StickyNote, Columns3, Droplets, History, Image, Info, Link2, ListFilter, Minus, Package, PaintBucket, Pin, PieChart, Plus, Scale, Scissors, Search, ShoppingBasket, SlidersHorizontal, Table2, TriangleAlert, Undo2, Wrench, X, Zap } from 'lucide-react';
 import { Drop } from '../ui/Drop';
 import { openAsk } from '../lib/ask';
-import { forwardRef, Fragment, useEffect, useMemo, useRef, useState } from 'react';
-import { byId, cats, pinned, products, settings, store } from '../data/mock';
+import { forwardRef, Fragment, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { byId, catVer, cats, pinned, products, settings, store } from '../data/mock';
 import { calc, canMake, costOf, fmt, groupOf, groupPrice, holdOf, lastOf, quoteOf, skuOf, stockOf, suOf, unitOf, unitsOf } from '../lib/pricing';
 import { barsOf, codeHit, codeShow, findBar, noOf } from '../lib/bars';
 import { byRank, filterTree, match, qtyQ } from '../lib/search';
@@ -30,7 +32,10 @@ const onSets = () => pinned.filter((s) => s.enabled);
 const ids = (c: Category): string[] => [c.id, ...(c.children ?? []).flatMap(ids)];
 const flat = (l: Category[]): Category[] => l.flatMap((c) => [c, ...flat(c.children ?? [])]);
 /* tìm cả thông số + mã từng loại của hàng ma trận ("ong 21 1.6", "PVC-BM-2116") */
-const hay = (p: Product) => `${p.name} ${p.alias} ${p.spec} ${p.code} ${p.brand} ${Object.keys(p.variants?.stock ?? {}).map((k) => `${vn(p, k)} ${vparts(k).join(' ')} ${vSearch(p, k)} ${skuOf(p, k)} ${p.variants?.ov?.[k]?.spec ?? ''}`).join(' ')}`;
+const hay0 = (p: Product) => `${p.name} ${p.alias} ${p.spec} ${p.code} ${p.brand} ${Object.keys(p.variants?.stock ?? {}).map((k) => `${vn(p, k)} ${vparts(k).join(' ')} ${vSearch(p, k)} ${skuOf(p, k)} ${p.variants?.ov?.[k]?.spec ?? ''}`).join(' ')}`;
+/* PERF-1: nhớ chuỗi tìm từng hàng theo phiên bản danh mục (20.000 mã × mỗi phím = dựng lại chuỗi có loại, thuộc tính, mã SP) */
+const HC = new WeakMap<Product, [number, string]>();
+const hay = (p: Product) => { if (MOCK) return hay0(p); /* bản giả sửa hàng tại chỗ, không qua sync */ const v = catVer(), c = HC.get(p); if (c && c[0] === v) return c[1]; const h = hay0(p); HC.set(p, [v, h]); return h; };
 const hash = (t: string) => { let h = 5381; for (let i = 0; i < t.length; i++) h = (h * 33 + t.charCodeAt(i)) | 0; return 'h' + (h >>> 0).toString(36); };
 /* POS-2 C1: nhãn BH trên ô (BH của hàng, không có thì của nhóm): "BH 12 th" · "BH 2 năm" · "BH 7 ngày"; không BH = không nhãn */
 export function bhTag(p: Product) {
@@ -95,6 +100,8 @@ export const ProductPanel = forwardRef<HTMLInputElement, {
     const big = useRef(''); /* SL ≥ 1.000: Enter lần hai mới thêm */
     const { q, catSel, cartFirst } = cat;
     const qq = qtyQ(q), qs = (qq ? qq.q : q).trim();
+    /* PERF-1: lưới kết quả theo chữ gõ "hoãn" (ô gõ hiện chữ ngay, lưới theo sau khi máy rảnh; 20.000 mã). Enter / quét mã luôn theo chữ mới nhất (onEnter) */
+    const dq = useDeferredValue(q), dqq = qtyQ(dq), ds = (dqq ? dqq.q : dq).trim();
     const hist = histOf(pos.bill, cat.histSort);
     const tab = cat.tab === 'hist' && !hist.length ? cat.prevTab : cat.tab; /* đổi sang khách không có lịch sử: về tab trước */
     const histOn = tab === 'hist' && hist.length > 0 && !q.trim();
@@ -106,7 +113,7 @@ export const ProductPanel = forwardRef<HTMLInputElement, {
     const lastBuy = new Map<string, string>(); for (const x of cat.histSort === 'recent' ? hist : histOf(pos.bill)) if (!lastBuy.has(x.pid)) lastBuy.set(x.pid, x.last.d);
 
     const sets = onSets();
-    const list = useMemo(() => {
+    const listOf = (qs: string, qq: ReturnType<typeof qtyQ>) => {
       let l = products.filter((p) => posOk(p) && !p.svc); /* DV-12C3: công không lẫn trong lưới hàng (hộp Thêm công · F10) */
       if (qs) {
         const { sz, text } = splitQ(qs);
@@ -121,18 +128,21 @@ export const ProductPanel = forwardRef<HTMLInputElement, {
       }
       if (catSel.size) l = l.filter((p) => catSel.has(p.cat));
       return l;
-    }, [qs, qq, tab, catSel]);
+    };
+    const list = useMemo(() => listOf(ds, dqq), [dq, tab, catSel]); // eslint-disable-line react-hooks/exhaustive-deps
 
-    const szq = splitQ(qs), szNames = (list[0] && khuonOf(list[0].cat).k?.k) || [];
+    const szq = splitQ(ds), szNames = (list[0] && khuonOf(list[0].cat).k?.k) || [];
     const szNo = szq.sz.length ? products.filter((p) => posOk(p) && noSz(p) && (!szq.text || match(szq.text, hay(p)))).length : 0;
     const inCart = [...new Set(pos.bill.lines.map((l) => l.pid))];
     const shown = cartFirst && inCart.length
       ? [...inCart.map((id) => products.find((p) => p.id === id)!), ...list.filter((p) => !inCart.includes(p.id))]
       : list;
     /* Lát P · P-5 / B2: gõ khớp đúng giá trị loại → sau ô hàng cha có ô từng loại (tối đa 12 + "+n loại"); ↑↓ / Enter đi qua cả ô hàng con */
-    const kids = (p: Product) => (qs ? kidHits(p, qs) : null);
-    const nav = qs ? shown.flatMap((p) => { const x = kids(p); return [{ p, k: '' }, ...(x ? x.ks.slice(0, 12).map((k) => ({ p, k })) : [])]; }) : [];
-    const cur = nav.length ? nav[Math.min(cat.hi, nav.length - 1)] : null, hiP = cur && !cur.k ? cur.p : null;
+    const kids = (p: Product) => (ds ? kidHits(p, ds) : null);
+    const nav = ds ? shown.flatMap((p) => { const x = kids(p); return [{ p, k: '' }, ...(x ? x.ks.slice(0, 12).map((k) => ({ p, k })) : [])]; }) : [];
+    const curD = nav.length ? nav[Math.min(cat.hi, nav.length - 1)] : null, cur = curD, hiP = cur && !cur.k ? cur.p : null;
+    /* PERF-1: chỉ vẽ ~120 ô đầu, cuộn / ↓ tới đâu vẽ thêm tới đó */
+    const grow = useGrow(shown.length, `${ds}|${tab}|${[...catSel].join(',')}|${cartFirst}`, cur ? shown.indexOf(cur.p) : -1);
 
     const toggleCat = (c: Category) => {
       const next = new Set(catSel), on = !catSel.has(c.id);
@@ -143,6 +153,9 @@ export const ProductPanel = forwardRef<HTMLInputElement, {
     /* SCH-02 / KBD-05: Enter thêm ô viền đậm (mã vạch / mã SP gõ đúng thì ưu tiên), kèm số lượng nếu gõ "SL*" */
     const onEnter = () => {
       /* H8: quét mã nào cũng ra đúng hàng · loại · đơn vị (mã thùng → 1 thùng); H7: gõ Mã số (HH00001 / HH00001-01) */
+      /* PERF-1: lưới còn theo chữ cũ (gõ nhanh / máy quét) → lấy ô đầu theo chữ mới nhất */
+      const cur = ds === qs ? curD : (() => { const l = listOf(qs, qq), sh = cartFirst && inCart.length ? [...inCart.map((id) => products.find((p) => p.id === id)!), ...l.filter((p) => !inCart.includes(p.id))] : l, p0 = sh[0];
+        return p0 && qs ? { p: p0, k: '' } : null; })(); /* ô đầu của lưới luôn là ô hàng cha */
       const up = qs.toUpperCase(), live = products.filter(posOk);
       const byNo = (x: Product) => (x.no === up ? [{ p: x, k: null as string | null, u: '' }] : Object.keys(x.variants?.stock ?? {}).filter((k) => noOf(x, k) === up).map((k) => ({ p: x, k: k as string | null, u: '' })));
       const fb = findBar(live, qs) ?? (up ? live.flatMap(byNo)[0] : undefined);
@@ -297,11 +310,12 @@ export const ProductPanel = forwardRef<HTMLInputElement, {
               </div>
             ) : (
               <div className={gridCls} data-testid="grid" data-dens={cat.dens} style={{ '--tw': TW[cat.dens] + 'px' } as React.CSSProperties}>
-                {shown.map((p) => { const x = kids(p);
+                {shown.slice(0, grow.n).map((p) => { const x = kids(p);
                   return <Fragment key={p.id}><Tile p={p} hl={p === hiP} bought={lastBuy.get(p.id)} cq={(qtyQ(cat.q)?.q ?? cat.q).trim()} onTap={onTap} onMulti={onMulti} onCut={onCut} onNego={onNego} onAmt={onAmt} onInfo={onInfo} onAk={onAk} onLine={onLine} onMenu={(x, y) => setMenu({ p, x, y })} />
                     {x && x.ks.slice(0, 12).map((k) => <KidTile key={k} p={p} k={k} hl={cur?.p === p && cur.k === k} onAdd={() => kidAdd(p, k)} />)}
                     {x && x.ks.length > 12 && <button className="rounded-lg border border-dashed border-line p-2 text-[12px] cursor-pointer hover:border-muted" data-testid="kid-more" onClick={() => onMulti(p.id, x.q, qq?.qty)}>
                       <b>+{x.ks.length - 12} loại</b><span className="block text-muted text-[11px]">mở hộp chọn loại đã lọc "{x.q}"</span></button>}</Fragment>; })}
+                {grow.more && <button ref={grow.ref} className="btn ghost col-span-full" data-testid="grow-more" onClick={grow.add}>Xem thêm · còn {grow.left} hàng</button>}
               </div>
             )}
           </div>

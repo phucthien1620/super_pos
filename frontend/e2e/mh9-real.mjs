@@ -42,7 +42,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
       await pg.click('[data-nt=no]'); await w(); await pg.locator('[data-testid=sup-sum]').getByRole('button', { name: 'Nhập hàng' }).click(); await w(800);
       if (await pg.locator('[data-testid=pn-pick]').count()) { await kb.press('Escape'); await w(400); }
       await pg.waitForSelector('#pn-f'); await pg.fill('#pn-f', 'keo'); await w(400); await kb.press('Enter'); await w(300);
-      await pg.fill('#pn-p-0', '500000'); await kb.press('Enter'); await w();
+      await pg.fill('#pn-p-0', '500000'); await kb.press('Enter'); await w(); await pg.fill('#pn-d-0', '0'); await kb.press('Tab'); await w(); /* bộ khác có thể để lại CK của NCC khác (điền sẵn có chủ ý) */
       await pg.fill('#pn-od', '2'); await w(); await pg.check('#pn-vat'); await w();
       ok(await pg.inputValue('#pn-vr') === '8' && await txt('[data-testid=pn-vt]') === '+39.200' && await txt('[data-testid=pn-payable]') === '529.200đ', `${W}: C4 VAT 8% sau CK phiếu 2%: (500.000 − 10.000) × 8% = 39.200 → phải trả 529.200 · ${await txt('[data-testid=pn-payable]')}`);
       ok(/không tính hạn/.test(await txt('[data-testid=pn-sup-on]')) && /NCC không tính hạn/.test(await txt('[data-testid=pn-debt]')), `${W}: C3 phiếu nhập: NCC không tính hạn, không ghi ngày hạn`);

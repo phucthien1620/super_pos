@@ -70,9 +70,9 @@ def issue(p: Product, fresh=False):
 
 def front(p: Product):
     """→ (bars [{c, u, k, src}], mã chính). Mã chính = mã đầu của cả hàng (hãng trước tự sinh) — cột Mã vạch Excel, ô tìm cũ."""
-    keys = {v.pk: (v.key, v.no, v.gone) for v in p.vars.all()}
+    keys = {v.pk: (v.key, v.no, v.gone) for v in (p._vs if hasattr(p, '_vs') else p.vars.all())}  # PERF-1: catalog() gắn sẵn _vs / _bs
     out = []
-    for b in p.bars.all():
+    for b in (p._bs if hasattr(p, '_bs') else p.bars.all()):
         k, n, gone = keys.get(b.variant_id, ('', 0, False))
         if not gone:
             out.append((n, SRC.index(b.src) if b.src in SRC else 0, b.pk, {'c': b.code, 'u': b.unit, 'k': k, 'src': b.src}))
