@@ -46,7 +46,8 @@ try {
   await pg.locator('#bth-how-tra').check(); await w(200); await pg.getByTestId('bth-back-mat').click(); await pg.click('#bth-done'); await w(400);
   ok(/ai chịu/.test(await pg.locator('[data-testid=bth] [role=alert]').innerText()), 'BH-1: thất lạc chưa ghi ai chịu → chặn');
   const st0 = (await call('GET', 'catalog')).products.find((p) => p.id === 'bang').stock;
-  await pg.fill('#bth-who', 'Hùng'); await pg.click('#bth-done'); await w(1500);
+  await pg.fill('#bth-who', 'Hùng'); await pg.click('#bth-done'); await w(400);
+  ok(/Hoàn [\d.]+đ HĐ .* do giao thiếu/.test(await pg.getByTestId('self-msg').innerText()), 'RS-3: Chủ hoàn tiền giao thiếu → hộp Duyệt (không PIN)'); await kb.press('Enter'); await w(1500);
   const x2 = (await call('GET', 'sales/shorts')).find((x) => x.id === s2.id);
   ok(x2.st === 'tra' && /thất lạc: Hùng chịu/.test(x2.end) && (await call('GET', 'catalog')).products.find((p) => p.id === 'bang').stock === st0, `BH-1: hoàn tiền, thất lạc → không cộng kho · ${x2.end}`);
 } catch (e) { ok(false, 'lỗi: ' + e.message); }

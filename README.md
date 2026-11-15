@@ -21,7 +21,7 @@ Giao diện tiếng Việt. Cách dùng hằng ngày: [HUONG-DAN.md](HUONG-DAN.m
 
 | Thứ | Ghi chú |
 |---|---|
-| 1 máy tính làm máy chủ, bật suốt giờ bán | Linux (Ubuntu 22.04+) khuyên dùng; Windows qua Docker Desktop (WSL2) về nguyên tắc chạy được nhưng chưa thử. RAM 4 GB+, ổ SSD |
+| 1 máy tính làm máy chủ, bật suốt giờ bán | Linux (Ubuntu 22.04+) hoặc **Raspberry Pi 4 / 5** (xem [Cài trên Raspberry Pi](#cài-trên-raspberry-pi)); Windows qua Docker Desktop (WSL2) về nguyên tắc chạy được nhưng chưa thử. RAM 4 GB+, ổ SSD |
 | Docker + Docker Compose | <https://docs.docker.com/engine/install/> |
 | Máy quầy / điện thoại | Trình duyệt Chrome / Edge / Safari, cùng mạng wifi / LAN với máy chủ |
 | Máy in (tuỳ chọn) | K80 (VD Xprinter, ZY307), máy in tem; cần 1 máy Windows chạy Print Agent ([agent/README.md](agent/README.md)) |
@@ -46,6 +46,22 @@ Lệnh cài sẽ:
 5. xuất chứng chỉ `chung-chi-tiem.crt` để cài lên máy quầy / điện thoại.
 
 Xong, mở trình duyệt trên máy quầy: `https://<IP máy chủ>` (hoặc `https://<IP>:8443` nếu chọn cổng 8443).
+
+### Cài trên Raspberry Pi
+
+Chưa thử trên Pi thật; các thành phần đều có bản 64-bit cho Pi.
+
+- **Pi 4 / Pi 5, RAM 4 GB trở lên**, **Raspberry Pi OS Lite (64-bit)** (ghi bằng Raspberry Pi Imager: đặt user, bật SSH, múi giờ Asia/Ho_Chi_Minh).
+- Nên chạy từ **ổ SSD gắn USB** (thẻ nhớ ghi liên tục nhanh hỏng), cắm dây LAN, giữ **IP cố định** cho Pi trên modem (DHCP reservation).
+- Pi 4 không có pin giữ giờ: khi bật cần có Internet để lấy giờ đúng.
+
+```sh
+sudo apt update && sudo apt full-upgrade -y && sudo apt install -y git
+curl -fsSL https://get.docker.com | sudo sh
+sudo usermod -aG docker $USER     # rồi thoát ra, đăng nhập lại
+```
+
+Sau đó làm như phần Cài đặt ở trên (`git clone …`, `sh deploy/cai-dat.sh`). Lần dựng đầu trên Pi mất khoảng 15–40 phút.
 
 ### Cài chứng chỉ (một lần mỗi máy)
 
@@ -91,11 +107,10 @@ Lệnh này cũng dùng để **đặt lại PIN** khi quên (người đó ph�
 
 ```sh
 cd super_pos
-git pull
-docker compose up -d --build
+sh deploy/cap-nhat.sh
 ```
 
-Máy tự nâng cấp cơ sở dữ liệu khi khởi động. Nên **Sao lưu ngay** trước khi cập nhật.
+Lệnh tự sao lưu trước (`backups/truoc-capnhat-…`), tải bản mới, dựng lại và chờ máy chủ lên; sao lưu hỏng thì dừng, không cập nhật. Máy tự nâng cấp cơ sở dữ liệu khi khởi động. Lỗi sau khi cập nhật: lệnh in cách quay lại bản cũ.
 
 ## In
 

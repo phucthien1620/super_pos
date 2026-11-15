@@ -12,7 +12,7 @@ import { KhoPage } from './kho/KhoPage';
 import { ShipPage } from './ship/ShipPage';
 import { WorkPage } from './svc/WorkPage';
 import { DataPage } from './sys/DataPage';
-import { PinModal } from './pos/Modals';
+import { PinModal, SelfAppr } from './pos/Modals';
 import { PosPage } from './pos/PosPage';
 import { MmHost } from './pos/Mm';
 import { LiveHost } from './pos/Live';
@@ -43,7 +43,8 @@ export function App() {
         <AskHost />
         <MmHost />
         <LiveHost />
-        {pos.pin && <PinModal msg={pos.pin.msg} onOk={pos.pin.ok} rq={pos.pin.rq} onClose={() => pos.setPin(null)} />}
+        {pos.pin && (pos.pin.self ? <SelfAppr msg={pos.pin.msg} onOk={pos.pin.ok} onClose={() => pos.setPin(null)} />
+          : <PinModal msg={pos.pin.msg} onOk={pos.pin.ok} rq={pos.pin.rq} onClose={() => pos.setPin(null)} />)}
       </AuthGate>
       <Toast msg={pos.toastMsg} onDone={doneToast} />
       <KeysLayer />

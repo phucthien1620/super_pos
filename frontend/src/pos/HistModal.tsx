@@ -132,7 +132,7 @@ export function RetModal({ h, edit, pg, onClose, onDone }: { h: Invoice; edit?: 
   }));
   const kTot = kids.reduce((a, x) => a + x.refund, 0), r = { ...r0, total: r0.total + kTot };
   useEffect(() => { box.current?.querySelector<HTMLInputElement>('#rq-0')?.focus(); }, []);
-  const gate = (msg: string, go: (tok?: string) => void) => (over && !edit ? pos.askPin(`HĐ ${h.no} đã ${h.day} ngày, quá hạn đổi / trả ${shop.retDays} ngày. ${msg}`, go, undefined, 'tra_han') : go());
+  const gate = (msg: string, go: (tok?: string) => void) => (over && !edit ? pos.guard(`HĐ ${h.no} đã ${h.day} ngày, quá hạn đổi / trả ${shop.retDays} ngày. ${msg}`, go, undefined, 'tra_han') : go());
   const [busy, setBusy] = useState(false);
   const only = () => gate('Trả hàng.', async (tok) => {
     const k = { hd: h.no, rq, reason, back, total: r.total, rows: r.rows.filter((x) => x.q > 0).map((x) => ({ pid: x.l.pid, vid: x.l.vid, unit: x.l.unit, qty: x.q, refund: x.refund })) };

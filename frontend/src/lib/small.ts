@@ -148,3 +148,6 @@ export function asPart(p: Product, l: { qty: number; as?: string | null; mp?: bo
   const mk = mkOf(p, l), n = mk ? q / mk.a.at : 0;
   return mk && n >= 1 && Math.abs(n - Math.round(n)) < 1e-6 ? { as: mkAs(p, mk.a, Math.round(n)), ...mp } : {};
 }
+
+/* RS-3: bỏ câu "Cần PIN Người nhà / Chủ…" khỏi lời nhắc khi Chủ / Người nhà tự duyệt */
+export const noPin = (s: string) => s.replace(/\s*Cần (PIN )?(Người nhà|Chủ)[^.]*\.?/g, '').replace(/:?\s*(cần|xác nhận bằng) PIN.*$/i, '').trim();

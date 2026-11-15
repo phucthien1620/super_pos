@@ -36,10 +36,14 @@ export function ShortModal({ h, s, onClose }: { h?: Invoice; s?: Short; onClose:
       pos.toast(`Đã ghi nhận HĐ ${hd} báo thiếu · vào Việc cần làm, kiểm xong bấm Xử lý`); done();
     } catch (e) { setErr(msg(e)); setBusy(false); }
   };
+  /* kiểm ô thiếu TRƯỚC khi hỏi duyệt (RS-3: không bắt duyệt rồi mới báo thiếu ô) */
+  const bad = () => {
+    if (how === 'tra' && back === 'mat' && !who.trim()) { setErr('Thất lạc: ghi ai chịu'); document.getElementById('bth-who')?.focus(); return true; }
+    if (how === 'khong' && !why.trim()) { setErr('Ghi lý do không thiếu'); document.getElementById('bth-why')?.focus(); return true; }
+    return false;
+  };
   const act = (tok?: string) => {
-    if (busy) return;
-    if (how === 'tra' && back === 'mat' && !who.trim()) { setErr('Thất lạc: ghi ai chịu'); document.getElementById('bth-who')?.focus(); return; }
-    if (how === 'khong' && !why.trim()) { setErr('Ghi lý do không thiếu'); document.getElementById('bth-why')?.focus(); return; }
+    if (busy || bad()) return;
     setBusy(true); setErr('');
     api.post<{ short: Short; ship?: string; no?: string; stock?: { pid: string; vid: string | null; v: number }[] }>('sales/shorts/' + s!.id, { how, back, who: who.trim(), pay, why: why.trim(), appr: tok })
       .then((r) => {
@@ -49,7 +53,7 @@ export function ShortModal({ h, s, onClose }: { h?: Invoice; s?: Short; onClose:
         done();
       }, (e) => { setErr(msg(e)); setBusy(false); });
   };
-  const ok = () => (how === 'tra' ? pos.guard(`Hoàn ${fmt(s!.val)}đ HĐ ${hd} do giao thiếu.`, (tok) => act(tok), undefined, 'hoan_thieu') : act());
+  const ok = () => (bad() ? undefined : how === 'tra' ? pos.guard(`Hoàn ${fmt(s!.val)}đ HĐ ${hd} do giao thiếu.`, (tok) => act(tok), undefined, 'hoan_thieu') : act());
   const enter = (e: React.KeyboardEvent) => { if (e.key === 'Enter' && s && !(e.target instanceof HTMLSelectElement) && !(e.target instanceof HTMLButtonElement)) { e.preventDefault(); ok(); } };
   const title = `Khách báo thiếu · HĐ ${hd} · ${s?.cust ?? h!.name}${h ? ' · ' + histDay(h) : ''}`;
   return (

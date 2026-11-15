@@ -55,9 +55,12 @@ export function LiveHost() {
     window.addEventListener('keydown', f, true); return () => window.removeEventListener('keydown', f, true);
   }); // eslint-disable-line react-hooks/exhaustive-deps
   if (!lost && !wait) return null;
-  return <div className="fixed left-2 bottom-2 max-lg:bottom-[76px] z-[60] flex flex-col gap-1 items-start max-w-[calc(100vw-16px)]" role="status">
-    {lost && <span className="tag warn !h-auto py-1" data-testid="live-lost"><WifiOff className="!size-3.5" />Mất kết nối · đang thử lại</span>}
-    {wait && <button className="tag solid cursor-pointer !h-auto py-1 text-left !whitespace-normal" data-testid="live-wait" onClick={now}>
-      <RefreshCw className="!size-3.5 flex-none" /><span>{[...wait.ks].map((k) => NAME[k] ?? k).join(', ')} vừa được {wait.by || 'máy khác'} cập nhật · Tải lại (Alt+R)</span></button>}
-  </div>;
+  /* LB-1: chip "Tải lại" chỉ hiện khi đang mở hộp. Điện thoại: hộp chiếm cả màn, nằm dưới sẽ che nút của hộp → đưa lên thanh tiêu đề (cạnh nút Đóng), một dòng */
+  return <>
+    {lost && <div className="fixed left-2 bottom-2 max-lg:bottom-[76px] z-[60] max-w-[calc(100vw-16px)]" role="status">
+      <span className="tag warn !h-auto py-1" data-testid="live-lost"><WifiOff className="!size-3.5" />Mất kết nối · đang thử lại</span></div>}
+    {wait && <div className={`fixed z-[60] left-2 bottom-2 ${lost ? 'lg:bottom-11' : ''} max-lg:left-auto max-lg:bottom-auto max-lg:top-2 max-lg:right-12 max-w-[calc(100vw-16px)] max-lg:max-w-[calc(100vw-64px)]`} role="status">
+      <button className="tag solid cursor-pointer !h-auto py-1 text-left !whitespace-normal max-lg:!whitespace-nowrap max-w-full" data-testid="live-wait" onClick={now}>
+        <RefreshCw className="!size-3.5 flex-none" /><span className="min-w-0 max-lg:truncate">{[...wait.ks].map((k) => NAME[k] ?? k).join(', ')} vừa được {wait.by || 'máy khác'} cập nhật · Tải lại (Alt+R)</span></button></div>}
+  </>;
 }

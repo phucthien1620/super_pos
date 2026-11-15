@@ -1,6 +1,6 @@
 import type { Doc } from '../lib/docs';
 import { nlNeed } from '../lib/pick';
-import { mpSfx } from '../lib/small';
+import { mpSfx, noPin } from '../lib/small';
 import { cf } from '../lib/cc';
 import { ChevronDown, ChevronUp, Minus, Plus } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -82,6 +82,7 @@ export function PayModal({ onClose, onDone, askPin }: { onClose: () => void; onD
   const [notes, setNotes] = useState<Record<number, number>>({});
   const [denOpen, setDenOpen] = useState(false);
   const [debtOk, setDebtOk] = useState(false), [feeTok, setFeeTok] = useState<string>(), [pickTok, setPickTok] = useState<string>(); /* NL-1C2 */
+  const [pickOk, setPickOk] = useState(''), [feeOk, setFeeOk] = useState(0); /* RS-3: Chủ / Người nhà bấm Duyệt (nhớ đúng việc đã duyệt; việc đổi thì hỏi lại) */
   const [tab, setTab] = useState<'pay' | 'prt'>('pay'); /* tab Thanh toán | In bill (Alt+I) */
   const [bk, setBk] = useState(bankDef), [qrDebt, setQrDebt] = useState(false);
   const [opts, setOpts] = useState<Record<OptKey, boolean>>({ ...c.billOpts });
@@ -145,9 +146,11 @@ export function PayModal({ onClose, onDone, askPin }: { onClose: () => void; onD
   if (c.pick?.po && !b.po?.trim()) why.push(<span data-testid="po-need">Khách này bắt buộc Số đơn khách (ô "Số đơn khách" ở giỏ)</span>); /* NL-1C4 */
   if (nlw === 'chon') why.push(<span data-testid="nl-need">Ghi nợ: chọn người lấy hàng (ô "Người lấy" ở giỏ)</span>);
   else if (nlw && pos.role === 'nv' && !pickTok) why.push(<span data-testid="nl-need">{nlw}. <button className="btn sm" data-testid="nl-pin" onClick={() => askPin(nlw + '.', (tok) => setPickTok(tok))}>Người nhà / Chủ duyệt (PIN)</button></span>);
+  else if (nlw && pos.role !== 'nv' && pickOk !== nlw) why.push(<span data-testid="nl-need">{noPin(nlw)}{r.debt > 0 ? ` · nợ ${fmt(r.debt)}đ` : ''}. <button className="btn sm" data-testid="nl-ok" onClick={() => setPickOk(nlw)}>Duyệt</button></span>);
   /* DV-4: dòng phí trả sửa bớt dưới mức phải thu → nhân viên cần PIN (máy chủ kiểm lại) */
   const feeLow = b.lines.filter((l) => l.feeMin != null && calc(l, groupOf(b)).total < l.feeMin).length;
   if (feeLow && !pos.can('bot_phi') && !feeTok) why.push(<>Bớt phí kiểm tra / bảo hành ({feeLow} dòng) cần Người nhà / Chủ duyệt. <button className="btn sm" data-testid="fee-pin" onClick={() => askPin('Bớt phí kiểm tra / bảo hành. Cần Người nhà/Chủ duyệt.', (tok) => setFeeTok(tok))}>Người nhà / Chủ duyệt (PIN)</button></>);
+  else if (feeLow && pos.role !== 'nv' && feeOk !== feeLow) why.push(<>Bớt phí kiểm tra / bảo hành dưới mức phải thu ({feeLow} dòng). <button className="btn sm" data-testid="fee-ok" onClick={() => setFeeOk(feeLow)}>Duyệt</button></>);
   payBlock(b).forEach((x) => why.push(x));
   const ok = !why.length;
 

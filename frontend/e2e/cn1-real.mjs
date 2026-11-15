@@ -11,7 +11,7 @@ const T = Date.now() % 100000, hen = new Date(Date.now() + 3 * 864e5).toLocaleDa
 const kp = (await call('GET', 'catalog')).products.find((p) => p.id === 'keo').base;
 const sell = (u) => lan('POST', 'sales/invoices', { uid: 'cn1' + u + T, cid: 'walk', group: 'Lẻ', lines: [{ pid: 'keo', vid: null, unit: 'lon', qty: 1, total: kp }], need: kp, pay: { cash: kp }, discount: { type: 'vnd', val: 0 } });
 const br = await chromium.launch(), errs = [];
-for (const [W, H] of [[1440, 900], [390, 844]]) {
+for (const [W, H] of [[1440, 900], [390, 844], [320, 700]]) {
   const ctx = await br.newContext({ viewport: { width: W, height: H } }), pg = await ctx.newPage(), kb = pg.keyboard, w = (t = 400) => pg.waitForTimeout(t);
   pg.on('pageerror', (e) => errs.push(W + ': ' + e.message));
   const esc = async () => { while (await pg.locator('[data-modal]').count()) { await kb.press('Escape'); await w(200); } };
@@ -39,6 +39,13 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     await sell('b' + W);
     const s3 = await until(() => pg.getByTestId('live-wait').isVisible());
     ok(s3 > 0 && /Hoá đơn.*vừa được Lan cập nhật · Tải lại \(Alt\+R\)/.test(await pg.getByTestId('live-wait').innerText()), `${W}: C3 đang mở hộp → không tải đè, hiện "… vừa được Lan cập nhật · Tải lại (Alt+R)"`);
+    { /* LB-1: chip không che nút của hộp; điện thoại: nằm trên thanh tiêu đề (cao 48px), một dòng, không tràn */
+      const r = await pg.getByTestId('live-wait').boundingBox(), btns = await pg.locator('[data-modal] button:visible').evaluateAll((bs) => bs.map((b) => b.getBoundingClientRect().toJSON()));
+      const hit = btns.filter((b) => !(b.right <= r.x || b.left >= r.x + r.width || b.bottom <= r.y || b.top >= r.y + r.height) && !(b.width <= 44 && b.top < 48)).length; /* nút Đóng X ở tiêu đề: chip đặt bên trái nó */
+      ok(!hit && (W >= 1024 || (r.y + r.height <= 48 && r.height < 34)) && r.x + r.width <= W, `${W}: LB-1 chip "Tải lại" không che nút trong hộp${W < 1024 ? ', nằm trên thanh tiêu đề, một dòng' : ''} (y ${Math.round(r.y)}, cao ${Math.round(r.height)})`);
+      await pg.screenshot({ path: (process.env.SHOT || '/tmp') + `/lb1-${W}.png` }).catch(() => {}); }
+    { const n = await pg.getByTestId('walk-note').boundingBox(); /* LB-2: dòng mô tả khách mua nhanh không bị bóp (≤ 2 dòng, rộng ≥ 200px) */
+      ok(n && n.height <= 36 && n.width >= 200, `${W}: LB-2 "không lưu hồ sơ · không nợ · không điểm" không bị bóp (rộng ${Math.round(n?.width)}, cao ${Math.round(n?.height)})`); }
     await kb.press('Alt+r'); await w(800);
     ok(!(await pg.getByTestId('live-wait').count()) && await pg.inputValue('[aria-label="Tìm khách"]') === 'đang gõ dở', `${W}: C3 Alt+R tải lại, chữ đang gõ giữ nguyên`);
     const fit = await pg.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1);

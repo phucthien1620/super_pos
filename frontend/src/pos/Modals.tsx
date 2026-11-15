@@ -16,6 +16,7 @@ import { warParse } from '../lib/war';
 import { prodPut } from '../lib/sync';
 import { attrs, fullName, noteKey, noteMatch, noteRank, noteScope, vn, vparts } from '../lib/variant';
 import { Modal } from '../ui/Modal';
+import { noPin } from '../lib/small';
 import { usePos } from './usePos';
 import { lab } from '../lib/attr';
 
@@ -23,6 +24,16 @@ const TYPE = { than: 'Thân thiết', nv: 'Nhân viên', walk: 'Khách mua nhanh
 
 /* P19 (DUYỆT WIREFRAME POS · nhiều máy, pos.html askPin / renderPin): 🔑 Nhập PIN tại đây · 📨 Gửi xin duyệt tới Chủ / Người nhà đang đăng nhập.
    Giá dòng giỏ: gửi xong đóng hộp, dòng "⏳ chờ duyệt" chặn thanh toán, vẫn bán dòng khác. Việc khác: hộp chờ đếm ngược 5 phút, đóng hộp vẫn chờ, duyệt xong tự chạy tiếp. */
+/* RS-3: Chủ / Người nhà tự duyệt việc vượt quy định: không gõ PIN nhưng phải thấy và bấm Duyệt (máy chủ ghi nhật ký người duyệt = chính họ) */
+export function SelfAppr({ msg, onOk, onClose }: { msg: string; onOk: (tok?: string, by?: string) => void; onClose: () => void }) {
+  return (
+    <Modal size="xs" sheet title="Anh/chị đang duyệt" onClose={onClose} footer={<><button className="btn" onClick={onClose}>Huỷ · Esc</button>
+      <button className="btn pri" autoFocus data-testid="self-ok" onClick={() => { onOk(undefined, store.user); onClose(); }}>DUYỆT · Enter</button></>}>
+      <p className="m-0" data-testid="self-msg">{noPin(msg)}</p>
+    </Modal>
+  );
+}
+
 export function PinModal({ msg, onOk, onClose, chu, rq }: { msg: string; onOk: (tok?: string, by?: string) => void; onClose: () => void; chu?: boolean /* chỉ Chủ duyệt (máy chủ use_appr chu=True) */; rq?: PinRq }) {
   const pos = usePos(), st = useMm();
   const [v, setV] = useState(''), [err, setErr] = useState(''), [mode, setMode] = useState<'pin' | 'send'>('pin'), [wait, setWait] = useState<number | null>(null);
@@ -249,7 +260,7 @@ export function CustomerModal({ onClose, onNew, tab: tab0 = 'cust' }: { onClose:
       <input className="fld" autoFocus placeholder="Gõ SĐT hoặc tên (đảo từ cũng được)…" aria-label="Tìm khách" value={q} onChange={(e) => setQ(e.target.value)} />
       {tab === 'cust' ? <div className={`flex flex-wrap items-center gap-2 rounded-lg border p-2 mt-1.5 ${b.cust.type === 'walk' ? 'border-primary border-2' : 'border-line'}`} data-testid="walk-row">
         <button className={`btn sm ${b.cust.type === 'walk' ? 'pri' : ''}`} aria-pressed={b.cust.type === 'walk'} onClick={() => pos.setCust(walk)}>Khách mua nhanh</button>
-        <span className="flex-1 text-[11.5px] text-muted">không lưu hồ sơ · không nợ · không điểm{(b.walkName || b.walkPhone) && <b className="text-fg"> · {`${b.walkName} ${b.walkPhone}`.trim()}</b>}</span>
+        <span className="flex-1 min-w-0 text-[11.5px] text-muted max-sm:order-last max-sm:basis-full" data-testid="walk-note">{/* LB-2: điện thoại xuống dòng riêng, không bị bóp */}không lưu hồ sơ · không nợ · không điểm{(b.walkName || b.walkPhone) && <b className="text-fg"> · {`${b.walkName} ${b.walkPhone}`.trim()}</b>}</span>
         {walkOpen ? <div className="flex gap-1.5 w-full">
           <input className="fld" autoFocus placeholder="Tên (để giao hàng)" aria-label="Tên khách mua nhanh" value={b.walkName}
             onChange={(e) => { const v = e.target.value; pos.edit((x) => { if (x.cust.type !== 'walk') x.cust = walk; x.walkName = v; }); }} />

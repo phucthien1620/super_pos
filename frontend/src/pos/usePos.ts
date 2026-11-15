@@ -5,6 +5,9 @@ import { nowOf } from '../lib/merge';
 import { docs0 } from '../data/docs';
 import { dayDue, type Due } from '../lib/due';
 import type { Perm } from '../lib/perms';
+
+/* RS-3: việc vượt quy định trong lúc bán: Chủ / Người nhà phải thấy + bấm Duyệt (không PIN). Việc mà bấm nút đã là quyết định (phiếu chi, cọc…) thì làm thẳng */
+const SELF = new Set<Perm>(['gia_san', 'giam_no', 'hoan_thieu', 'doan_do', 'tra_han']);
 import { age, applyBill, depLeft, docRows, dueDays, expired, nearDue, needFollow, orderLate, recvOf, RECV, total as docTotal, type Doc } from '../lib/docs';
 import { GRA, noCost, onSale } from '../lib/items';
 import { addrs as addrs0, byId, customers, hist0, products, shop, store, walk } from '../data/mock';
@@ -146,7 +149,7 @@ export function usePosState() {
   const [addrs, setAddrs] = useState<Record<string, Addr[]>>(addrs0);
   /* báo giá / đơn đặt: trong phiên (lưu máy chủ ở bước 7); phiếu mẫu chỉ ở bản dữ liệu giả (bản thật: hàng mẫu không có trên máy chủ → trắng màn) */
   const [docs, setDocs] = useState<Doc[]>(() => (MOCK ? docs0 : []));
-  const [pin, setPin] = useState<{ msg: string; ok: (tok?: string) => void; rq?: PinRq } | null>(null);
+  const [pin, setPin] = useState<{ msg: string; ok: (tok?: string) => void; rq?: PinRq; self?: boolean } | null>(null);
   /* Mua hàng (PUR): dùng chung POS + trang Mua hàng; phiếu nháp nằm trong kho nháp (DRF) */
   /* bước 7b: bản thật nạp từ máy chủ sau đăng nhập; phiếu báo kho / kiểm đếm (7d) chưa có mẫu ở bản thật */
   const [qdoc, setQdoc] = useState<Ops.QPre | null>(null);
@@ -482,7 +485,8 @@ export function usePosState() {
     /* PIN Người nhà/Chủ (bản giả kiểm ở trình duyệt; bản thật kiểm ở backend) */
     askPin: (msg: string, ok: (tok?: string, by?: string) => void, rq?: PinRq, k?: Perm) => (k && role === 'nv' && perms.includes(k) ? ok(undefined, store.user) : setPin({ msg, ok, rq })), /* QNV k: nhân viên được tick → làm thẳng */
     /* Nhân viên ngoài cần PIN; Người nhà/Chủ làm thẳng */
-    guard: (msg: string, ok: (tok?: string, by?: string) => void, rq?: PinRq, k?: Perm) => (role !== 'nv' || (k && perms.includes(k)) ? ok(undefined, store.user) : setPin({ msg, ok, rq })), /* tok: mã duyệt dùng một lần (S1) · rq: dòng giá (P19 chờ duyệt tại dòng) */
+    guard: (msg: string, ok: (tok?: string, by?: string) => void, rq?: PinRq, k?: Perm) => (role !== 'nv' ? (k && SELF.has(k) ? setPin({ msg, ok, rq, self: true }) : ok(undefined, store.user))
+      : k && perms.includes(k) ? ok(undefined, store.user) : setPin({ msg, ok, rq })), /* RS-3: Chủ / Người nhà làm việc vượt quy định trong lúc bán → hộp Duyệt (không PIN) */ /* tok: mã duyệt dùng một lần (S1) · rq: dòng giá (P19 chờ duyệt tại dòng) */
     setDoc: (no: string, fn: (d: Doc) => Doc) => setDocs((ds) => ds.map((d) => (d.no === no ? fn(d) : d))),
     addDoc: (d: Doc) => setDocs((ds) => [...ds, d]),
     /* DLV-09: trùng địa chỉ (không phân biệt hoa thường) thì cập nhật, không thì thêm mới */

@@ -4,7 +4,7 @@
 set -e
 cd "$(dirname "$0")/.."
 docker compose version >/dev/null 2>&1 || { echo "Chưa có Docker Compose: cài Docker theo https://docs.docker.com/engine/install/ rồi chạy lại."; exit 1; }
-if [ -f .env ]; then echo "Đã có .env (máy này đã cài). Cập nhật phiên bản: git pull && docker compose up -d --build"; exit 1; fi
+if [ -f .env ]; then echo "Đã có .env (máy này đã cài). Cập nhật phiên bản: sh deploy/cap-nhat.sh"; exit 1; fi
 
 rnd() { python3 -c "import secrets; print(secrets.token_urlsafe($1))" 2>/dev/null || openssl rand -base64 "$1" | tr -d '/+=\n'; }
 ip=$(hostname -I 2>/dev/null | awk '{print $1}')

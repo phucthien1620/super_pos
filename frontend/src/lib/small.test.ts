@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { byId } from '../data/mock';
 import { calc } from './pricing';
 import { amShow, amtTxt, anchors, hasAmt, parseQty, pourTake, qtyTxt, wholeChip } from './small';
+import { noPin } from './small';
 
 const line = (pid: string, s: string, group = 'Lẻ') => {
   const p = byId(pid), x = parseQty(p, s);
@@ -65,5 +66,17 @@ describe('CL-4b: chip nguyên thùng của hàng đong lẻ', () => {
     const keep = p.variants!.stock['Trắng-18L']; p.variants!.stock['Trắng-18L'] = 0;
     expect(wholeChip(p, 'Trắng-18L').txt).toBe('Hết thùng nguyên');
     p.variants!.stock['Trắng-18L'] = keep;
+  });
+});
+
+describe('RS-3 noPin', () => {
+  it('bỏ câu cần PIN', () => {
+    expect(noPin('Giá 85.000đ/cây thấp hơn giá sàn. Cần PIN Người nhà/Chủ.')).toBe('Giá 85.000đ/cây thấp hơn giá sàn.');
+    expect(noPin('Giảm / xoá nợ 50.000đ cho An. Cần Người nhà / Chủ duyệt.')).toBe('Giảm / xoá nợ 50.000đ cho An.');
+    expect(noPin('3 dòng dưới giá sàn. Cần PIN Người nhà/Chủ (một lần cho cả lượt).')).toBe('3 dòng dưới giá sàn.');
+    expect(noPin('Lan chỉ lấy hàng đã trả: ghi nợ cần PIN Chủ / Người nhà')).toBe('Lan chỉ lấy hàng đã trả: ghi nợ');
+    expect(noPin('Vượt hạn mức mỗi lần của Lan (500.000đ): cần PIN')).toBe('Vượt hạn mức mỗi lần của Lan (500.000đ)');
+    expect(noPin('Người lấy Tư chưa có trong danh sách: xác nhận bằng PIN')).toBe('Người lấy Tư chưa có trong danh sách');
+    expect(noPin('Hoàn 20.000đ HĐ HD1 do giao thiếu.')).toBe('Hoàn 20.000đ HĐ HD1 do giao thiếu.');
   });
 });
