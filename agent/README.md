@@ -1,0 +1,49 @@
+# Print Agent (máy chính · Windows)
+
+Chương trình nhỏ chạy trên **máy chính** (máy cắm máy in bill ZY307 và máy in tem). Mọi máy trong tiệm bấm **In**, máy chủ xếp lệnh, Agent lấy lệnh và in ra máy in.
+Agent tự hỏi máy chủ khoảng mỗi giây, nên **không cần mở cổng** trên máy chính.
+
+## Cài một lần
+1. Cài **Python 3.12** từ python.org. Khi cài, tích **Add python.exe to PATH**.
+2. Chép thư mục `agent` này vào máy chính, ví dụ `C:\SuperPOS\agent`.
+3. Bấm đúp `cai-dat.bat`. Bước này tải thư viện và Chromium (~150 MB), chờ tới khi báo "Da cai xong".
+4. Trên **máy chủ**, Chủ tạo khoá cho Agent (khoá chỉ hiện một lần; tạo lại thì khoá cũ hết hiệu lực):
+   `docker compose exec backend python manage.py agentkey`
+5. Trên máy chính, mở **Command Prompt** và đặt 2 biến. Khoá không ghi vào file nào.
+   ```
+   setx SPOS_SERVER https://<địa chỉ máy chủ, VD 192.168.1.10>
+   setx SPOS_AGENT_KEY <khoá vừa tạo>
+   ```
+   Nếu Windows báo chứng chỉ không tin cậy, chép chứng chỉ gốc của Caddy (`root.crt`) vào máy rồi đặt thêm `setx SPOS_CA C:\SuperPOS\root.crt`.
+6. Tự chạy khi mở máy: nhấn `Win+R`, gõ `shell:startup`, rồi tạo lối tắt tới `chay-agent.bat` trong thư mục vừa mở.
+7. Bấm đúp `chay-agent.bat`. Nhật ký ghi ở `agent.log`.
+
+## Chọn máy in
+Chủ hoặc Người nhà vào **Hệ thống › Mẫu in › Máy in** (trên bất kỳ máy nào):
+- khung trên cùng phải ghi "● Print Agent đang chạy trên máy chính <tên máy>";
+- mỗi loại (Bill K80 / Chứng từ / Tem) chọn một máy in trong danh sách (Agent đọc từ Windows, cập nhật mỗi 30 giây), rồi bấm **In thử**;
+- bảng "20 lệnh in gần nhất" cho biết lệnh nào lỗi, sửa máy in xong bấm **In lại**.
+
+Loại nào chưa chọn ở màn này thì Agent dùng biến môi trường trên máy chính (tên đúng như trong Windows › Printers), nếu có đặt:
+```
+setx SPOS_PRINTER_K80 "ZY307"
+setx SPOS_PRINTER_TEM "Xprinter XP-350B"
+setx SPOS_PRINTER_A4 "Canon LBP2900"
+```
+Các loại máy in:
+- **Bill K80:** ZY307. Agent gửi thẳng lệnh ESC/POS, tự cắt giấy.
+- **Chứng từ A5 / A4:** máy in giấy, nếu tiệm có.
+- **Tem:** Xprinter / KPOS. Trong driver Windows của máy in tem, đặt **khổ giấy đúng khổ tem** (35×22, 72×22, 50×30 hoặc 60×40 mm).
+
+## Thử in tại tiệm (chưa thử được với máy thật khi làm bước 8)
+1. Bill K80: bán thử 1 hoá đơn có tiếng Việt dài (VD "Ống nhựa PVC Bình Minh Ø21 dày 1.6"). Kiểm: đủ dấu, không tràn mép, tự cắt giấy, không thừa giấy trắng.
+2. In lại hoá đơn đó: có dòng "BẢN IN LẠI lần 2".
+3. Rút cáp ZY307 rồi in: máy quầy báo lỗi kèm nút In lại. Cắm lại rồi bấm In lại.
+4. Tắt `chay-agent.bat` rồi in: sau 1 phút máy quầy báo "Máy in chính chưa nhận lệnh".
+5. In tem SP 35×22 và tem kệ 50×30: mã vạch quét được bằng máy quét ở quầy, chữ không bị cắt.
+6. Phiếu A4 (báo giá dài): sang trang đúng, chữ không bị nhỏ đi.
+
+Nếu bill bị lệch / thừa mép: đặt `setx SPOS_K80_DOTS 576` (giấy 80 mm). Máy in giấy 58 mm thì đặt `384`.
+
+## Thử khi chưa có máy in (máy in ảo)
+`setx SPOS_OUT C:\SuperPOS\in-thu`: Agent lưu ảnh từng trang (và lệnh ESC/POS của bill) vào thư mục này thay vì in.

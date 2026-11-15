@@ -1,0 +1,49 @@
+/* Mẫu in (PRT-11..13): dùng cho xem trước trên màn hình VÀ gửi kèm lệnh in tới Print Agent (bước 8) — chỉ đặt kiểu giấy in ở đây */
+/* PRT-11: giấy in luôn trắng chữ đen (cả khi giao diện tối) */
+.prt { background: #fff; color: #111; border: 1px solid #111; padding: 12px; font: 12px/1.4 Arial, sans-serif; margin: 0 auto; box-sizing: border-box; }
+.prt-K80 { padding: 8px 6px; font: 12px/1.35 "Courier New", monospace; }
+.prt-A4 { font-size: 13px; padding: 24px; }
+.prt-st, .prt-no, .prt-ft { text-align: center; font-size: 11px; }
+.prt-st .prt-nm { display: block; font-size: 17px; font-weight: 800; line-height: 1.25; } /* IN-C4: tên cửa hàng to hơn tên loại phiếu (15px · A4 18px) */
+.prt-A4 .prt-st .prt-nm { font-size: 22px; }
+.prt .nw { white-space: nowrap; }
+.prt-lg { text-align: center; margin-bottom: 3px; }
+.prt-lg img { max-height: 120px; object-fit: contain; }
+.prt-tt { text-align: center; font-weight: 800; font-size: 15px; margin: 4px 0 2px; }
+.prt-A4 .prt-tt { font-size: 18px; }
+.prt-no { margin-bottom: 6px; }
+.prt-kv { display: grid; grid-template-columns: max-content 1fr; gap: 1px 8px; margin-bottom: 6px; }
+.prt-kv > div { display: contents; }
+.prt-kv .k { color: #555; }
+.prt-K80 .prt-kv { gap: 0 4px; } /* IN-1: K80 nhãn + nội dung cùng dòng, nội dung dài thụt thẳng hàng */
+.prt-big { font-weight: 800; font-size: 1.25em; } /* IN-2: SĐT người nhận trên phiếu giao */
+.prt-K80 .prt-kv .k::after { content: ":"; }
+.prt-tb { width: 100%; border-collapse: collapse; margin-bottom: 6px; }
+.prt-tb th, .prt-tb td { border: 1px solid #111; padding: 2px 4px; vertical-align: top; text-align: left; }
+.prt-tb .nr { text-align: right; white-space: nowrap; }
+.prt-im { width: 40px; height: 40px; border: 1px solid #888; background: repeating-linear-gradient(45deg, #eee 0 4px, #fff 4px 8px); }
+.prt-l80 { border-top: 1px dashed #111; border-bottom: 1px dashed #111; padding: 3px 0; margin-bottom: 4px; }
+.prt-l80 .r2 { display: flex; justify-content: space-between; gap: 6px; padding-left: 14px; margin-bottom: 2px; }
+.prt .sb { color: #555; font-size: 11px; }
+.prt-tot > div, .prt-blk > div { display: flex; justify-content: space-between; gap: 8px; }
+.prt-tot .big { font-size: 15px; border-top: 1px solid #111; margin-top: 2px; padding-top: 2px; }
+.prt-blk { border: 1px dashed #111; padding: 3px 5px; margin-top: 5px; }
+.prt-nt { margin-top: 5px; font-style: italic; }
+.prt-war { margin-top: 5px; }
+.prt-sg { display: flex; justify-content: space-around; text-align: center; margin-top: 10px; min-height: 60px; }
+.prt-sg span { font-size: 10px; color: #555; }
+.prt-sg.k { min-height: 46px; font-size: 11px; }
+.prt-ft { margin-top: 8px; white-space: pre-line; }
+
+/* PRL-05: bảng giá tư vấn trên giấy */
+.prt-pl tr.pend td, .prt-pl tr.pend th { border-bottom: 3px solid #111; }
+.prt-pl .bs { border-left: 2px solid #111; }
+.prt-pl .pna { text-align: center; color: #555; vertical-align: middle; }
+.prt-pl th[rowspan] { vertical-align: middle; }
+.prt-plb { margin-bottom: 8px; }
+.prt-plb .pend { border-bottom: 2px solid #111; padding: 2px 0; }
+.prt-plb .pr { display: grid; grid-template-columns: 44px 1fr auto; gap: 4px; }
+/* IN-6 cách cắt trên phiếu soạn: thụt dưới dòng hàng, mỗi đoạn một ô tick */
+.prt .prt-cut { padding-left: 24px; text-indent: -12px; font-size: 11.5px; overflow-wrap: anywhere; } /* thụt treo: dòng xuống hàng thẳng chữ sau ô tick */
+.prt .prt-cut.nt { font-style: italic; font-size: 11px; padding-left: 12px; text-indent: 0; }
+.prt .prt-cut.bad { font-weight: 700; text-decoration: underline; }

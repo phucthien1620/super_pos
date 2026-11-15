@@ -1,0 +1,7 @@
+line-length = 160
+[lint]
+select = ["E", "F", "W", "B"]
+[lint.per-file-ignores]
+"*/tests.py" = ["E501"]
+"*/migrations/*" = ["E501"]
+"imports/services.py" = ["E501"]  # chữ hướng dẫn mẫu Excel + bảng cột: để nguyên dòng cho dễ đọc

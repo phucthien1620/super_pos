@@ -1,0 +1,499 @@
+/* Hàng hoá (ITM-01..22, VAR-08, INV-05/14, CAT-01..06, PNS): logic không phụ thuộc giao diện.
+   Wireframe duyệt 2026-10-08: docs/wireframes/hang-hoa.html. Dữ liệu là kho hàng dùng chung với POS (data/mock.ts):
+   sửa ở đây là sửa thẳng đối tượng hàng, POS thấy ngay. Bản thật lưu ở backend (kiểm quyền ở backend). */
+import { attrDefs, cats, pinned, products, reprint, shop } from '../data/mock';
+import { cf, ccPct } from './cc';
+import { codeOf, codeSugs, normVal } from './codes';
+import { barsOf, codeHit, noOf } from './bars';
+import { baseOf, costOf, fmt, GM, isNa, r100, r3, skuOf } from './pricing';
+import { match, norm, tokens } from './search';
+import type { AttrDef, Category, Product, Role } from './types';
+import { vparts } from './variant';
+import { sameWar } from './war';
+import { fmtSz, parseSz, review, splitQ, szHit, szOf, szOk, type Cond, type Khuon } from './size';
+import { lab } from './attr';
+
+export const ROLES: Record<Role, string> = { chu: 'Chủ', nha: 'Người nhà', nv: 'Nhân viên' };
+export const ST = { ban: 'Đang bán', cho: 'Chờ duyệt', ngung: 'Ngừng bán', luu: 'Lưu trữ', tam: 'Mua ngoài (tạm)' } as const; /* BH-4 */
+export type St = keyof typeof ST;
+export const UNITS = ['cái', 'con', 'cây', 'bịch', 'hộp', 'thùng', 'bó', 'cuộn', 'mét', 'kg', 'lon', 'bộ', 'tấm', 'lít', 'gói', 'vỉ', 'chục'];
+export const uniq = <T,>(a: T[]) => [...new Set(a)];
+export const nat = (a: string[]) => [...a].sort((x, y) => x.localeCompare(y, 'vi', { numeric: true }));
+export const money = (v: string) => +String(v).replace(/\D/g, '') || 0;
+const clone = <T,>(x: T): T => structuredClone(x);
+
+/* phần dữ liệu riêng của Hàng hoá (bản thật ở backend): nhóm giá, dòng hàng rỗng, phiếu điều chỉnh tồn, nhật ký vốn cố định */
+export const HH = {
+  /* ITM-17: danh sách nhóm giá của cửa hàng + hệ số GỢI Ý (không tự áp) */
+  groups: Object.entries(GM).filter(([g]) => g !== 'Lẻ').map(([n, k]) => ({ n, k })),
+  lines: [] as string[],
+  adj: [] as { no: string; at: string; by: string; why: string; lines: { n: string; o: number; v: number }[] }[],
+  clog: [] as { pid: string; k?: string | null; o: number; v: number; by: string; at: string }[],
+};
+export const GR = () => HH.groups.map((g) => g.n);
+/* POS: nhóm giá của cửa hàng (Lẻ là giá gốc, luôn đứng đầu) */
+export const GRA = () => ['Lẻ', ...GR().filter((n) => n !== 'Lẻ')];
+export const grK = (g: string) => HH.groups.find((x) => x.n === g)?.k ?? 1;
+export const P = (id: string) => products.find((p) => p.id === id);
+export const def = (k?: string) => attrDefs.find((a) => a.key === k);
+/* thuộc tính của hàng chưa khai ở "Thuộc tính dùng chung" (hàng tạo qua file / API): dùng tên + giá trị ngay trên hàng, không trắng màn hồ sơ */
+export const defOf = (a: { key?: string; label: string; pre?: string; values: string[]; codes?: Record<string, string> }): AttrDef => def(a.key) ?? { key: a.key ?? a.label, label: a.label, pre: a.pre, codes: a.codes, values: [...a.values] };
+
+/* ---------- loại (VAR-08): loại có thật = khoá trong variants.stock ---------- */
+export const vsort = (ks: string[]) => [...ks].sort((a, b) => {
+  const x = vparts(a), y = vparts(b);
+  for (let i = 0; i < x.length; i++) { const c = String(x[i]).localeCompare(String(y[i]), 'vi', { numeric: true }); if (c) return c; }
+  return 0;
+});
+export const vkeys = (p: Product) => vsort(Object.keys(p.variants?.stock ?? {}));
+export function syncVals(p: Product) { p.variants?.attrs.forEach((a, i) => { a.values = nat(uniq(Object.keys(p.variants!.stock).map((k) => vparts(k)[i]))); }); }
+export const emptyKs = (p: Product) => (p.variants ? Object.keys(p.variants.stock).filter((k) => !p.variants!.stock[k] && !p.variants!.price[k]) : []);
+export const stockSum = (p: Product) => (p.variants ? Object.values(p.variants.stock).reduce((a, b) => a + b, 0) : p.stock);
+export const vnE = (p: Product, k: string) => vparts(k).map((v, i) => lab(p.variants?.attrs[i], v)).join('/');
+export const skuE = (p: Product, k: string) => [p.code, ...vparts(k).map((v, i) => codeOf(p.variants?.attrs[i] ?? { values: [] }, v))].join('-');
+export const priced = (p: Product) => Object.keys(p.variants!.price).filter((k) => p.variants!.price[k] && p.variants!.stock[k] !== undefined);
+export function priceTxt(p: Product) {
+  if (!p.variants) return p.base ? fmt(p.base) + 'đ' : '—';
+  const v = Object.keys(p.variants.stock).map((k) => p.variants!.price[k]).filter(Boolean);
+  return v.length ? fmt(Math.min(...v)) + '–' + fmt(Math.max(...v)) + 'đ' : 'chưa đặt giá';
+}
+
+/* ---------- nhóm hàng (CAT): cây tối đa 3 cấp, hàng chỉ ở nhóm lá ---------- */
+export type Flat = { c: Category; d: number; par: Category | null };
+export function flat(list: Category[] = cats, d = 1, par: Category | null = null, out: Flat[] = []) {
+  for (const c of list) { out.push({ c, d, par }); flat(c.children ?? [], d + 1, c, out); }
+  return out;
+}
+export const catOf = (id: string) => flat().find((x) => x.c.id === id);
+export const isLeaf = (c: Category) => !c.children?.length;
+/* A6: hàng mới mặc định vào nhóm "Chưa phân loại" (mã khac, máy chủ luôn giữ nhóm này) nếu nhóm còn là nhóm lá */
+export const defCat = () => { const c = catOf('khac'); return c && isLeaf(c.c) ? 'khac' : ''; };
+export const branch = (c: Category): string[] => [c.id, ...(c.children ?? []).flatMap(branch)];
+export const pathOf = (id: string) => { const a: string[] = []; let x = catOf(id); while (x) { a.unshift(x.c.name); x = x.par ? catOf(x.par.id) : undefined; } return a.join(' › '); };
+export const lastOf = (id: string) => pathOf(id).split(' › ').pop() ?? '';
+export const inCat = (id: string, all: boolean) => { const c = catOf(id)?.c; if (!c) return []; const ids = all ? branch(c) : [id]; return products.filter((p) => p.st !== 'luu' && ids.includes(p.cat)); };
+export const height = (c: Category): number => 1 + Math.max(0, ...(c.children ?? []).map(height));
+/* CAT-05 kế thừa: hàng → nhóm gần nhất đi lên → cửa hàng */
+export function inherit(catId: string, k: 'cost' | 'war' | 'pre' | 'warN'): { v: string; from: string } {
+  let x = catOf(catId);
+  while (x) { const v = x.c.cfg?.[k]; if (v) return { v, from: x.c.name }; x = x.par ? catOf(x.par.id) : undefined; }
+  return { v: k === 'pre' || k === 'warN' ? '' : shop[k], from: 'cửa hàng' };
+}
+/* Kích thước: khuôn của nhóm gần nhất đi lên (nhóm con không đặt riêng = theo nhóm cha); không có = lọc theo vị trí số */
+export function khuonOf(catId: string): { k: Khuon | null; from: string } {
+  let x = catOf(catId);
+  while (x) { const v = x.c.cfg?.sz; if (v?.k?.length) return { k: v, from: x.c.name }; x = x.par ? catOf(x.par.id) : undefined; }
+  return { k: null, from: '' };
+}
+export const leafItems = () => flat().filter((x) => isLeaf(x.c)).map((x) => ({ v: x.c.id, t: x.c.name, s: x.par ? pathOf(x.par.id) : '' }));
+export const catItems = () => flat().map((x) => ({ v: x.c.id, t: x.c.name, s: x.par ? pathOf(x.par.id) : 'cấp 1' }));
+export function detach(id: string, list: Category[] = cats): Category | null {
+  for (let i = 0; i < list.length; i++) { if (list[i].id === id) return list.splice(i, 1)[0]; const r = detach(id, list[i].children ?? []); if (r) return r; }
+  return null;
+}
+export const brands = () => nat(uniq(products.map((p) => p.brand).filter(Boolean)));
+export const allLines = () => nat(uniq([...products.map((p) => p.line).filter(Boolean) as string[], ...HH.lines]));
+export const lineProds = (l: string) => products.filter((p) => p.line === l && p.st !== 'luu');
+export const unitItems = () => uniq([...UNITS, ...products.flatMap((p) => p.units.map((u) => u.n))]).map((n) => ({ v: n, t: n }));
+
+/* ITM-03 chống trùng: tên giống > 70% (bigram Dice; bản thật dùng pg_trgm) */
+export function sim(a: string, b: string) {
+  const g = (s: string) => { s = ' ' + norm(s).replace(/\s+/g, ' ') + ' '; const o: string[] = []; for (let i = 0; i < s.length - 1; i++) o.push(s.slice(i, i + 2)); return o; };
+  const x = g(a), yy = g(b), ny = yy.length;
+  let n = 0;
+  for (const t of x) { const i = yy.indexOf(t); if (i > -1) { n++; yy.splice(i, 1); } }
+  return (2 * n) / (x.length + ny || 1);
+}
+export const dupOf = (name: string, self = '') => products.filter((p) => p.id !== self && name.trim() && sim(p.name, name) > 0.7)
+  .map((p) => ({ p, s: sim(p.name, name) })).sort((a, b) => b.s - a.s)[0];
+/* Lát 0 · 0-4: Mã SP gợi nhớ ≤ 8 ký tự từ tên (+ thương hiệu), bỏ mã hàng khác đã dùng (self = hàng đang sửa) */
+export const usedCodes = (self = '') => products.filter((p) => p.id !== self).map((p) => p.code);
+export const codeSugsOf = (n: string, brand?: string, self = '') => codeSugs(n, brand, usedCodes(self));
+export const autoCode = (n: string, brand?: string, self = '') => codeSugsOf(n, brand, self)[0] || 'tự sinh';
+
+/* ---------- vốn (ITM-19): BQ / CĐ; giá nhóm (ITM-17); bảng giá đơn vị × nhóm (ITM-18) ---------- */
+export const cmOf = (p: Product) => (p.costMode || inherit(p.cat || 'khac', 'cost').v) as 'bq' | 'cd';
+export const noCost = (p: Product) => p.costR === 0 && p.costFix == null && !(p.variants?.cost && Object.keys(p.variants.cost).length);
+export const noPrice = (p: Product) => (p.variants ? !Object.keys(p.variants.price).some((k) => p.variants!.price[k] && p.variants!.stock[k] !== undefined) : !p.base);
+export const laiOf = (p: Product, k: string | null) => { const b = baseOf(p, k), c = costOf(p, k); return b && c ? Math.round(((b - c) * 100) / c) : null; };
+export function rangeTxt(a: (number | null)[], f: (x: number) => string) {
+  const b = a.filter((x): x is number => x != null);
+  if (!b.length) return '—';
+  const lo = Math.min(...b), hi = Math.max(...b);
+  return lo === hi ? f(lo) : f(lo) + '–' + f(hi);
+}
+/* P23 (bước 5): vốn, lãi ở Hàng hoá hiện mã chữ; Alt+V hiện số 30 giây */
+export const vonTxt = (p: Product) => (noCost(p) ? '—' : !p.variants ? cf(costOf(p, null)) : rangeTxt(priced(p).map((k) => costOf(p, k)), cf));
+export const laiTxt = (p: Product, k: string | null = null) => (noCost(p) ? '—' : !p.variants || k ? (laiOf(p, k) == null ? '—' : ccPct(laiOf(p, k)!)) : rangeTxt(priced(p).map((x) => laiOf(p, x)), ccPct));
+export const pGroups = (p: Product) => GR().filter((g) => p.gp?.[g]);
+/* giá nhóm ở đơn vị chính (theo hệ số gợi ý của danh sách nhóm, không phải GM cố định) */
+export function gpMain(p: Product, g: string, k: string | null) {
+  const b = baseOf(p, k) || 0;
+  if (g === 'Lẻ') return b;
+  const x = p.gp?.[g];
+  if (!x) return null;
+  if (!p.variants && x.p != null) return x.p;
+  if (x.pct != null) return r100(b * (1 - x.pct / 100));
+  return r100(b * grK(g));
+}
+export const gpSet = (p: Product, g: string) => { const x = p.gp?.[g]; return !!x && (p.variants ? x.pct != null : x.p != null); };
+export const gpTxt = (p: Product, g: string) => { const x = p.gp?.[g]; if (!x) return '—'; return p.variants ? (x.pct != null ? '−' + x.pct + '%' : 'theo hệ số') : fmt(gpMain(p, g, null) ?? 0); };
+/* ITM-18 giá một đơn vị theo nhóm: v, auto (ô trống, máy tính), fb (hàng không có nhóm → giá lẻ) */
+/* ô "—" (isNa): v = giá POS tính (giá lẻ của đơn vị), na = true */
+export function unitPx(p: Product, i: number, g: string, k: string | null): { v: number; auto?: boolean; fb?: boolean; na?: boolean } {
+  const u = p.units[i], b = baseOf(p, k) || 0;
+  if (isNa(p, i, g)) return { v: g === 'Lẻ' ? (p.variants ? r100(b * u.f) : Math.round(b * u.f)) : unitPx(p, i, 'Lẻ', k).v, na: true };
+  if (!i) { const m = gpMain(p, g, k); return { v: m ?? b, auto: g !== 'Lẻ' && !gpSet(p, g), fb: m == null }; }
+  const le = p.variants ? r100(b * u.f * (1 - (u.disc ?? 0) / 100)) : u.fixed || Math.round(b * u.f), leAuto = p.variants ? u.disc == null : !u.fixed;
+  if (g === 'Lẻ') return { v: le, auto: leAuto };
+  if (!p.gp?.[g]) return { v: le, auto: leAuto, fb: true };
+  if (!p.variants && u.gp?.[g]) return { v: u.gp[g] };
+  if (p.variants && u.gd?.[g] != null) return { v: r100(b * u.f * (1 - u.gd[g] / 100)) };
+  if (isNa(p, 0, g)) return { v: le, auto: leAuto, fb: true }; /* đơn vị chính "—": đơn vị khác tự tính theo giá lẻ */
+  const m = gpMain(p, g, k);
+  return { v: r100(le * (b && m != null ? m / b : 1)), auto: true };
+}
+/* chuyển sang CĐ: lấy vốn hiện tại làm giá khởi đầu; chọn đúng giá trị nhóm = theo nhóm (ITM-22) */
+export function toCd(p: Product) {
+  if (p.variants) { const c = (p.variants.cost ??= {}); for (const k of Object.keys(p.variants.price)) if (c[k] == null && p.variants.price[k] && p.costR) c[k] = r100(p.variants.price[k] * p.costR); }
+  else if (p.costFix == null && !noCost(p)) p.costFix = costOf(p, null);
+  p.costMode = inherit(p.cat || 'khac', 'cost').v === 'cd' ? '' : 'cd';
+}
+/* DV-4 điều kiện BH riêng đang áp (giống máy chủ catalog.eff_wn): ghi riêng của hàng → nhóm gần nhất đi lên → '' */
+export const effWn = (p: Product) => (p.warNoteOwn ? p.warNote ?? '' : inherit(p.cat || 'khac', 'warN').v);
+export const effWar = (p: Product) => (p.warrantyOwn ? p.warranty : inherit(p.cat || 'khac', 'war').v);
+export function flagsOf(p: Product) {
+  const a: string[] = [], rz = emptyKs(p).length;
+  if (p.st === 'cho') a.push('Chờ duyệt' + (p.by ? ` (${p.by})` : '')); else if (p.st && p.st !== 'ban') a.push(ST[p.st]);
+  if (noCost(p)) a.push('chưa có vốn');
+  if (noPrice(p)) a.push('chưa có giá');
+  if (rz) a.push(rz + ' loại rỗng');
+  return a;
+}
+
+/* ---------- danh sách + lọc (ITM-01) ---------- */
+/* av: lọc theo thuộc tính dùng chung (H6 "Dùng ở" → Sản phẩm), v = null là mọi giá trị */
+export type Filt = { st: 'all' | 'cho' | 'low' | 'tem' | 'nocost' | 'noprice' | 'ngung' | 'luu' | 'tam' | 'cb' | 'incb' | 'gia' | 'nopos'; gm?: number /* HH-6 Giá chưa đổi quá gm tháng */; cat: string; brand: string; line: string; ke?: string; av?: { key: string; v: string | null };
+  sz?: Cond[]; szNo?: boolean; szRv?: boolean }; /* Kích thước: lọc so sánh từng số · chỉ hàng chưa có · cần xem lại */
+/* Kích thước của hàng + từng loại (loại để trống = theo hàng) */
+export const szAll = (p: Product) => (p.variants ? vkeys(p).map((k) => szOf(p, k)) : [p.sz ?? null]);
+export const szNoP = (p: Product) => szAll(p).some((v) => !v?.length);
+export const szRvP = (p: Product) => { const k = khuonOf(p.cat).k; return szAll(p).some((v) => review(v, k)); };
+/* VAR-09 (quy ước B, duyệt 2026-10-11): tối thiểu riêng loại; loại để trống = mức chung của hàng; 0 = loại đó không theo dõi */
+export const lowV = (p: Product, k: string) => { const m = p.variants?.min?.[k] ?? p.min; return !!m && (p.variants?.stock[k] ?? 0) < m; };
+export const lowKs = (p: Product) => (p.variants ? vkeys(p).filter((k) => lowV(p, k)) : []);
+export const lowOf = (p: Product) => (p.variants ? lowKs(p).length > 0 : !!p.min && p.stock < p.min);
+export const avHas = (p: Product, av: NonNullable<Filt['av']>) => { const i = p.variants?.attrs.findIndex((a) => a.key === av.key) ?? -1; return i > -1 && (av.v == null || Object.keys(p.variants!.stock).some((k) => vparts(k)[i] === av.v)); };
+/* H2: hàng có dòng Cần in lại tem kệ (đổi giá lẻ) */
+export const temOf = (p: Product) => p.st !== 'luu' && reprint.some((x) => x.split('|')[0] === p.id);
+export const temAll = () => reprint.map((x) => { const [pid, k] = x.split('|'); return { pid, k: k || null }; }).filter((r) => { const p = P(r.pid); return p && p.st !== 'luu'; });
+/* HH-6: số ngày từ mốc ISO tới hôm nay · chữ "8 tháng" / "1 năm 2 tháng" */
+export const daysAgo = (iso?: string) => (iso ? Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 864e5)) : null);
+export function agoTxt(iso?: string) {
+  const n = daysAgo(iso); if (n == null) return '—'; if (n < 1) return 'hôm nay'; if (n < 31) return n + ' ngày';
+  const m = Math.floor(n / 30.4); return m < 12 ? m + ' tháng' : Math.floor(m / 12) + ' năm' + (m % 12 ? ' ' + (m % 12) + ' tháng' : '');
+}
+export const dmyOf = (iso?: string) => (iso ? new Date(iso).toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '—');
+export const gdTxt = (p: Product) => (p.pAt ? dmyOf(p.pAt) + ' · ' + agoTxt(p.pAt) : '—');
+/* HH-6 Xếp theo (máy nhớ): Tên · Mới nhập từ NCC · Mới tạo · Giá lâu chưa đổi (chưa có mốc luôn cuối) */
+export type Srt = 'ten' | 'nhap' | 'tao' | 'gia';
+export const SRT: [Srt, string][] = [['ten', 'Tên'], ['nhap', 'Mới nhập từ NCC'], ['tao', 'Mới tạo'], ['gia', 'Giá lâu chưa đổi']];
+const tOf = (iso?: string) => (iso ? Date.parse(iso) : NaN);
+export function sortBy(l: Product[], s: Srt) {
+  if (s === 'ten') return l;
+  const k = s === 'gia' ? (p: Product) => tOf(p.pAt) : s === 'nhap' ? (p: Product) => -tOf(p.inAt) : (p: Product) => -(tOf(p.made) || +(p.no ?? '').replace(/\D/g, '') || 0);
+  return [...l].sort((a, b) => { const x = k(a), y = k(b); return Number.isNaN(x) ? (Number.isNaN(y) ? 0 : 1) : Number.isNaN(y) ? -1 : x - y; });
+}
+export function stMatch(p: Product, st: Filt['st'], gm = 6) {
+  if (p.svc) return false; /* DV-12C1: dịch vụ ở tab riêng → không vào danh sách / số đếm chip Sản phẩm (L3) */
+  return st === 'all' ? p.st !== 'luu' && p.st !== 'tam' && p.st !== 'ngung' /* BH-4: mã tạm ở lọc riêng · HH-6: Đang bán = đang bán + chờ duyệt */
+    : st === 'gia' ? (p.st === 'ban' || p.st === 'cho') && !p.svc && ((daysAgo(p.pAt) ?? 1e9) > gm * 30.4) : st === 'nopos' ? !!p.nopos && p.st !== 'luu'
+    : st === 'cb' ? !!p.cb && p.st !== 'luu' : st === 'incb' ? !p.cb && p.st !== 'luu' && products.some((b) => b.cb?.items.some((k) => k.pid === p.id)) /* HH-5a */
+    : st === 'low' ? lowOf(p) : st === 'tem' ? temOf(p) : st === 'nocost' ? noCost(p) : st === 'noprice' ? noPrice(p) && p.st !== 'luu' : p.st === st;
+}
+/* H7 / H8: Mã số + mã vạch tìm riêng (bars.codeHit, vHits: đủ mã của loại) */
+export const pText = (p: Product) => `${p.name} ${p.alias} ${p.code} ${p.brand} ${p.spec} ${p.line ?? ''}`;
+/* vHits: số không phải giá trị loại vẫn khớp mã của cả hàng (như mã vạch cũ trước H8) */
+const pCode = (p: Product) => `${pText(p)} ${p.no ?? ''} ${barsOf(p, '').map((b) => b.c).join(' ')}`;
+/* A1: tìm cả loại (giá trị thuộc tính, mã SP loại). null = khớp ngay ở hàng cha; mảng = chỉ các loại này khớp (VD "khoan 8", "ống 21 1.6") */
+/* từ gõ trùng ĐÚNG một giá trị thuộc tính: 4 ≠ 44 ≠ 14; số khớp giá trị có đơn vị (5 = "5mm"); 1.6 = "1,6" */
+const num = (s: string) => s.replace(/[^\d.,]/g, '').replace(',', '.');
+const vEq = (t: string, v: string) => { const a = norm(v); return a === t || (/^\d+([.,]\d+)?$/.test(t) && num(a) === num(t)); };
+export function vHits(q: string, p: Product) {
+  if (!q.trim() || !p.variants) return null;
+  const ks = vkeys(p), qt = q.trim().toUpperCase(), ex = ks.filter((k) => noOf(p, k) === qt || barsOf(p, k).some((b) => b.c === qt)); /* quét / gõ đủ mã vạch, Mã số của loại */
+  if (ex.length) return ex;
+  const toks = tokens(q), has = (k: string, t: string) => vparts(k).some((v) => vEq(t, String(v)));
+  /* lỗi 2026-10-17: "day xich 4" khớp chữ số 4 trong mã vạch hàng cha → không mở loại; phải gõ "44" (chữ số loại ghép thành 444) */
+  const vt = toks.filter((t) => ks.some((k) => has(k, t)));
+  if (vt.length) { const rest = toks.filter((t) => !vt.includes(t)).join(' '); return ks.filter((k) => vt.every((t) => has(k, t)) && match(rest, `${pText(p)} ${vnE(p, k)} ${skuOf(p, k)}`)); }
+  /* số không phải giá trị loại: chỉ khớp mã / mã vạch hàng cha hoặc mã SP loại (không ghép chữ số các giá trị loại: "44" ≠ Ø4) */
+  const hit = (k: string, t: string) => (/^\d+([.,]\d+)?$/.test(t) ? match(t, pCode(p)) || norm(skuOf(p, k)).includes(t) : match(t, `${pText(p)} ${vnE(p, k)} ${skuOf(p, k)}`));
+  return match(q, pCode(p)) ? null : ks.filter((k) => toks.every((t) => hit(k, t)));
+}
+export function spList(q: string, f: Filt) {
+  const sq = splitQ(q); /* ô tìm hiểu cả mẫu kích thước (30x62, >=30x<70) như POS */
+  const l = products.filter((p) => stMatch(p, f.st, f.gm) && (!f.cat || branch(catOf(f.cat)!.c).includes(p.cat)) && (!f.brand || p.brand === f.brand) && (!f.line || p.line === f.line) && (!f.ke || (p.shelf ?? '') === f.ke) && (!f.av || avHas(p, f.av))
+    && (!f.sz?.some(Boolean) || szAll(p).some((v) => szOk(v, f.sz!))) && (!f.szNo || szNoP(p)) && (!f.szRv || szRvP(p))
+    && (sq.sz.length ? (!sq.text || match(sq.text, pText(p))) && szAll(p).some((v) => szHit(v, sq.sz, () => pText(p))) : match(q, pText(p)) || codeHit(p, q, pText(p)) || !!vHits(q, p)?.length));
+  if (q.trim()) {
+    const r = (p: Product) => { const n = norm(p.name), t = norm(q).trim(); return n.startsWith(t) ? 0 : n.startsWith(t.split(/\s+/)[0]) ? 1 : 2; };
+    return l.sort((a, b) => r(a) - r(b) || a.name.localeCompare(b.name, 'vi', { numeric: true }));
+  }
+  return l.sort((a, b) => (a.st === 'cho' ? 0 : 1) - (b.st === 'cho' ? 0 : 1) || a.name.localeCompare(b.name, 'vi', { numeric: true }));
+}
+
+/* ---------- ITM-13 sửa nhanh trong bảng: thay đổi chờ lưu, lưu một lượt; sửa tồn → phiếu điều chỉnh (INV-05) ---------- */
+export type Fld = 'name' | 'alias' | 'cat' | 'base' | 'stock' | 'min' | 'shelf' | 'war' | 'cost' | 'sz' | `g:${string}`;
+export type Ch = { pid: string; k: string | null; f: Fld; o: string | number; v: string | number; bad?: boolean };
+export const chKey = (pid: string, k: string | null, f: Fld) => `${pid}|${k ?? ''}|${f}`;
+export const FL: Record<string, string> = { name: 'tên', alias: 'tên phụ', cat: 'nhóm', base: 'giá lẻ', stock: 'tồn', min: 'tối thiểu', shelf: 'kệ', war: 'bảo hành', cost: 'vốn', sz: 'kích thước' };
+export const flab = (f: string) => (f.startsWith('g:') ? 'giá ' + f.slice(2) : FL[f]);
+export function origOf(p: Product, k: string | null, f: Fld): string | number {
+  if (k && f === 'min') return p.variants!.min?.[k] ?? ''; /* '' = theo mức chung */
+  if (f === 'sz') return fmtSz(k ? p.variants!.ov?.[k]?.sz : p.sz); /* loại: chỉ phần riêng ('' = theo hàng) */
+  if (k) return f === 'base' ? p.variants!.price[k] || 0 : f === 'cost' ? p.variants!.cost?.[k] ?? (noCost(p) ? 0 : costOf(p, k)) : p.variants!.stock[k];
+  if (f === 'base') return p.base;
+  if (f === 'stock') return p.stock;
+  if (f === 'min') return p.min ?? 0;
+  if (f === 'war') return p.warrantyOwn ? p.warranty : '';
+  if (f === 'cost') return noCost(p) ? 0 : costOf(p, null);
+  if (f.startsWith('g:')) return p.gp?.[f.slice(2)]?.p ?? 0;
+  return (p[f as 'name' | 'cat' | 'shelf'] ?? '') as string;
+}
+/* mục 4 · Kho (bước 5 bổ sung): gõ tồn theo đơn vị — "60" · "2 thùng 5" · "1,5 thùng" · "1.385" (chấm + 3 số = ngăn nghìn) → lượng theo đơn vị chính.
+   ponytail: tên đơn vị một từ; đơn vị nhiều từ ("cuộn 100m") thì tách theo danh sách đơn vị của hàng */
+export function parseStk(p: Product, s?: string): { v: number } | { err: string } | null {
+  const t = String(s ?? '').trim().replace(/\.(?=\d{3}(\D|$))/g, '');
+  if (!t) return null;
+  const re = /(\d+(?:[.,]\d+)?)\s*([^\d\s.,]*)/g;
+  if (t.replace(re, '').trim()) return { err: 'gõ số, VD 60' + (p.units[1]?.n ? ` hoặc 2 ${p.units[1].n} 5` : '') };
+  let v = 0;
+  for (const m of t.matchAll(re)) {
+    const w = norm(m[2]), pre = w ? p.units.filter((x) => norm(x.n).startsWith(w)) : [];
+    const u = w ? p.units.find((x) => norm(x.n) === w) ?? (pre.length === 1 ? pre[0] : undefined) : p.units[0]; /* T-4: 2b5 = 2 bó 5 cây (chữ đầu đơn vị) */
+    if (!u) return { err: `không có đơn vị "${m[2]}" (có: ${p.units.map((x) => x.n).join(', ')})` };
+    v += +m[1].replace(',', '.') * u.f;
+  }
+  return { v: r3(v) };
+}
+export const qf = (n: number) => (n % 1 ? String(r3(n)).replace('.', ',') : fmt(n));
+/* 1385 cây → "= 23 thùng 5 cây" theo đơn vị lớn nhất; chưa đủ 1 đơn vị lớn → '' */
+export function qConv(p: Product, v: number) {
+  const big = p.units.slice(1).filter((u) => u.f > 1).sort((a, b) => b.f - a.f)[0], q = big ? Math.floor(v / big.f + 1e-9) : 0, rr = q ? r3(v - q * big.f) : 0;
+  return q > 0 ? `= ${q} ${big.n}${rr ? ` ${qf(rr)} ${p.units[0].n}` : ''}` : '';
+}
+export const REASONS = ['Kiểm kê thực tế', 'Hàng hư hỏng', 'Mất / thất thoát', 'Nhập tồn đầu kỳ', 'Đổi trả ngoài phiếu'];
+export function chErrors(chs: Ch[]) {
+  const e: string[] = [];
+  for (const c of chs) {
+    if (c.f === 'name' && !String(c.v).trim()) e.push('tên trống');
+    if ((c.f === 'base' || c.f === 'cost') && +c.v < 0) e.push(flab(c.f) + ' không được âm');
+    if ((c.f === 'stock' || c.f === 'min') && (Number.isNaN(+c.v) || +c.v < 0)) e.push(flab(c.f) + ' không hợp lệ');
+    if (c.bad) e.push('bảo hành gõ sai (VD 12, 7n, 1 năm, k)');
+    if (c.f === 'sz') { const r = parseSz(String(c.v)); if (r.err) e.push('kích thước: ' + r.err); }
+  }
+  return uniq(e);
+}
+const today = () => new Date().toLocaleDateString('vi-VN');
+/* áp các thay đổi; trả số phiếu điều chỉnh (nếu có sửa tồn) */
+/* INV-05 phiếu điều chỉnh tồn (một phiếu nhiều dòng): dùng chung cho Hàng hoá (sửa tồn), Cần mua, duyệt tồn từ phiếu báo kho (INV-15) */
+/* bản thật: lib/sync gắn hàm ghi phiếu lên máy chủ (sổ kho chỉ ghi thêm); bản dữ liệu giả để trống */
+export const onAdj: { f: ((ls: { pid: string; vid: string | null; v: number }[], why: string) => void) | null } = { f: null };
+export function adjStock(ls: { pid: string; vid: string | null; v: number }[], why: string, by: string) {
+  const lines: { n: string; o: number; v: number }[] = [], ch: typeof ls = [];
+  for (const a of ls) {
+    const p = P(a.pid)!, o = a.vid ? p.variants!.stock[a.vid] ?? 0 : p.stock;
+    if (o === a.v) continue;
+    ch.push(a);
+    lines.push({ n: p.name + (a.vid ? ' ' + vnE(p, a.vid) : ''), o, v: a.v });
+    if (a.vid) p.variants!.stock[a.vid] = a.v; else p.stock = a.v;
+  }
+  if (!lines.length) return '';
+  const no = 'ĐC-' + String(HH.adj.length + 1).padStart(4, '0');
+  HH.adj.push({ no, at: new Date().toISOString(), by, why, lines });
+  onAdj.f?.(ch, why);
+  return no;
+}
+/* Kích thước: hàng (k null) hoặc phần riêng của loại; null = chưa có / theo hàng */
+export function setSz(p: Product, k: string | null, v: number[] | null) {
+  if (!k) { p.sz = v; return; }
+  const ov = (p.variants!.ov ??= {}), o = (ov[k] ??= {});
+  if (v?.length) o.sz = v; else { delete o.sz; if (!Object.keys(o).length) delete ov[k]; }
+}
+export function applyCh(chs: Ch[], why: string, by: string) {
+  const st: { pid: string; vid: string | null; v: number }[] = [];
+  for (const c of chs) {
+    const p = P(c.pid)!, v = c.v;
+    if (c.f === 'stock') st.push({ pid: c.pid, vid: c.k, v: +v });
+    else if (c.f === 'sz') setSz(p, c.k, parseSz(String(v)).v ?? null);
+    else if (c.f === 'cost') { HH.clog.push({ pid: p.id, k: c.k, o: +c.o, v: +v, by, at: today() }); if (c.k) (p.variants!.cost ??= {})[c.k] = +v; else p.costFix = +v; }
+    else if (c.f.startsWith('g:')) { const g = c.f.slice(2); p.gp ??= {}; if (+v) p.gp[g] = { p: +v }; else delete p.gp[g]; }
+    else if (c.f === 'war') { p.warrantyOwn = v !== ''; if (v) p.warranty = String(v); }
+    else if (c.f === 'min' && c.k) { const m = (p.variants!.min ??= {}); if (v === '') delete m[c.k]; else m[c.k] = +v; }
+    else if (c.k) p.variants!.price[c.k] = +v;
+    else if (c.f === 'name' || c.f === 'alias' || c.f === 'shelf' || c.f === 'cat') (p[c.f] as string) = String(v).trim();
+    else (p[c.f as 'base' | 'min'] as number) = +v;
+  }
+  return adjStock(st, why, by);
+}
+
+/* ---------- ITM-11 hàng loạt ---------- */
+export type Bk = { how: 'pct' | 'vnd' | 'mg'; val: string; rnd: number };
+export function bkRows(ids: string[]) {
+  return ids.map(P).filter((p): p is Product => !!p && p.st !== 'luu')
+    .flatMap((p) => (p.variants ? vkeys(p).filter((k) => p.variants!.price[k]).map((k) => ({ p, k: k as string | null, n: p.name + ' ' + vnE(p, k) })) : [{ p, k: null as string | null, n: p.name }]));
+}
+export function bkNew(r: { p: Product; k: string | null }, bk: Bk) {
+  const o = baseOf(r.p, r.k), v = +String(bk.val).replace(',', '.'), c = costOf(r.p, r.k);
+  if (!bk.val || Number.isNaN(v)) return o;
+  const x = bk.how === 'pct' ? o * (1 + v / 100) : bk.how === 'vnd' ? o + v : c / (1 - v / 100);
+  return Math.max(0, Math.round(x / bk.rnd) * bk.rnd);
+}
+export type Bg = { g: string; how: 'le' | 'von' | 'rm'; val: string; rnd: number };
+export function bgNew(p: Product, bg: Bg): { x: { p?: number; pct?: number } | null; t?: string; same?: boolean; skip?: string } {
+  const v = +String(bg.val).replace(',', '.'), cur = p.gp?.[bg.g] ? clone(p.gp[bg.g]) : null;
+  if (bg.how === 'rm') return { x: null, t: 'bỏ (giá lẻ)' };
+  if (!bg.val || Number.isNaN(v)) return { x: cur, same: true };
+  if (p.variants) return bg.how === 'le' ? { x: { pct: v }, t: '−' + v + '% từng loại' } : { x: cur, skip: 'hàng nhiều loại: chỉ đặt theo % giá lẻ' };
+  if (bg.how === 'le' && !p.base) return { x: cur, skip: 'chưa có giá lẻ' };
+  if (bg.how === 'von' && noCost(p)) return { x: cur, skip: 'chưa có vốn' };
+  const n = Math.round((bg.how === 'le' ? p.base * (1 - v / 100) : costOf(p, null) * (1 + v / 100)) / bg.rnd) * bg.rnd;
+  return { x: { p: n }, t: fmt(n) };
+}
+
+/* ---------- ITM-20 giá trị loại: "110" · "16-90" (mọi giá trị danh mục trong dải) · "12 14 16" · "Ø21" · "1,6" ---------- */
+export function parseVals(d: AttrDef, text: string): { vals: string[]; range?: [number, number] } {
+  let t = String(text || '').trim();
+  if (d.pre) t = t.split(d.pre).join('').trim();
+  if (!t) return { vals: [] };
+  const m = /^(\d+(?:[.,]\d+)?)\s*[-–]\s*(\d+(?:[.,]\d+)?)$/.exec(t);
+  if (m) { const a = +m[1].replace(',', '.'), b = +m[2].replace(',', '.'), lo = Math.min(a, b), hi = Math.max(a, b); return { range: [lo, hi], vals: d.values.filter((v) => /^[\d.]+$/.test(v) && +v >= lo && +v <= hi) }; }
+  /* "; " hoặc dấu phẩy không nằm giữa số = ngăn giá trị · trong mỗi phần: từ có chữ số đứng riêng ("21 27 34"), giá trị đã có (kể cả nhiều chữ) nhận đúng,
+     các chữ mới liền nhau gộp thành một ("Lục Giác" không tách thành Lục + Giác) */
+  let parts = t.split(/;|,(?!\d)|(?<!\d),/);
+  if (parts.length === 1 && !/\s/.test(t) && (t.match(/,/g) ?? []).length > 1) parts = t.split(',');
+  const known = (s: string) => d.values.find((v) => norm(v) === norm(s)) ?? Object.keys(d.alias ?? {}).find((v) => norm(d.alias![v]) === norm(s));
+  const tk: string[] = [];
+  for (const part of parts) {
+    const w = part.trim().split(/\s+/).filter(Boolean);
+    for (let i = 0; i < w.length;) {
+      let len = Math.min(3, w.length - i), hit: string | undefined;
+      for (; len > 1 && !(hit = known(w.slice(i, i + len).join(' '))); len--);
+      if (hit) { tk.push(hit); i += len; continue; }
+      if (/\d/.test(w[i]) || known(w[i])) { tk.push(w[i++]); continue; }
+      let j = i + 1;
+      while (j < w.length && !/\d/.test(w[j]) && !known(w[j])) j++;
+      tk.push(w.slice(i, j).join(' ')); i = j;
+    }
+  }
+  return { vals: uniq(tk.map(normVal).filter(Boolean)) }; /* Lát 0 · 0-5: 370w → 370W, 1,60 → 1.6 */
+}
+export const presetItems = () => attrDefs.flatMap((d) => (d.presets ?? []).map((x) => ({ v: d.key + '|' + x.n, t: d.label + ': ' + x.n, s: x.vals.map((v) => lab(d, v)).join(' ') })));
+export function presetOf(v: string) { if (!v) return null; const [k, n] = v.split('|'), d = def(k), x = d?.presets?.find((y) => y.n === n); return d && x ? { d, x } : null; }
+
+/* VAR-08 dán bảng: nhận Ø / DN15 / 1,6 / "Thép mạ" (nhiều chữ); giá trị lạ = giá trị mới vào danh mục */
+export type PasteRow = { n: number; line: string; err?: string; k?: string; vals?: string[]; price?: number; st?: string; neu?: string[]; has?: boolean };
+function matchVal(p: Product, key: string | undefined, tk: string[], pos: number) {
+  const d = def(key)!, cand = [...d.values, ...(p.variants!.attrs.find((a) => a.key === key)?.values ?? [])];
+  const clean = (s: string) => { s = s.trim(); if (d.pre && s.startsWith(d.pre)) s = s.slice(d.pre.length); return /^\d+,\d+$/.test(s) ? s.replace(',', '.') : s; };
+  for (let len = Math.min(3, tk.length - pos); len >= 1; len--) {
+    const s = clean(tk.slice(pos, pos + len).join(' '));
+    let hit = cand.find((v) => norm(v) === norm(s) || (/^[\d.]+$/.test(v) && /^[\d.]+$/.test(s) && +v === +s));
+    hit ??= Object.keys(d.alias ?? {}).find((v) => norm(d.alias![v]) === norm(s));
+    if (hit) return { v: hit, len };
+  }
+  return { v: clean(tk[pos]), len: 1, neu: true };
+}
+export function pasteParse(p: Product, text: string): PasteRow[] {
+  const A = p.variants!.attrs, out: PasteRow[] = [];
+  text.split('\n').forEach((raw, n) => {
+    const line = raw.trim();
+    if (!line) return;
+    const tk = (/\t|;|\|/.test(line) ? line.split(/\t|;|\|/) : line.split(/\s+/)).map((x) => x.trim()).filter(Boolean), vals: string[] = [], neu: string[] = [];
+    let pos = 0;
+    for (const a of A) {
+      if (pos >= tk.length) { out.push({ n: n + 1, line, err: 'thiếu ' + a.label }); return; }
+      const r = matchVal(p, a.key, tk, pos);
+      vals.push(r.v); if (r.neu) neu.push(lab(a, r.v)); pos += r.len;
+    }
+    const k = vals.join('-');
+    /* T-4: sau giá có thể thêm cột tồn ("21 1.6 41000 25"); "-" ở giá = bỏ qua giá ("21 1.6 - 25") */
+    const st = tk.slice(pos + 1).join(' ');
+    if (st && parseStk(p, st) && 'err' in parseStk(p, st)!) { out.push({ n: n + 1, line, err: 'tồn ' + (parseStk(p, st) as { err: string }).err }); return; }
+    out.push({ n: n + 1, line, k, vals, price: pos < tk.length && !/^[-—]$/.test(tk[pos]) ? money(tk[pos]) : 0, ...(st ? { st } : {}), neu, has: p.variants!.stock[k] !== undefined });
+  });
+  return out;
+}
+/* áp bảng dán vào hàng đang sửa: giá trị mới vào danh mục dùng chung; trả số loại mới */
+export function applyPaste(p: Product, rows: PasteRow[]) {
+  const V = p.variants!;
+  let nw = 0;
+  for (const r of rows) {
+    if (r.err) continue;
+    r.vals!.forEach((v, i) => { const a = V.attrs[i], d = defOf(a); if (!d.values.includes(v)) d.values = nat([...d.values, v]); if (!a.values.includes(v)) a.values = nat([...a.values, v]); });
+    if (V.stock[r.k!] === undefined) { V.stock[r.k!] = 0; nw++; }
+    if (r.price) V.price[r.k!] = r.price;
+  }
+  return nw;
+}
+
+/* ---------- thuộc tính dùng chung (ITM-07) ---------- */
+export const usage = (k: string) => products.flatMap((p) => { const i = p.variants?.attrs.findIndex((a) => a.key === k) ?? -1; return i > -1 ? [{ p, i }] : []; });
+export function valUse(k: string, v: string) {
+  let n = 0, ps = 0;
+  for (const u of usage(k)) { const c = Object.keys(u.p.variants!.stock).filter((x) => vparts(x)[u.i] === v).length; if (c) ps++; n += c; }
+  return { sku: n, ps };
+}
+export const syncAttr = (a: AttrDef) => { for (const u of usage(a.key)) { const x = u.p.variants!.attrs[u.i]; x.label = a.label; x.pre = a.pre; x.suf = a.suf; x.sp = a.sp; x.kind = a.kind; x.codes = a.codes; } };
+/* đổi tên / gộp giá trị ở mọi hàng; trả tên các hàng bị trùng (đã có loại cả hai giá trị) thì không làm gì */
+export function renameVal(a: AttrDef, v: string, nv: string) {
+  const clash = uniq(usage(a.key).filter((u) => Object.keys(u.p.variants!.stock).some((k) => { const q = vparts(k); if (q[u.i] !== v) return false; q[u.i] = nv; return u.p.variants!.stock[q.join('-')] !== undefined; })).map((u) => u.p.name));
+  if (clash.length) return clash;
+  for (const u of usage(a.key)) {
+    const re = (k: string) => { const q = vparts(k); if (q[u.i] === v) q[u.i] = nv; return q.join('-'); };
+    for (const f of ['price', 'stock', 'no'] as const) { /* H7 / H8: số loại + mã vạch theo loại đổi khoá cùng */
+      const o = u.p.variants![f];
+      if (o) u.p.variants![f] = Object.fromEntries(Object.keys(o).map((k) => [re(k), o[k]]));
+    }
+    for (const b of u.p.bars ?? []) if (b.k) b.k = re(b.k);
+    syncVals(u.p);
+  }
+  a.values = nat(uniq(a.values.map((y) => (y === v ? nv : y))));
+  for (const f of ['codes', 'alias'] as const) { const m = a[f]; if (m?.[v] != null) { m[nv] ??= m[v]; delete m[v]; } }
+  syncAttr(a);
+  return [];
+}
+
+/* ---------- bộ ghim (ITM-10 · PNS): mục → hàng hiện trên POS theo đúng thứ tự ---------- */
+export const setOf = (id: string) => pinned.find((s) => s.id === id);
+export function pinPids(items: string[]) {
+  const out: string[] = [];
+  for (const it of items) {
+    const [t, rest] = [it.slice(0, 1), it.slice(2)];
+    const ids = t === 'c' ? inCat(rest, false).map((p) => p.id) : [rest.split('|')[0]];
+    for (const id of ids) if (!out.includes(id)) out.push(id);
+  }
+  return out;
+}
+export function itemTxt(it: string) {
+  const t = it.slice(0, 1), id = it.slice(2);
+  if (t === 'c') return { n: 'Cả nhóm: ' + pathOf(id), k: 'nhóm (tự cập nhật)', p: inCat(id, false).length + ' hàng', st: '' };
+  const [pid, vid] = id.split('|'), p = P(pid);
+  if (!p) return { n: '(đã xoá)', k: '', p: '', st: '' };
+  const s = vid ? p.variants!.stock[vid] ?? 0 : stockSum(p);
+  return { n: p.name + (vid ? ' ' + vnE(p, vid) : ''), k: vid ? 'loại' : 'hàng', p: vid ? fmt(p.variants!.price[vid] || 0) + 'đ' : priceTxt(p), st: s <= 0 ? 'hết hàng' : 'tồn ' + s };
+}
+export function pinHits(q: string, have: string[]) {
+  if (!q.trim()) return [];
+  const out: { it: string; n: string }[] = [];
+  if (/^(nhom|nhóm)\b/i.test(q.trim())) { const qq = q.trim().replace(/^\S+\s*/, ''); for (const x of flat().filter((y) => isLeaf(y.c) && match(qq, y.c.name))) out.push({ it: 'c:' + x.c.id, n: 'Cả nhóm: ' + pathOf(x.c.id) }); }
+  for (const p of products.filter((x) => (x.st ?? 'ban') === 'ban')) {
+    if (p.variants && /\d/.test(q)) for (const k of vkeys(p)) { const nm = p.name + ' ' + vnE(p, k); if (match(q, nm + ' ' + p.alias + ' ' + vparts(k).join(' '))) out.push({ it: `v:${p.id}|${k}`, n: nm }); }
+    if (match(q, `${p.name} ${p.alias} ${p.code}`)) out.push({ it: 'p:' + p.id, n: p.name + (p.variants ? ' (mọi loại)' : '') });
+  }
+  return out.filter((x) => !have.includes(x.it)).slice(0, 8);
+}
+/* POS chỉ hiện hàng đang bán / chờ duyệt (ITM-02: ngừng bán, lưu trữ ẩn khỏi POS) */
+export const onSale = (p: Product) => p.st !== 'ngung' && p.st !== 'luu' && p.st !== 'tam'; /* BH-4: mã hàng tạm chỉ đi qua đơn đặt / báo giá */
+export { sameWar };

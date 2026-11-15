@@ -1,0 +1,18 @@
+# SITE_ADDRESS: tên máy / IP trong mạng cửa hàng (VD 192.168.1.10). tls internal = chứng chỉ nội bộ của Caddy, cài CA một lần trên các máy quầy.
+# DEFAULT_SNI: mở bằng IP (VD Tailscale 100.x) thì trình duyệt không gửi tên máy → Caddy dùng chứng chỉ của địa chỉ này
+{
+	default_sni {$DEFAULT_SNI:localhost}
+}
+
+{$SITE_ADDRESS:localhost} {
+	tls internal
+	encode gzip
+	handle /api/* {
+		reverse_proxy backend:8000
+	}
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+}

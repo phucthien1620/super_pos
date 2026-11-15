@@ -1,0 +1,16 @@
+{
+  "_": "Lát 0: một bộ ví dụ cho cả frontend/src/lib/codes.ts (codes.test.ts) và backend/catalog/codes.py (test_codes.py). Để ở frontend vì build Docker của web chỉ thấy thư mục frontend. Thuộc tính, hàng là ví dụ.",
+  "normVal": [["370w", "370W"], ["370 W", "370W"], ["1.60", "1.6"], ["1,6", "1.6"], ["2,50", "2.5"], ["10", "10"], ["1.5kw", "1.5kW"], ["2 hp", "2HP"],
+              ["5l", "5L"], ["Inox", "Inox"], ["  Thép   mạ ", "Thép mạ"], ["M8", "M8"], ["3.0", "3"], ["20mm", "20mm"]],
+  "valCode": [["1.6", "", "16"], ["370W", "", "370"], ["Inox", "", "IN"], ["Thép mạ", "", "TM"], ["Đồng thau mạ kẽm", "", "DTM"], ["M8", "", "M8"],
+              ["DN15", "", "DN15"], ["Ø21", "Ø", "21"], ["21", "Ø", "21"], ["1/2\"", "", "12"], ["Đỏ", "", "DO"], ["1.5kW", "", "15"]],
+  "codeSugs": [["Bơm chìm 750W", "", [], ["BC750", "BC750-2", "BC750-3"]],
+               ["Bơm chìm 750W", "Pentax", ["BC750"], ["BC750-PE", "BC750-2", "BC750-3"]],
+               ["Ống nhựa PPR phi 21 dày 2.3", "", [], ["ONPP21", "ONPP21-2", "ONPP21-3"]],
+               ["Keo dán ống", "", [], ["KDO", "KDO-2", "KDO-3"]],
+               ["Máy cắt sắt cầm tay 2000W", "", [], ["MCSC2000", "MC2000-2", "MC2000-3"]],
+               ["", "", [], []]],
+  "clash": [[{"values": ["1.6", "16"]}, {"16": ["1.6", "16"]}],
+            [{"values": ["1.6", "16"], "codes": {"16": "X16"}}, {}],
+            [{"values": ["Trắng", "Tròn"]}, {"TR": ["Trắng", "Tròn"]}]]
+}

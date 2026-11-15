@@ -1,0 +1,99 @@
+# Super POS · một máy mini PC Linux: docker compose up -d (xem .env.example)
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-superpos}
+      POSTGRES_USER: ${POSTGRES_USER:-superpos}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?đặt POSTGRES_PASSWORD trong .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      retries: 10
+
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      POSTGRES_HOST: db
+      BACKUP_CMD: python backupreq.py   # B6: lô nhập Excel lớn nhờ container backup sao lưu trước
+      BACKUP_STATUS: /bkreq/status      # B5: POS hỏi lần sao lưu cuối
+      BACKUP_DIR: /backups              # màn Dữ liệu & sao lưu: liệt kê + Chủ tải về (chỉ đọc)
+      MEDIA_ROOT: /app/media            # DV-3 ảnh sửa / BH
+    volumes:
+      - bkreq:/bkreq
+      - media:/app/media
+      - ./backups:/backups:ro
+    depends_on:
+      db:
+        condition: service_healthy
+      media-init:
+        condition: service_completed_successfully
+
+  # FX-1: volume ảnh có thể do container backup tạo trước (chủ root) → backend (user app 10001) ghi lỗi 500. Chạy một lần mỗi lần up, xong tự thoát
+  media-init:
+    image: postgres:16-alpine
+    command: chown -R 10001 /m
+    volumes:
+      - media:/m
+    restart: "no"
+
+  # B1 / B2: sao lưu PostgreSQL hằng đêm ra ./backups (giữ 14 bản), xem deploy/backup-loop.sh
+  backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    command: sh /backup-loop.sh
+    environment:
+      PGHOST: db
+      PGUSER: ${POSTGRES_USER:-superpos}
+      PGDATABASE: ${POSTGRES_DB:-superpos}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?đặt POSTGRES_PASSWORD trong .env}
+      BACKUP_KEEP: ${BACKUP_KEEP:-14}
+    volumes:
+      - ./backups:/backups
+      - bkreq:/bkreq
+      - media:/media:ro                # DV-3: chép ảnh ra backups/media
+      - ./deploy/backup-loop.sh:/backup-loop.sh:ro
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # GD-1: đẩy bản sao lưu đêm + ảnh lên Google Drive (mã hoá). Cài một lần: deploy/drive.sh cai. Chưa cài thì container chỉ chờ, không báo lỗi.
+  cloud:
+    image: rclone/rclone:1.68.2
+    restart: unless-stopped
+    entrypoint: ["sh", "/cloud-loop.sh"]
+    environment:
+      BACKUP_CRYPT_PASS: ${BACKUP_CRYPT_PASS:-}
+      BACKUP_CRYPT_SALT: ${BACKUP_CRYPT_SALT:-}
+      DRIVE_DIR: ${DRIVE_DIR:-SuperPOS}
+    volumes:
+      - ./backups:/backups:ro
+      - bkreq:/bkreq
+      - ./rclone:/config/rclone        # token Google (rclone tự làm mới token nên cần ghi được); không đưa lên git
+      - ./deploy/cloud-loop.sh:/cloud-loop.sh:ro
+
+  web:
+    build: ./frontend
+    restart: unless-stopped
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-localhost}
+      DEFAULT_SNI: ${DEFAULT_SNI:-localhost}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    depends_on:
+      - backend
+
+volumes:
+  bkreq:
+  media:
+  pgdata:
+  caddy_data:
