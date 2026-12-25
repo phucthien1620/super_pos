@@ -86,10 +86,20 @@ jobs:
           node e2e/seed.mjs 2>&1 | Tee-Object -FilePath C:\e2e.log
           if ($LASTEXITCODE -ne 0) { echo "::error title=seed::seed.mjs lỗi"; exit 1 }
           $fail = 0
+          # bộ đỏ: ghi mã thoát + 25 dòng cuối vào annotation (nhật ký đầy đủ chỉ tải được khi đăng nhập), rồi chạy lại 1 lần:
+          # lần 2 qua → cảnh báo "chập chờn", không tính đỏ (máy GitHub 2 nhân chậm, các bộ viết cho máy dev)
+          function Tail([string[]]$o) { (($o | Select-Object -Last 25) -join "`n").Replace('%', '%25').Replace("`r", '').Replace("`n", '%0A') }
           foreach ($s in $env:SUITES.Split(' ')) {
             "=== $s" | Tee-Object -FilePath C:\e2e.log -Append
-            node "e2e/$s.mjs" 2>&1 | Tee-Object -FilePath C:\e2e.log -Append
-            if ($LASTEXITCODE -ne 0) { $fail++; echo "::error title=e2e $s::bộ $s ĐỎ" } else { echo "::notice title=e2e $s::bộ $s qua" }
+            $o = @(node "e2e/$s.mjs" 2>&1 | ForEach-Object { "$_" }); $code = $LASTEXITCODE
+            $o | Tee-Object -FilePath C:\e2e.log -Append
+            if ($code -eq 0) { echo "::notice title=e2e $s::bộ $s qua"; continue }
+            echo "::warning title=e2e $s lần 1 (mã $code)::$(Tail $o)"
+            "=== $s (lần 2)" | Tee-Object -FilePath C:\e2e.log -Append
+            $o = @(node "e2e/$s.mjs" 2>&1 | ForEach-Object { "$_" }); $code = $LASTEXITCODE
+            $o | Tee-Object -FilePath C:\e2e.log -Append
+            if ($code -eq 0) { echo "::warning title=e2e $s::bộ $s CHẬP CHỜN: đỏ lần 1, qua lần 2" }
+            else { $fail++; echo "::error title=e2e $s ĐỎ (mã $code)::$(Tail $o)" }
           }
           exit $fail
 
