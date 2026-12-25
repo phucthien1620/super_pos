@@ -50,8 +50,13 @@ await price.fill('14000'); await price.press('Enter'); await w(400);
 ok(await pg.locator('#pin-in').isVisible() && await pg.locator('[role=radiogroup][aria-label="Người duyệt"] [role=radio]').count() === 2, 'nhân viên dưới giá sàn: hộp PIN + chọn người duyệt (Chủ / Cô Hoa), không còn PIN 1234');
 await pg.fill('#pin-in', '111111'); await kb.press('Enter'); await w(800);
 ok(/PIN sai · còn 4 lần/.test(await pg.textContent('[data-modal]')), 'PIN duyệt sai: máy chủ đếm');
-await pg.fill('#pin-in', '204816'); await kb.press('Enter'); await w(1200);
-ok(!(await pg.locator('#pin-in').count()), 'PIN Chủ đúng: duyệt xong');
+await pg.fill('#pin-in', '204816'); await kb.press('Enter');
+{ /* chờ hộp đóng thay vì chờ cố định 1,2 s: máy Windows 2 nhân của GitHub (argon2 + Chromium) chậm hơn (WIN-1) */
+  const t0 = Date.now();
+  await pg.locator('#pin-in').waitFor({ state: 'detached', timeout: 6000 }).catch(() => {});
+  ok(!(await pg.locator('#pin-in').count()), `PIN Chủ đúng: duyệt xong (${Date.now() - t0} ms)`);
+  if (await pg.locator('#pin-in').count()) console.log('  hộp PIN còn mở:', (await pg.textContent('[data-modal]'))?.replace(/\s+/g, ' ').slice(0, 300));
+}
 /* Hùng: sai 5 lần → tạm khoá → Chủ mở khoá → PIN tạm → bắt đặt PIN mới */
 await kb.press('Alt+u'); await w(600);
 ok(await pg.locator('[data-testid=login]').count() === 1 && !(await pg.locator('[data-testid=lockban]').count()), 'Alt+U đổi người dùng');

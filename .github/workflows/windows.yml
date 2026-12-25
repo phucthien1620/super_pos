@@ -121,7 +121,7 @@ jobs:
             }
           }
           if (Test-Path C:\e2e.log) {
-            Select-String -Path C:\e2e.log -Pattern '^FAIL|Error:|^===' | Select-Object -First 40 | ForEach-Object { $_.Line } | Out-File C:\e2e-fail.log
+            Select-String -Path C:\e2e.log -Pattern '^FAIL|Error:|^===|hộp PIN còn mở' | Select-Object -First 40 | ForEach-Object { $_.Line } | Out-File C:\e2e-fail.log
             Ann C:\e2e-fail.log "e2e: các dòng FAIL" 40
           }
           Ann "$env:DATA\logs\backend.log" "backend.log (cuối)"
