@@ -64,6 +64,8 @@ jobs:
           $port = (Select-String -Path "$env:DATA\config.env" -Pattern '^HTTPS_PORT=(.*)').Matches[0].Groups[1].Value
           $hport = (Select-String -Path "$env:DATA\config.env" -Pattern '^HTTP_PORT=(.*)').Matches[0].Groups[1].Value
           $url = if ($port -eq '443') { 'https://localhost' } else { "https://localhost:$port" }
+          # như real.sh: nới giới hạn nhập PIN (mặc định 20/phút, đếm theo IP: bộ auth cố ý sai PIN nhiều lần → bộ sau bị chặn, CI lượt 8)
+          $env:PIN_RATE = '1000/min'
           Start-Process -FilePath $py -ArgumentList "$env:OUT\SuperPOS\spos_win.py", "--data", $env:DATA, "start" -RedirectStandardOutput C:\start.log -RedirectStandardError C:\start.err -WindowStyle Hidden
           $ok = $false
           $t0 = Get-Date
@@ -86,19 +88,14 @@ jobs:
           node e2e/seed.mjs 2>&1 | Tee-Object -FilePath C:\e2e.log
           if ($LASTEXITCODE -ne 0) { echo "::error title=seed::seed.mjs lỗi"; exit 1 }
           $fail = 0
-          # bộ đỏ: ghi mã thoát + 25 dòng cuối vào annotation (nhật ký đầy đủ chỉ tải được khi đăng nhập), rồi chạy lại 1 lần:
-          # lần 2 qua → cảnh báo "chập chờn", không tính đỏ (máy GitHub 2 nhân chậm, các bộ viết cho máy dev)
+          # bộ đỏ: ghi mã thoát + 25 dòng cuối vào annotation (nhật ký đầy đủ chỉ tải được khi đăng nhập).
+          # Không chạy lại: dữ liệu đã bị lần 1 sửa (real.sh khôi phục bản chụp mỗi bộ, ở đây các bộ chạy nối tiếp) → lần 2 vô nghĩa (CI lượt 8)
           function Tail([string[]]$o) { (($o | Select-Object -Last 25) -join "`n").Replace('%', '%25').Replace("`r", '').Replace("`n", '%0A') }
           foreach ($s in $env:SUITES.Split(' ')) {
             "=== $s" | Tee-Object -FilePath C:\e2e.log -Append
             $o = @(node "e2e/$s.mjs" 2>&1 | ForEach-Object { "$_" }); $code = $LASTEXITCODE
             $o | Tee-Object -FilePath C:\e2e.log -Append
-            if ($code -eq 0) { echo "::notice title=e2e $s::bộ $s qua"; continue }
-            echo "::warning title=e2e $s lần 1 (mã $code)::$(Tail $o)"
-            "=== $s (lần 2)" | Tee-Object -FilePath C:\e2e.log -Append
-            $o = @(node "e2e/$s.mjs" 2>&1 | ForEach-Object { "$_" }); $code = $LASTEXITCODE
-            $o | Tee-Object -FilePath C:\e2e.log -Append
-            if ($code -eq 0) { echo "::warning title=e2e $s::bộ $s CHẬP CHỜN: đỏ lần 1, qua lần 2" }
+            if ($code -eq 0) { echo "::notice title=e2e $s::bộ $s qua" }
             else { $fail++; echo "::error title=e2e $s ĐỎ (mã $code)::$(Tail $o)" }
           }
           exit $fail
