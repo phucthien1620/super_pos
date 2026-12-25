@@ -39,17 +39,31 @@ jobs:
         id: build
         run: deploy/windows/build.ps1 -Out $env:OUT
 
-      - name: Cài (init) + bật
+      - name: Cài (init)
         timeout-minutes: 10
         run: |
           $ErrorActionPreference = 'Continue'
-          $py = "$env:OUT\SuperPOS\python\python.exe"
-          "204816" | & $py "$env:OUT\SuperPOS\spos_win.py" --data $env:DATA init --ip 127.0.0.1 --owner "Chủ" --pin-stdin
+          "204816" | & "$env:OUT\SuperPOS\python\python.exe" "$env:OUT\SuperPOS\spos_win.py" --data $env:DATA init --ip 127.0.0.1 --owner "Chủ" --pin-stdin
           if ($LASTEXITCODE -ne 0) { echo "::error title=init::spos_win.py init lỗi $LASTEXITCODE"; exit 1 }
-          # init tự chọn cổng (80 / 443 bận thì 8080 / 8443): đọc lại cổng HTTPS đã chọn
+
+      - name: Chromium cho e2e
+        working-directory: frontend
+        run: npx playwright install chromium | Out-Null
+
+      # GitHub tắt mọi tiến trình nền của một bước khi bước đó xong (CI lượt 5: chỉ còn postgres) → bật máy chủ, thêm người dùng
+      # và e2e phải nằm CHUNG một bước. Máy tiệm không bị vậy (Đợt 2 chạy bằng dịch vụ Windows).
+      - name: Bật máy chủ + người dùng mẫu + e2e trình duyệt
+        timeout-minutes: 35
+        working-directory: frontend
+        env:
+          TZ: Asia/Ho_Chi_Minh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $py = "$env:OUT\SuperPOS\python\python.exe"
+          # init tự chọn cổng (80 / 443 bận thì 8080 / 8443): đọc lại cổng đã chọn
           $port = (Select-String -Path "$env:DATA\config.env" -Pattern '^HTTPS_PORT=(.*)').Matches[0].Groups[1].Value
+          $hport = (Select-String -Path "$env:DATA\config.env" -Pattern '^HTTP_PORT=(.*)').Matches[0].Groups[1].Value
           $url = if ($port -eq '443') { 'https://localhost' } else { "https://localhost:$port" }
-          "SPOS_URL=$url" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           Start-Process -FilePath $py -ArgumentList "$env:OUT\SuperPOS\spos_win.py", "--data", $env:DATA, "start" -RedirectStandardOutput C:\start.log -RedirectStandardError C:\start.err -WindowStyle Hidden
           $ok = $false
           $t0 = Get-Date
@@ -59,32 +73,16 @@ jobs:
           }
           Get-Content C:\start.log, C:\start.err
           if (-not $ok) { echo "::error title=start::máy chủ không lên sau 3 phút"; exit 1 }
-          echo "::notice title=start::máy chủ Windows lên, $url trả 200 (cổng HTTP $((Select-String -Path "$env:DATA\config.env" -Pattern '^HTTP_PORT=(.*)').Matches[0].Groups[1].Value))"
+          echo "::notice title=start::máy chủ Windows lên sau $([int]((Get-Date) - $t0).TotalSeconds) giây, $url trả 200 (cổng HTTP $hport)"
 
-      - name: Tin chứng chỉ gốc Caddy (giống cài lên máy quầy)
-        run: |
-          certutil -f -addstore Root "$env:DATA\caddy\caddy\pki\authorities\local\root.crt"
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-
-      - name: Thêm người dùng mẫu (như real.sh)
-        timeout-minutes: 5
-        run: |
-          $ps = (Get-Process python,postgres,caddy -ErrorAction SilentlyContinue | Group-Object Name | ForEach-Object { "$($_.Name) x$($_.Count)" }) -join ', '
-          echo "::notice title=tiến trình sau bước bật::$ps"
+          # người dùng mẫu như real.sh
           $code = "from core.models import User`nfor n, r in [('Cô Hoa', 'nha'), ('Lan', 'nv'), ('Hùng', 'nv')]:`n    u = User(name=n, role=r); u.set_pin('204816'); u.save()"
-          & "$env:OUT\SuperPOS\python\python.exe" "$env:OUT\SuperPOS\spos_win.py" --data $env:DATA manage shell -c $code
-          if ($LASTEXITCODE -ne 0) { exit 1 }
+          & $py "$env:OUT\SuperPOS\spos_win.py" --data $env:DATA manage shell -c $code
+          if ($LASTEXITCODE -ne 0) { echo "::error title=users::thêm người dùng mẫu lỗi"; exit 1 }
 
-      - name: e2e trình duyệt trên máy chủ Windows
-        timeout-minutes: 25
-        working-directory: frontend
-        env:
-          TZ: Asia/Ho_Chi_Minh
-        run: |
-          $ErrorActionPreference = 'Continue'
-          $env:REAL_URL = "$env:SPOS_URL/"; $env:API_URL = $env:SPOS_URL
+          # e2e: Chromium tin chứng chỉ qua kho Windows (start đã certutil); node tin qua NODE_EXTRA_CA_CERTS
+          $env:REAL_URL = "$url/"; $env:API_URL = $url
           $env:NODE_EXTRA_CA_CERTS = "$env:DATA\caddy\caddy\pki\authorities\local\root.crt"
-          npx playwright install chromium | Out-Null
           node e2e/seed.mjs 2>&1 | Tee-Object -FilePath C:\e2e.log
           if ($LASTEXITCODE -ne 0) { echo "::error title=seed::seed.mjs lỗi"; exit 1 }
           $fail = 0
