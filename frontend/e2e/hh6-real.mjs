@@ -2,7 +2,7 @@
    tên phụ dưới tên sửa tại ô · Xếp (máy nhớ) + cột Giá đổi + mốc / lịch sử giá · Đang bán tách Ngừng bán (dòng nhắc) · Bỏ qua tem · Chuyển kệ · Quản lý kệ (đổi tên / gộp)
    · Không bán ở POS · hàng tạm: gợi ý giá lần trước (dùng lại mã TMP) + Thành hàng bán (mã chuẩn mới) · điện thoại: Xếp trong Lọc, "giá … " đầu dòng phụ. Chạy qua e2e/real.sh */
 import { chromium } from 'playwright';
-import { asUser, BASE } from './seed.mjs';
+import { asUser, BASE, edPg, selAct } from './seed.mjs';
 
 let fail = 0;
 const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fail++; };
@@ -10,7 +10,7 @@ const { call } = await asUser('Chủ');
 const T = Date.now() % 100000, K = 'HH6' + T, KA = 'KA' + T, KB = 'KB' + T;
 const P = (o) => ({ alias: '', spec: '', brand: '', units: [{ n: 'cái', f: 1 }], saleUnit: 'cái', buyUnit: 'cái', warranty: 'Không', gp: {}, floor: 0, cat: 'dn-van', costFix: 1000, ...o });
 await call('POST', 'catalog/products', P({ id: 'ha' + T, code: 'HA' + T, name: K + ' Vòi A', base: 10000, shelf: KA }));
-await call('POST', 'catalog/products', P({ id: 'hb' + T, code: 'HB' + T, name: K + ' Vòi B', alias: 'vòi bê ' + T, base: 20000, shelf: KB }));
+await call('POST', 'catalog/products', P({ id: 'hb' + T, code: 'HB' + T, name: K + ' Vòi B', alias: 'vòi bê ' + T, spec: 'ren 21 mm', base: 20000, shelf: KB }));
 await call('POST', 'catalog/products', P({ id: 'hn' + T, code: 'HN' + T, name: K + ' Vòi cũ', base: 9000, st: 'ngung' }));
 await call('POST', 'sales/customers', { id: 'c6' + T, name: 'Anh Sáu ' + T, type: 'than', member: false, group: 'Lẻ', phone: '0903 66' + String(T).padStart(5, '0').slice(-4), limit: 0 });
 const FR = (n, p) => ({ name: n, unit: 'chai', qty: 1, price: p });
@@ -20,7 +20,7 @@ const prod = async (id) => (await call('GET', 'catalog')).products.find((x) => x
 
 const br = await chromium.launch(), errs = [];
 for (const [W, H] of [[1440, 900], [390, 844]]) {
-  const ph = W < 800, ctx = await br.newContext({ viewport: { width: W, height: H } }), pg = await ctx.newPage(), kb = pg.keyboard, w = (t = 400) => pg.waitForTimeout(t);
+  const ph = W < 800, ctx = await br.newContext({ viewport: { width: W, height: H } }), pg = await edPg(ctx), kb = pg.keyboard, w = (t = 400) => pg.waitForTimeout(t);
   pg.on('pageerror', (e) => errs.push(e.message));
   if (ph) await ctx.addInitScript(() => { try { localStorage.removeItem('spos.hh.view'); } catch { /* */ } });
   const esc = async () => { while (await pg.locator('[data-modal]').count()) { await kb.press('Escape'); await w(200); } };
@@ -48,7 +48,14 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     ok(await pg.locator(`#sp-t tr[data-id="hn${T}"]`).count() === 1, `${W}: Xem → lọc Ngừng bán`);
     await pg.click('[data-testid=sp-st] >> text=Đang bán'); await w(400);
     /* tên phụ dưới tên */
-    await pg.check('#t-al-d'); await w(300);
+    /* người dùng 2026-11-21: bật / tắt tên phụ chỉ còn 1 chỗ (Cột ▾); thêm "Thông số nối liền tên" */
+    ok(!(await pg.locator('#t-al-d').count()), `${W}: thanh công cụ không còn ô "Tên phụ dưới tên" (chỉ ở Cột ▾)`);
+    await pg.click('#b-cols'); await w(300); await pg.check('#col-al'); await w(300);
+    await pg.check('#col-sp'); await w(300);
+    ok(/· ren 21 mm/.test(await txt(`#sp-t tr[data-id="hb${T}"] [data-testid=sp-in]`)), `${W}: bật "Thông số nối liền tên" → "· ren 21 mm" ngay sau tên hàng`);
+    await pg.uncheck('#col-sp'); await w(300);
+    ok(!(await pg.locator('[data-testid=sp-in]').count()), `${W}: tắt → không hiện thông số`);
+    await pg.click('#b-cols'); await w(300);
     ok(await pg.locator(`#sp-t tr[data-id="hb${T}"] [data-testid=al-row] input`).inputValue() === 'vòi bê ' + T, `${W}: bật "Tên phụ dưới tên" → dòng tên phụ dưới tên (sửa lỗi nút)`);
     await pg.fill(`#sp-t tr[data-id="ha${T}"] input[data-f=alias]`, 'vòi a ' + T); await kb.press('Control+Enter'); await w(1500);
     ok((await prod('ha' + T))?.alias === 'vòi a ' + T, `${W}: sửa tên phụ tại ô, Ctrl+Enter lưu lên máy chủ`);
@@ -69,14 +76,14 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     ok((await prod('hb' + T))?.nopos === true, `${W}: Không bán ở POS lưu lên máy chủ`);
     /* Cần in lại tem: Bỏ qua */
     await pg.fill('#q', K); await w(400);
-    await pg.click('[data-testid=sp-st] >> text=Cần in lại tem kệ'); await w(400);
+    await pg.getByTestId('tk-tem').click(); await w(400);
     ok(await pg.locator(`#sp-t tr[data-id="hb${T}"] [data-testid=tem-skip]`).count() === 1, `${W}: đổi giá → Cần in lại tem, dòng có Bỏ qua`);
     await pg.click(`#sp-t tr[data-id="hb${T}"] [data-testid=tem-skip]`); await w(1200);
     ok(!(await pg.locator(`#sp-t tr[data-id="hb${T}"]`).count()) && !(await call('GET', 'catalog')).reprint.some((x) => x.startsWith('hb' + T + '|')), `${W}: Bỏ qua → ra khỏi danh sách (máy chủ)`);
     await pg.click('[data-testid=sp-st] >> text=Đang bán'); await w(400);
     /* Chuyển kệ */
     await pg.check(`#sp-t tr[data-id="ha${T}"] input[type=checkbox]`); await pg.check(`#sp-t tr[data-id="hb${T}"] input[type=checkbox]`); await w(200);
-    await pg.click('#sel-ke'); await w(300);
+    await selAct(pg, 'sel-ke'); await w(300);
     ok(await pg.evaluate(() => document.activeElement?.id === 'ke-v' && document.activeElement.list?.options.length > 0), `${W}: hộp Chuyển kệ: con trỏ ở ô kệ, có danh sách kệ đã có`);
     await pg.click('#ke-go'); await w(200);
     ok(/Chọn hoặc gõ kệ/.test(await txt('#ke-err')), `${W}: chưa chọn kệ → báo lỗi, không đóng`);
@@ -95,7 +102,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     ok((await prod('ha' + T)).shelf === KA && !(await pg.locator(`[data-qk="${KB}X"]`).count()), `${W}: gộp xong: còn một kệ`);
     await pg.click(`[data-qn="${KA}"]`); await w(500);
     ok(/Kệ: /.test(await txt('[data-testid=f-ke]')) && await pg.locator('#sp-t tr[data-id]').count() >= 2, `${W}: bấm số hàng → bảng lọc theo kệ`);
-    await pg.click('[aria-label="Bỏ lọc kệ"]'); await w(300);
+    await pg.click('[data-fc=ke] button'); await w(300);
     /* Hàng tạm: thành hàng bán */
     await pg.fill('#q', K); await pg.click('[data-testid=sp-st] >> text=Hàng tạm'); await w(400);
     ok(/1 lần/.test(await txt(`#sp-t tr[data-id="${t1}"] [data-testid=sold]`)) || /0 lần/.test(await txt(`#sp-t tr[data-id="${t1}"] [data-testid=sold]`)), `${W}: lọc Hàng tạm có cột Đã bán`);

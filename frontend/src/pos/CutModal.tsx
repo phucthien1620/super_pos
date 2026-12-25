@@ -71,7 +71,7 @@ export function CutModal({ pid, lineKey, qty0, onClose, onMore, askPin }: {
   };
 
   return (
-    <Modal size="lg" title={<span className="inline-flex items-center gap-2"><Scissors className="size-4" />Cắt lẻ · {p.name}</span>} onClose={onClose}
+    <Modal ce size="lg" title={<span className="inline-flex items-center gap-2"><Scissors className="size-4" />Cắt lẻ · {p.name}</span>} onClose={onClose}
       footer={<>
         <button className="btn" onClick={onClose}>{isNew ? 'Huỷ' : 'Đóng'}</button>
         {!isNew && <button className="btn add" onClick={onMore}><Plus />Cắt thêm đoạn khác</button>}
@@ -148,7 +148,7 @@ export function CutModal({ pid, lineKey, qty0, onClose, onMore, askPin }: {
                 );
               })}
             </div>
-            <p className="text-[11.5px] text-muted mt-1.5">↑↓ đi giữa các đoạn · Space chọn / bỏ · Enter xác nhận · mỗi đoạn giữ mã cũ</p>
+            <p className="text-[11.5px] text-muted mt-1.5 max-sm:hidden">↑↓ đi giữa các đoạn · Space chọn / bỏ · Enter xác nhận · mỗi đoạn giữ mã cũ</p>
           </> : <>
           <span className="lbl mt-2.5">Đoạn dở còn (ngắn → dài) · chọn đoạn để cắt</span>
           <div className="flex flex-col gap-1">

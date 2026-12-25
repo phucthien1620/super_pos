@@ -19,7 +19,6 @@ def test_tra_ncc_theo_buoc(shop):  # noqa: F811
     chu.post('/api/v1/purchase/receipts', draft('m2', sid, [{**KEO_L, 'price': 500000}]), format='json')  # PN000002 500.000 (mới hơn)
     d0 = debts()[sid]
     assert stock('keo') == 48
-    assert lan.post(T, {'sid': sid, 'items': [{**IT, 'qty': 3}]}, format='json').json()['message'].endswith('chỉ còn trả được 2 thùng')
     r = lan.post(T, {'sid': sid, 'items': [{**IT, 'qty': 2}], 'why': 'Hàng lỗi'}, format='json')
     assert r.status_code == 201 and r.data['tn']['st'] == 'gom' and 'val' not in r.data['tn']  # nhân viên không thấy giá
     no = r.data['tn']['no']

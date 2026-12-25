@@ -79,7 +79,10 @@ def check(d):
                 raise ApiError('invalid', 'Hồ sơ hàng đích thiếu loại đang có (tải lại rồi gộp)', {'field': 'product'})
         elif not dst.get('variants'):
             raise ApiError('invalid', 'Hàng mới phải là hàng nhiều loại', {'field': 'product'})
+        elif not 1 <= len(dst['variants'].get('attrs') or []) <= 3:  # GHX-1 R1 (a): hàng mới tối đa 3 thuộc tính
+            raise ApiError('invalid', 'Hàng mới: 1 đến 3 thuộc tính', {'field': 'product'})
         keys = set((dst.get('variants') or {}).get('price') or {})
+    na = len((dst.get('variants') or {}).get('attrs') or []) if kind != 'C' else 0
     min_src = 2 if kind != 'A' else 1
     if len(src) < min_src:
         raise ApiError('invalid', f'Cần ít nhất {min_src} hàng nguồn', {'field': 'src'})
@@ -99,6 +102,8 @@ def check(d):
         k = '' if kind == 'C' else str(rows.get(p.id) or '')
         if kind != 'C' and (not k or k not in keys):
             iss.append(['chặn', 'chưa chọn loại đích'])
+        elif kind != 'C' and (len(k.split('-')) != na or any(not x.strip() for x in k.split('-'))):  # GHX-1: loại = đủ giá trị mỗi thuộc tính
+            iss.append(['chặn', 'chưa đủ giá trị loại'])
         f = Decimal(1) if kind == 'C' and p.id == d.get('keep') else _f(p, dst)
         if f is None:
             iss.append(['chặn', f'đơn vị "{p.units[0]["n"]}" khác "{(dst.get("units") or [{}])[0].get("n")}" của hàng đích, chưa có hệ số quy đổi'])

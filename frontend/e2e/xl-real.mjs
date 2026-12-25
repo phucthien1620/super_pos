@@ -4,7 +4,7 @@
    hộp Nhập tại màn (Thuộc tính, file CSV) ghi lô; Người nhà xuất cần PIN Chủ; nhân viên không có nút / ô tick. Chạy qua e2e/real.sh */
 import { chromium } from 'playwright';
 import { bang, reveal, shut } from './bang.mjs';
-import { asUser, BASE } from './seed.mjs';
+import { asUser, BASE, selAct } from './seed.mjs';
 
 let fail = 0;
 const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fail++; };
@@ -31,7 +31,8 @@ const go = async (pg) => { const [d] = await Promise.all([pg.waitForEvent('downl
 
 { /* ===== Chủ · 1440 ===== */
   const { pg, errs } = await login('Chủ'), kb = pg.keyboard, w = (t = 300) => pg.waitForTimeout(t);
-  ok(await pg.locator('#xl-b-dm').count() === 1 && !(await pg.locator('#b-excel').count()), 'Sản phẩm: có nút Excel ▾, ⋯ không còn mục Nhập / xuất cũ');
+  await reveal(pg, '#xl-b-dm'); /* HHX-1: Excel ở Sản phẩm nằm trong ⋯ */
+  ok(await pg.locator('#xl-b-dm').count() === 1 && !(await pg.locator('#b-excel').count()), 'Sản phẩm: ⋯ có nút Excel ▾, không còn mục Nhập / xuất cũ');
   await pg.evaluate(() => document.activeElement?.blur()); await kb.press('Alt+x'); await w();
   const m = await txt(pg, '[data-testid=xl-pop]');
   ok(/Xuất tất cả/.test(m) && /Tải mẫu trống/.test(m) && /Nhập từ file/.test(m) && /Lịch sử nhập/.test(m) && !/đang lọc|đã chọn/.test(m), 'Alt+X mở menu: Xuất tất cả · Tải mẫu · Nhập · Lịch sử (chưa lọc / chọn: không có 2 mục kia)');
@@ -40,7 +41,7 @@ const go = async (pg) => { const [d] = await Promise.all([pg.waitForEvent('downl
   ok(!(await pg.locator('[data-testid=xl-pop]').count()), 'Esc đóng menu');
   /* tick 2 hàng → thanh chọn → Xuất Excel */
   await pg.getByLabel('Chọn Ống PVC Bình Minh', { exact: true }).check(); await pg.getByLabel('Chọn Keo dán ống', { exact: true }).check(); await w();
-  await pg.click('#sel-xl'); await pg.waitForSelector('[data-testid=xl-cnt]'); await w(500);
+  await selAct(pg, 'sel-xl'); await pg.waitForSelector('[data-testid=xl-cnt]'); await w(500);
   ok(await pg.getAttribute('#xl-sc-sel', 'aria-checked') === 'true' && /Đã chọn \(2\)/.test(await txt(pg, '#xl-sc-sel')), 'thanh chọn → hộp Xuất, phạm vi "Đã chọn (2)" chọn sẵn');
   const tabs = await pg.locator('[data-testid=xl-tab]').allTextContents();
   ok(tabs.length === 4 && /Cơ bản/.test(tabs[0]) && /Loại/.test(tabs[1]) && /Bổ sung/.test(tabs[2]) && /Thuộc tính/.test(tabs[3]), 'xem trước 4 trang tính (NX-2): Cơ bản + Loại + Bổ sung + Thuộc tính · ' + tabs.join(' | '));
@@ -49,11 +50,11 @@ const go = async (pg) => { const [d] = await Promise.all([pg.waitForEvent('downl
   await pg.locator('[data-testid=xl-tab]').nth(3).click(); await w();
   ok((await pg.locator('[data-testid=xl-pv] thead th').allTextContents()).join('|').startsWith('Thuộc tính|Tiền tố|Hậu tố|Hậu tố cách khoảng|Tên gọi khác ký hiệu|Kiểu|Giá trị'), 'trang tính Thuộc tính: Thuộc tính · Tiền tố · Hậu tố · cách khoảng · Tên gọi khác ký hiệu · Kiểu · Giá trị …');
   const d = await go(pg); await w(500);
-  ok(/^danh-muc-\d{4}-\d{2}-\d{2}\.xlsx$/.test(d.suggestedFilename()) && /Đã xuất .*nhật ký/.test((await pg.locator('[role=status]').allTextContents()).join(' ')), 'XUẤT FILE: tải danh-muc-<ngày>.xlsx, báo đã ghi nhật ký');
+  ok(/^danh-muc-\d{4}-\d{2}-\d{2}\.xlsx$/.test(d.suggestedFilename()) && /Đã xuất .*nhật ký/.test((await pg.locator('[role=status], [data-testid=toast-err]').allTextContents()).join(' ')), 'XUẤT FILE: tải danh-muc-<ngày>.xlsx, báo đã ghi nhật ký');
   await pg.click('text=Bỏ chọn'); await w();
   /* đang lọc */
   await pg.fill('#q', 'keo'); await w(400);
-  await pg.click('#xl-b-dm'); await w();
+  await reveal(pg, '#xl-b-dm'); await pg.click('#xl-b-dm'); await w();
   ok(/Xuất đang lọc \(\d+\)/.test(await txt(pg, '[data-testid=xl-pop]')), 'đang tìm "keo": menu có "Xuất đang lọc (n)"');
   await kb.press('Escape'); await pg.fill('#q', ''); await w();
   /* Thuộc tính: nhập tại màn bằng file CSV */
@@ -78,6 +79,7 @@ const go = async (pg) => { const [d] = await Promise.all([pg.waitForEvent('downl
   await kb.press('Escape'); await w();
   /* Mua hàng › Phiếu nhập */
   await pg.evaluate(() => { location.hash = '#/mua-hang'; }); await w(900);
+  await pg.click('#pn-selmode'); await w(); /* MH-13: ô tick chỉ hiện khi bấm "Chọn" */
   const picks = pg.locator('[data-testid=pn-pick]');
   ok(await picks.count() >= 2 && await pg.locator('#xl-b-pn').count() === 1, 'Phiếu nhập: ô tick từng phiếu + Excel ▾');
   await picks.nth(0).check(); await picks.nth(1).check(); await w();
@@ -100,7 +102,7 @@ const go = async (pg) => { const [d] = await Promise.all([pg.waitForEvent('downl
 }
 { /* ===== Người nhà: xuất cần PIN Chủ ===== */
   const { pg, errs } = await login('Cô Hoa'), w = (t = 300) => pg.waitForTimeout(t);
-  await pg.click('#xl-b-dm'); await w();
+  await reveal(pg, '#xl-b-dm'); await pg.click('#xl-b-dm'); await w();
   ok(/cần PIN Chủ/.test(await txt(pg, '[data-testid=xl-pop]')), 'Người nhà: menu ghi "cần PIN Chủ duyệt"');
   await pg.click('[data-testid=xl-all]'); await pg.waitForSelector('[data-testid=xl-cnt]'); await w(400);
   ok(/PIN Chủ/.test(await txt(pg, '#xl-go')) && await pg.locator('[data-testid=xl-pinnote]').count() === 1, 'hộp Xuất: nút "XUẤT FILE (PIN Chủ)" + dòng nhắc');
@@ -108,7 +110,7 @@ const go = async (pg) => { const [d] = await Promise.all([pg.waitForEvent('downl
   ok(/Cần Chủ duyệt/.test(((await pg.locator('[data-modal]').last().textContent()) ?? '')) && !(await pg.locator('[role=radio]', { hasText: 'Cô Hoa' }).count()), 'bấm XUẤT: hộp PIN chỉ Chủ duyệt (không chọn được Người nhà)');
   await pg.fill('#pin-in', '204816');
   const [d] = await Promise.all([pg.waitForEvent('download'), pg.keyboard.press('Enter')]); await w(500);
-  ok(/^danh-muc-/.test(d.suggestedFilename()) && /Chủ duyệt/.test((await pg.locator('[role=status]').allTextContents()).join(' ')), 'PIN Chủ đúng → tải file, báo "(Chủ duyệt)"');
+  ok(/^danh-muc-/.test(d.suggestedFilename()) && /Chủ duyệt/.test((await pg.locator('[role=status], [data-testid=toast-err]').allTextContents()).join(' ')), 'PIN Chủ đúng → tải file, báo "(Chủ duyệt)"');
   ok(!errs.length, 'không lỗi JS (Người nhà) ' + errs.join(' | '));
 }
 { /* ===== Nhân viên: không có nút / ô tick ===== */
@@ -117,6 +119,7 @@ const go = async (pg) => { const [d] = await Promise.all([pg.waitForEvent('downl
 }
 { /* ===== 390px ===== */
   const { pg, errs } = await login('Chủ', 390, 844);
+  await reveal(pg, '#xl-b-dm');
   ok(await pg.locator('#xl-b-dm').isVisible() && await pg.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), '390: Sản phẩm có nút Excel, không cuộn ngang');
   await pg.evaluate(() => { location.hash = '#/mua-hang'; }); await pg.waitForTimeout(800);
   await reveal(pg, '#xl-b-pn');

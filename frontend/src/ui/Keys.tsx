@@ -2,17 +2,21 @@
    Ctrl+Enter = nút chính (.btn.pri ở chân) của popup trên cùng · Alt+chữ = nút có data-k trong popup trên cùng (không có popup: cả trang)
    Ctrl+S = nút data-save (lưu tạm) · Giữ Alt = hiện nhãn phím trên nút · F1 = trợ giúp của khối đang đứng (nút ? trong [data-help] / hộp gần nhất), không có thì bảng phím tắt · ? (khi không gõ trong ô) / Ctrl+/ = bảng phím tắt.
    Trang/hộp tự xử lý phím trước thì gọi preventDefault, bộ dùng chung bỏ qua. */
+import { BackChip } from './Go';
 import { useEffect, useState } from 'react';
 import { match } from '../lib/search';
 import { keysHelp, Modal } from './Modal';
+import { PrintModal, type PrintDoc } from './Print';
+import { usePos } from '../pos/usePos';
 
 /* phím, chức năng, (tuỳ) việc làm luôn khi bấm dòng trong bảng phím tắt */
-type K = [string, string, (() => void)?];
+type K = [string, string, (() => void)?, string?]; /* POS-19: cột 4 = nhóm trong bảng phím (thiếu: "Phím riêng của màn này") */
 const COMMON: K[] = [
   ['Enter', 'Xác nhận ô / dòng đang chọn, sang bước kế'], ['Esc', 'Lùi một bước: xoá ô tìm → đóng popup'], ['↑ ↓', 'Di chuyển trong danh sách, kết quả tìm, bảng'],
   ['Tab', 'Sang ô kế theo thứ tự nhìn'], ['Space', 'Tích / bỏ tích dòng đang chọn'], ['Ctrl+Enter', 'Nút chính của hộp thoại (lưu / áp / hoàn tất)'],
   ['Ctrl+Z', 'Hoàn tác lần thêm hàng gần nhất'], ['Ctrl+S', 'Lưu tạm (nháp) · POS: giữ bill'], ['Alt+chữ', 'Nút có nhãn phím (giữ Alt để xem)'],
   ['SL*tên', 'Ô tìm hàng: thêm luôn số lượng (5*keo, 2 bịch*ốc)'], ['F1', 'Trợ giúp của khối đang đứng'], ['? / Ctrl+/', 'Bảng phím tắt này'],
+  ['◥ góc ô hàng', 'Hàng nên mời khách trước (Alt+I xem lời gợi ý)'], /* UT-1 cờ ưu tiên bán: chỉ người bán biết quy ước */
 ];
 let pageKeys: K[] = [], hardKeys: string[] = [];
 /* phím riêng của màn đang đứng (hiện trong bảng phím tắt); gán mỗi lần vẽ để việc "làm luôn" dùng trạng thái mới nhất, rời màn thì xoá */
@@ -41,10 +45,9 @@ type Row = { g: string; k: string; t: string; run?: () => void };
 function openRows(): { rows: Row[]; dup: string[] } {
   const sc = scope(), inM = sc !== document, bs = [...sc.querySelectorAll<HTMLElement>('[data-k]')].filter(vis).filter((b) => !(b as HTMLButtonElement).disabled);
   const lab = (b: HTMLElement) => (b.textContent?.trim() || b.title || b.getAttribute('aria-label') || '').replace(/\s+/g, ' ').slice(0, 70);
-  const rows: Row[] = [
-    ...bs.map((b) => ({ g: inM ? 'Trên hộp đang mở' : 'Trên màn đang mở', k: b.dataset.kl ?? 'Alt+' + b.dataset.k!.toUpperCase(), t: lab(b), run: () => b.click() })),
-    ...pageKeys.map(([k, t, run]) => ({ g: 'Phím riêng của màn này', k, t, run })), ...COMMON.map(([k, t]) => ({ g: 'Dùng chung mọi nghiệp vụ', k, t })),
-  ];
+  const btn: Row[] = bs.map((b) => ({ g: inM ? 'Trên hộp đang mở' : 'Trên màn đang mở', k: b.dataset.kl ?? 'Alt+' + b.dataset.k!.toUpperCase(), t: lab(b), run: () => b.click() }));
+  const pg: Row[] = pageKeys.map(([k, t, run, g]) => ({ g: g ?? 'Phím riêng của màn này', k, t, run }));
+  const rows: Row[] = [...(inM ? [...btn, ...pg] : [...pg, ...btn]), ...COMMON.map(([k, t]) => ({ g: 'Dùng chung mọi nghiệp vụ', k, t }))]; /* POS-19 B: không có hộp mở → phím của màn (Phím F) lên đầu */
   const by: Record<string, string[]> = {};
   for (const b of bs) (by[b.dataset.k!] ??= []).push(lab(b));
   const dup = [...Object.entries(by).filter(([, v]) => v.length > 1).map(([k, v]) => `Alt+${k.toUpperCase()}: ${v.length} nút (${v.join(' · ')})`),
@@ -52,7 +55,7 @@ function openRows(): { rows: Row[]; dup: string[] } {
   return { rows, dup };
 }
 export function KeysLayer() {
-  const [help, setHelp] = useState<{ rows: Row[]; dup: string[] } | null>(null), [q, setQ] = useState(''), [sel, setSel] = useState(0);
+  const [help, setHelp] = useState<{ rows: Row[]; dup: string[] } | null>(null), [q, setQ] = useState(''), [sel, setSel] = useState(0), [prt, setPrt] = useState<PrintDoc | null>(null), pos = usePos();
   const show = () => { setHelp(openRows()); setQ(''); setSel(0); };
   keysHelp.open = show;
   useEffect(() => {
@@ -86,12 +89,13 @@ export function KeysLayer() {
     document.addEventListener('keydown', down); document.addEventListener('keyup', up); addEventListener('blur', blur);
     return () => { document.removeEventListener('keydown', down); document.removeEventListener('keyup', up); removeEventListener('blur', blur); };
   }, []);
+  if (prt) return <PrintModal d={prt} onClose={() => setPrt(null)} onPrint={pos.toast} />;
   if (!help) return null;
   const rs = help.rows.filter((r) => match(q, r.k + ' ' + r.t + ' ' + r.g)), at = Math.max(0, Math.min(sel, rs.length - 1));
   const run = (r?: Row) => { if (!r?.run) return; setHelp(null); setTimeout(r.run, 30); };
   let g = '';
   return (
-    <Modal title="Phím tắt" onClose={() => setHelp(null)}>
+    <Modal title="Phím tắt" onClose={() => setHelp(null)} footer={<button className="btn max-sm:min-h-11" data-testid="keys-print" title="In 1 trang A4 dán cạnh quầy" onClick={() => { setPrt(keysDoc(help.rows)); setHelp(null); }}>In bảng phím</button>}>
       {help.dup.length > 0 && <div className="alert warn mb-2 text-[12.5px]" data-testid="keys-dup">⚠ Phím trùng: {help.dup.join(' · ')}</div>}
       <input autoFocus className="fld" id="keys-q" aria-label="Tìm phím tắt" placeholder="Tìm theo việc · VD: khach hoi, in" value={q} autoComplete="off"
         onChange={(e) => { setQ(e.target.value); setSel(0); }}
@@ -113,5 +117,12 @@ export function KeysLayer() {
 }
 /* nút "Phím tắt ?" cho thanh đầu các màn (điện thoại: trong ☰) */
 export function KeysBtn({ short }: { short?: boolean }) { /* short: thanh trên POS chật → chỉ "?", < 1024 px dùng ☰ › Phím tắt / F1 */
-  return <button className={`btn ghost sm ${short ? '!px-2 font-bold max-lg:hidden' : 'max-sm:hidden'}`} id="keys-btn" title="Phím tắt của màn này (F1 · ?)" aria-label="Phím tắt" onClick={() => keysHelp.open()}>{short ? '?' : 'Phím tắt ?'}</button>;
+  return <>{!short && <BackChip />}<button className={`btn ghost sm ${short ? '!px-2 font-bold max-lg:hidden' : 'max-sm:hidden'}`} id="keys-btn" title="Phím tắt của màn này (F1 · ?)" aria-label="Phím tắt" onClick={() => keysHelp.open()}>{short ? '?' : 'Phím tắt ?'}</button></>;
+}
+/* POS-19 B: bảng phím in 1 trang A4 (xem trước ở khung in chung) — mọi nhóm của bảng đang mở, 2 cột */
+export function keysDoc(rows: Row[]): PrintDoc {
+  const gs = [...new Set(rows.map((r) => r.g))];
+  return { type: 'Bảng phím tắt', title: 'BẢNG PHÍM TẮT', def: 'A4', raw: () => <div style={{ columnCount: 2, columnGap: 24, fontSize: 11.5 }}>{gs.map((g) => <div key={g} style={{ breakInside: 'avoid', marginBottom: 10 }}>
+    <b style={{ display: 'block', borderBottom: '1px solid #999', marginBottom: 3 }}>{g}</b>
+    {rows.filter((r) => r.g === g).map((r, i) => <div key={i} style={{ display: 'flex', gap: 8, padding: '1px 0' }}><b style={{ flex: 'none', minWidth: 92 }}>{r.k}</b><span>{r.t}</span></div>)}</div>)}</div> };
 }

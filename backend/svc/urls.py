@@ -13,10 +13,12 @@ urlpatterns = [
     path('svc/photo/<int:pid>', v.PhotoOne.as_view()),
     path('svc/photo-cfg', v.PhotoCfg.as_view()),
     path('svc/ext', v.Ext.as_view()),
+    path('svc/doi-cho', v.DoiCho.as_view()),
     path('svc/c6', v.C6.as_view()),
     path('svc/kiem', v.Kiem.as_view()),
     path('svc/sc/<str:no>/doi', v.Doi.as_view()),
     path('svc/sc/<str:no>/lh', v.Lh.as_view()),
+    path('svc/sc/<str:no>/sdt', v.Sdt.as_view()),  # DV-15
     path('svc/sc/<str:no>/bo', v.Bo.as_view()),
     path('svc/sc/<str:no>/xl', v.Xl.as_view()),
 ]

@@ -9,7 +9,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fail++;
 const br = await chromium.launch(), pg = await br.newPage({ viewport: { width: 1440, height: 900 } }), errs = [];
 pg.on('pageerror', (e) => errs.push(e.message));
 const kb = pg.keyboard, w = (t = 200) => pg.waitForTimeout(t);
-const toast = async () => (await pg.locator('[role=status]').allTextContents()).join(' ');
+const toast = async () => (await pg.locator('[role=status], [data-testid=toast-err]').allTextContents()).join(' ');
 const go = async (h) => { await pg.evaluate(() => { location.hash = '#/'; }); await w(); await pg.evaluate((x) => { location.hash = x; }, h); await w(400); };
 await pg.goto(URL + '?fresh'); await pg.waitForSelector('[data-pid]');
 

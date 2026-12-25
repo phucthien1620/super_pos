@@ -51,16 +51,56 @@ def debts():
     return {r['supplier_id']: r['a'] for r in SupMove.objects.values('supplier_id').annotate(a=Sum('amt'))}
 
 
-def _paid():
-    """Đã trả theo phiếu nhập {no: tiền} và phần trả vào nợ đầu kỳ {sid: tiền} từ phiếu chi."""
-    by_no, by_open = {}, {}
+def _paid(pre=None):
+    """Đã trả theo phiếu nhập {no: tiền} và phần trả vào nợ đầu kỳ {sid: tiền} từ phiếu chi.
+    PTT-1: phiếu chi trả trước (alloc pre, no = số đơn mua) chia vào các phiếu nhập của đơn đó theo thứ tự; đơn đã đóng còn dư →
+    "NCC đang giữ tiền", tự trừ các phiếu nhập còn nợ của NCC (cũ trước). pre (dict) nhận {po: {no: [đã trả trước, đã dùng]}, w: {sid}, h: {sid}}."""
+    by_no, by_open, pp = {}, {}, {}
     for p in [*Pay.objects.exclude(alloc=[]), *Adj.objects.exclude(alloc=[])]:  # Lát D: phiếu điều chỉnh giảm gạch nợ như trả nợ
         for a in p.alloc:
-            if a['no']:
+            if a.get('pre'):
+                pp[a['no']] = pp.get(a['no'], Z) + _d(a['amt'])
+            elif a['no']:
                 by_no[a['no']] = by_no.get(a['no'], Z) + _d(a['amt'])
             else:
                 by_open[p.supplier_id] = by_open.get(p.supplier_id, Z) + _d(a['amt'])
+    if pp:
+        _pre_split(pp, by_no, pre if pre is not None else {})
     return by_no, by_open
+
+
+def _pre_split(pp, by_no, out):
+    """PTT-1: chia tiền trả trước vào phiếu nhập (xem _paid)."""
+    pos = {o.no: o for o in Po.objects.filter(no__in=list(pp))}
+    rec = {n for o in pos.values() for n in o.recs}
+    pns = {p.no: p for p in Pn.objects.filter(no__in=rec)}
+    rem = lambda pn: max(Z, _d(pn.data.get('payable') or 0) - by_no.get(pn.no, Z))  # noqa: E731
+    out.update(po={}, w={}, h={})
+    held = {}
+    for no, t in pp.items():
+        o, left = pos.get(no), t
+        if not o:
+            continue
+        for r in o.recs:
+            pn = pns.get(r)
+            if pn and pn.st == 'nhap' and left > 0:
+                x = min(rem(pn), left)
+                by_no[r], left = by_no.get(r, Z) + x, left - x
+        out['po'][no] = [num(t), num(t - left)]
+        if left > 0:
+            k = 'w' if o.st in OPEN_PO else 'h'
+            (held if k == 'h' else out['w'])[o.supplier_id] = (held if k == 'h' else out['w']).get(o.supplier_id, Z) + left
+    for sid, left in held.items():  # R2 (a): dư → tự trừ phiếu nhập còn nợ của NCC, cũ trước
+        for pn in Pn.objects.filter(supplier_id=sid, st='nhap').order_by('at'):
+            if left <= 0:
+                break
+            x = min(rem(pn), left)
+            if x > 0:
+                by_no[pn.no], left = by_no.get(pn.no, Z) + x, left - x
+        if left > 0:
+            out['h'][sid] = left
+    out['w'] = {k: num(v) for k, v in out['w'].items() if v > 0}
+    out['h'] = {k: num(v) for k, v in out['h'].items()}
 
 
 def _opening():
@@ -83,9 +123,12 @@ def _rets(skip=None):
     out = {}
     for t in Tn.objects.filter(st__in=('giao', 'xong')).exclude(pk=skip):
         for x in t.lines:
+            if x.get('np'):  # MH-15: phần trả không gắn phiếu nhập
+                continue
             m, q = out.setdefault(x.get('pn') or t.pn_id, {}), _d(x['qty'])
             if t.rej == 'kho' and x.get('acc') is not None:
                 q = _d(x['acc'])
+            q -= _d(x.get('back') or 0)  # MH-15 đợt 2: NCC đổi / sửa đã nhận về
             m[x['i']] = m.get(x['i'], 0) + q
     return out
 
@@ -98,17 +141,17 @@ def _pn_front(pn, paid, rets, mgr):
     d, rt = pn.data, rets.get(pn.id, {})
     ls = []
     for i, x in enumerate(pn.lines):
-        o = {k: x.get(k) for k in ('pid', 'vid', 'unit', 'qty', 'price', 'dT', 'dV', 'upd', 'net', 'real', 'ord', 'cd', 'km', 'vr') if x.get(k) is not None}
+        o = {k: x.get(k) for k in ('pid', 'vid', 'unit', 'qty', 'tg', 'price', 'dT', 'dV', 'upd', 'net', 'real', 'ord', 'cd', 'km', 'vr', 'ra', 'tt', 'kg', 'pk') if x.get(k) is not None}
         o['vid'] = x.get('vid') or None  # nhớ giá NCC (PUR-21): hàng một loại vid null như máy khách (thiếu khoá → không khớp, rơi về giá nhập thực CK 0)
         if rt.get(i):
             o['ret'] = rt[i]
         if not mgr:
             o.update(price=0, dT='%', dV=0)
-            o.pop('net', None), o.pop('real', None), o.pop('vr', None)
+            o.pop('net', None), o.pop('real', None), o.pop('vr', None), o.pop('tt', None), o.pop('pk', None)  # NKG-1: thành tiền / giá kg cũng là giá nhập
         ls.append(o)
-    o = {'no': pn.no, 'sid': pn.supplier_id, 'place': pn.place, 'off': _off(pn.at), 'inv': pn.inv, 'invD': pn.inv_date or None,
+    o = {'no': pn.no, 'sid': pn.supplier_id, 'place': pn.place, 'off': _off(pn.at), 'at': pn.at.isoformat(timespec='milliseconds'), 'inv': pn.inv, 'invD': pn.inv_date or None,
          'st': ST[pn.st], 'by': pn.by.name, 'from': pn.po or None,
-         'note': pn.note, 'ph': pn.ph, 'lines': ls,
+         'note': pn.note, 'ph': pn.ph, 'lines': ls, **({'late': pn.data['late']} if pn.data.get('late') else {}),
          'dT': '%', 'dV': 0, 'fee': 0, 'feeTo': 'other', 'feeBy': 'value', 'goods': 0, 'od': 0, 'payable': 0, 'paid': 0}
     if mgr and pn.st == 'nhap':
         o.update({k: d.get(k) for k in ('dT', 'dV', 'fee', 'feeTo', 'feeBy', 'goods', 'od', 'payable')}, paid=num(paid.get(pn.no, Z)))
@@ -116,6 +159,8 @@ def _pn_front(pn, paid, rets, mgr):
             o['dueOff'] = _off(date.fromisoformat(d['due']))
         if d.get('vat'):
             o['vat'] = d['vat']
+        if d.get('gh'):  # NCT-1 phiếu NCC giảm giá HĐ
+            o['gh'] = [{k: g[k] for k in ('no', 'amt', 'why', 'by')} | {'off': _off(datetime.fromisoformat(g['at']))} for g in d['gh']]
         if d.get('adj'):  # MH-9C6 phiếu điều chỉnh gắn với phiếu nhập
             o['dcn'] = [{'no': a['no'], 'why': a['why'], 'by': a['by'], 'dn': a['dn'], 'off': _off(datetime.fromisoformat(a['at']))} for a in d['adj']]
     return o
@@ -132,15 +177,42 @@ def board(key):
     return b.value if b else []
 
 
+def prices2(ln, data):
+    """GN-1 hai giá nhập của một dòng phiếu, theo đơn vị nhỏ nhất: v có chi phí (− CK phiếu + phí + VAT, chia cả hàng tặng) · n giá NCC (sau CK dòng; chỉ gửi khi khác v)
+    · p đơn giá trước CK + ck '5%' (khi có CK dòng) · w vì sao lệch. Dòng cũ chưa lưu nb: suy hệ số đơn vị từ real / rb."""
+    q, tg, v = _d(ln.get('qty')), _d(ln.get('tg')), _d(ln.get('rb'))
+    amt = _d(ln.get('tt')) or _d(ln.get('net')) * q
+    if not (q > 0 and v > 0 and amt > 0):
+        return {'v': ln.get('rb')}
+    n = _d(ln.get('nb'))
+    if not n:
+        f = _d(ln.get('real')) * q / (v * (q + tg))
+        if f > 1 and abs(f - round(f)) < f / 200:  # real đã làm tròn tới đồng
+            f = Decimal(round(f))
+        if not f:
+            return {'v': ln['rb']}
+        n = amt / (q * f)
+    vt = data.get('vat') or {}
+    w = [t for c, t in ((data.get('od'), 'CK phiếu'), (data.get('fee'), 'phí vận chuyển'), (_d(ln.get('vr') if vt.get('m') == 'dong' else vt.get('r')), 'VAT'), (tg, 'hàng tặng')) if c]
+    out = {'v': ln['rb']}
+    if w and abs(n - v) >= Decimal('0.01'):
+        out.update(n=float(round(n, 2)), w=', '.join(w))
+    if _d(ln.get('dV')) > 0 and _d(ln.get('price')) > 0:
+        out['p'] = float(round(_d(ln['price']) * n * q / amt, 2))
+        if ln.get('dT') == '%':
+            out['ck'] = num(_d(ln['dV']))
+    return out
+
+
 def last_buys():
-    """M6 giá nhập gần nhất theo hàng / loại (đơn vị nhỏ nhất, đã trừ CK tổng + phí): {pid|vid: {v, d, ncc}}."""
+    """M6 giá nhập gần nhất theo hàng / loại (đơn vị nhỏ nhất, đã trừ CK tổng + phí): {pid|vid: {v, d, ncc}} + GN-1 giá NCC (prices2)."""
     from catalog.merge import follower
     out, fw = {}, follower()  # Gộp hàng: lần nhập của hàng đã gộp tính cho hàng / loại đích
     for pn in Pn.objects.filter(st='nhap').select_related('supplier').order_by('-at'):
         for x in pn.lines:
             k = '|'.join(fw(x['pid'], x.get('vid') or ''))
             if k not in out and x.get('price') and x.get('rb') is not None:
-                out[k] = {'v': x['rb'], 'd': _dm(pn.at), 'ncc': _sup_name(pn)}
+                out[k] = {**prices2(x, pn.data), 'd': _dm(pn.at), 'ncc': _sup_name(pn), **({'pk': x['pk'], 'kpu': num(_d(x['kg']) / _d(x['qty']))} if x.get('pk') and _d(x.get('qty')) else {})}  # NKG-1 giá/kg · kg / đơn vị dòng
     return out
 
 
@@ -152,13 +224,15 @@ def _sup_more(s):
 
 def state(user):
     mgr = user.mgr
-    paid, popen = _paid() if mgr else ({}, {})
+    pre = {}
+    paid, popen = _paid(pre) if mgr else ({}, {})
     rets = _rets()
     sups = list(Supplier.objects.filter(arch=False).order_by('name'))
     rc = [_pn_front(p, paid, rets, mgr) for p in Pn.objects.select_related('by').order_by('-at') if mgr or p.st == 'cho']
-    po = [{'no': o.no, 'sid': o.supplier_id, 'off': _off(o.at), 'expOff': _off(o.exp), 'st': o.st, 'forDoc': o.for_doc or None, 'recs': o.recs or None,
+    po = [{'no': o.no, 'sid': o.supplier_id, 'off': _off(o.at), 'expOff': _off(o.exp), 'st': o.st, **({'log': o.log[-3:]} if o.log else {}), 'forDoc': o.for_doc or None, 'recs': o.recs or None,
            'xe': ({k: v for k, v in o.xe.items() if mgr or k not in ('cuoc', 'cuocBy')} or None),  # MH-7: nhân viên không thấy cước
-           'lines': [{**x, 'price': x['price'] if mgr else 0} for x in o.lines]} for o in Po.objects.order_by('-at')]
+           'lines': [{**x, 'price': x['price'] if mgr else 0} for x in o.lines],
+           **({'pre': pre['po'][o.no]} if o.no in pre.get('po', {}) else {})} for o in Po.objects.order_by('-at')]  # PTT-1 [đã trả trước, đã trừ vào phiếu nhập]
     need = [x if mgr else {k: v for k, v in x.items() if k not in ('price',)} for x in board('need')]
     from sales.models import Customer
     lk = dict(Customer.objects.filter(sup__isnull=False).values_list('sup_id', 'id'))  # DT-1: NCC đồng thời là khách
@@ -171,6 +245,8 @@ def state(user):
     opening = _opening()
     credit = {r['supplier_id']: r['a'] for r in Tn.objects.filter(how='debt').values('supplier_id').annotate(a=Sum('val'))}
     out['open'] = {k: num(v - popen.get(k, Z)) for k, v in opening.items()}
+    out['debt'] = {k: num(v) for k, v in debts().items() if k}  # NCT-1: nợ NCC = sổ nợ (âm = NCC nợ cửa hàng)
+    out['pre'] = {'w': pre.get('w', {}), 'h': pre.get('h', {})}  # PTT-1 trả trước chờ hàng · NCC đang giữ tiền (theo NCC)
     out['credit'] = {k: num(v) for k, v in credit.items() if k}
     dmap = dict(SupMove.objects.filter(kind__in=('tt', 'tn'), d__isnull=False).values_list('ref', 'd'))  # B7 ngày trên phiếu
     dd = lambda no: {'d': _off(dmap[no])} if no in dmap else {}  # noqa: E731
@@ -281,7 +357,7 @@ def _cat_cm(cid, cats):
     return setting('shop').get('cost', 'bq')
 
 
-def _pline(i, x):
+def _pline(i, x, z=False):
     p = Product.objects.filter(pk=x.get('pid')).prefetch_related('vars').first()
     if not p or p.st == 'luu':
         raise ApiError('invalid', 'Hàng không có hoặc đã lưu trữ', {'row': i, 'field': 'pid'})
@@ -297,16 +373,35 @@ def _pline(i, x):
     if not u:
         raise ApiError('invalid', f'{p.name}: không có đơn vị "{x.get("unit")}"', {'row': i, 'field': 'unit'})
     qty, price, dv = dec(x.get('qty'), 'qty', i), dec(x.get('price') or 0, 'price', i), dec(x.get('dV') or 0, 'dV', i)
-    if qty <= 0:
+    if qty < 0 or (qty == 0 and not z):  # z: điều chỉnh phiếu cho SL 0 = bỏ dòng nhập thừa (NH-2b)
         raise ApiError('invalid', f'{p.name}: số lượng phải lớn hơn 0', {'row': i, 'field': 'qty'})
     dt = '%' if x.get('dT', '%') == '%' else 'đ'
     if dt == '%' and dv > 100:
         raise ApiError('invalid', f'{p.name}: CK dòng quá 100%', {'row': i, 'field': 'dV'})
     ln = {'pid': p.id, 'vid': vid or None, 'unit': u['n'], 'qty': num(qty), 'price': num(price), 'dT': dt, 'dV': num(dv),
           'upd': x.get('upd', True) is not False}
+    tt = dec(x.get('tt') or 0, 'tt', i)  # TTN-1: thành tiền chốt của dòng (gõ thành tiền theo HĐ NCC) → nợ NCC đúng số đó
+    kg, pk = dec(x.get('kg') or 0, 'kg', i), dec(x.get('pk') or 0, 'pk', i)  # NKG-1: NCC tính tiền theo kg — số kg × giá/kg = thành tiền, giá / đơn vị = thành tiền ÷ SL
+    if kg or pk:
+        if kg <= 0 or pk <= 0:
+            raise ApiError('invalid', f'{p.name}: nhập theo cân cần số kg và giá/kg lớn hơn 0', {'row': i, 'field': 'kg'})
+        tk = r0(kg * pk)
+        if tt > 0 and abs(tt - tk) > 1:
+            raise ApiError('invalid', f'{p.name}: thành tiền phải bằng số kg × giá/kg ({num(tk)})', {'row': i, 'field': 'tt'})
+        ln.update(kg=num(kg), pk=num(pk), dT='đ', dV=0)
+        tt = tk
+        if qty > 0:
+            ln['price'] = num(r0(tk / qty))
+    if tt > 0 and qty > 0:
+        ln['tt'] = num(r0(tt))
+    tg = dec(x.get('tg') or 0, 'tg', i)  # NCT-1 9a: SL tặng kèm (tồn + SL + tặng, tiền HĐ chỉ SL mua, vốn chia cho cả phần tặng)
+    if tg < 0:
+        raise ApiError('invalid', f'{p.name}: SL tặng không âm', {'row': i, 'field': 'tg'})
+    if tg:
+        ln['tg'] = num(tg)
     if x.get('cd'):
         ln['cd'] = True
-    if not price and str(x.get('km') or '').strip():  # MH-5: hàng tặng ghi chương trình / ghi chú khuyến mại
+    if (not price or tg) and str(x.get('km') or '').strip():  # MH-5: hàng tặng ghi chương trình / ghi chú khuyến mại
         ln['km'] = str(x['km']).strip()[:80]
     if x.get('ord') is not None:
         ln['ord'] = num(dec(x['ord'], 'ord', i))
@@ -341,7 +436,9 @@ def calc(d, rows):
         price, dv, qty = _d(ln['price']), _d(ln['dV']), _d(ln['qty'])
         net = r0(price * (1 - dv / 100) if ln['dT'] == '%' else max(Z, price - dv))
         bq = _cm(p, cats, var) == 'bq'
-        out.append({'net': net, 'amt': r0(net * qty), 'qb': qty * f, 'bq': bq, 'fixed': ln.get('cd') or not bq,
+        ex, tt = (price * (1 - dv / 100) if ln['dT'] == '%' else max(Z, price - dv)) * qty, _d(ln.get('tt'))
+        amt = tt if tt > 0 and abs(ex - tt) <= qty / 2 + 1 else r0(net * qty)  # TTN-1: thành tiền chốt chỉ nhận khi khớp đơn giá × SL (lệch do làm tròn)
+        out.append({'net': net, 'amt': amt, 'qb': (qty + _d(ln.get('tg'))) * f, 'bq': bq, 'fixed': ln.get('cd') or not bq,
                     'old': (var.cost if var else p.cost_fix) or Z, 'st': max(Z, sm.get((p.id, var.key if var else ''), Z))})
     goods, tq = sum((r['amt'] for r in out), Z), sum((r['qb'] for r in out), Z)
     dv, fee = _d(d.get('dV')), dec(d.get('fee') or 0, 'fee')
@@ -353,14 +450,43 @@ def calc(d, rows):
         r['vat'] = (r['amt'] - od * (r['amt'] / goods if goods else Z)) * (_d(ln.get('vr')) if vt['m'] == 'dong' else vt['r']) / 100 if vt else Z
         r['real'] += r['vat']
         r['rb'] = r['real'] / r['qb'] if r['qb'] else Z
-        r['ru'] = r['real'] / _d(ln['qty'])
+        r['ru'] = r['real'] / _d(ln['qty']) if _d(ln['qty']) else Z
+        r['nb'] = r['amt'] / (_d(ln['qty']) * f) if _d(ln['qty']) and f else Z  # GN-1 giá NCC (sau CK dòng) / đơn vị nhỏ nhất
         if not ln['upd'] or not _d(ln['price']):
             r['neu'] = r['old']
         elif r['fixed']:
             r['neu'] = r['rb']
         else:
             r['neu'] = (r['old'] * r['st'] + r['rb'] * r['qb']) / ((r['st'] + r['qb']) or 1)
+    for xs in _grp(rows, out).values():  # NH-1: dòng cùng món tính vốn CHUNG (trước: dòng sau ghi đè), hàng tặng cùng món chia vào vốn
+        use = _use(xs)
+        if not use:
+            if d.get('late') and not any(r['fixed'] for _ln, r in xs):  # NCT-1 9a tặng đến sau (phiếu 0đ): vốn tồn hiện có chia lại cho cả phần tặng
+                r1, q = xs[0][1], sum((r['qb'] for _ln, r in xs), Z)
+                for _ln, r in xs:
+                    r['neu'], r['lt'] = (r1['old'] * r1['st']) / ((r1['st'] + q) or 1), True
+            continue
+        q, v, r1 = sum((r['qb'] for _ln, r in use), Z), sum((r['real'] for _ln, r in use), Z), use[0][1]
+        neu = (v / q if q else r1['old']) if any(r['fixed'] for _ln, r in use) else (r1['old'] * r1['st'] + v) / ((r1['st'] + q) or 1)
+        for _ln, r in use:
+            r['neu'] = neu
     return out, goods, od, fee, goods - od + (fee if d.get('feeTo') == 'ncc' else Z) + r0(sum((r['vat'] for r in out), Z))
+
+
+def _grp(rows, out):
+    """NH-1 ("đồng ý NH-1" 2026-11-19): gom dòng phiếu theo (hàng, loại); dòng rã lẻ combo tính riêng (vốn vào thành phần)."""
+    g = {}
+    for (p, var, _f, ln), r in zip(rows, out, strict=True):
+        if not ln.get('ra'):
+            g.setdefault((p.id, var.key if var else ''), []).append((ln, r))
+    return g
+
+
+def _use(xs):
+    """Dòng góp vào vốn: dòng mua có cập nhật vốn + hàng tặng (0đ) cùng món nếu phiếu có dòng mua đó (mua 10 tặng 1 = 11 cái chia tiền 10 cái).
+    Chỉ có hàng tặng / không cập nhật vốn → [] (vốn giữ nguyên)."""
+    paid = [x for x in xs if x[0]['upd'] and _d(x[0]['price'])]
+    return [x for x in xs if x in paid or not _d(x[0]['price'])] if paid else []
 
 
 @transaction.atomic
@@ -370,6 +496,10 @@ def receive(d, user, request):
     uid = str(d.get('uid') or '')[:40]
     if not uid:
         raise ApiError('invalid', 'Thiếu mã chống gửi trùng (uid)')
+    drf = str(d.get('drf') or '')[:80]
+    if drf:  # người dùng 2026-11-24: nhập / gửi từ phiếu lưu tạm → xoá nháp cùng giao dịch (máy khác tải lại không còn; lỗi thì nháp giữ nguyên)
+        from core.models import Draft
+        Draft.objects.filter(pk=drf, kind='pn').filter(**({} if user.mgr else {'by': user.name, 'mgr': False})).delete()
     old = Pn.objects.filter(uid=uid).first()
     if old:  # gửi lại do mạng chập chờn: trả phiếu đã lưu
         return _result(old, user, [])
@@ -410,12 +540,22 @@ def receive(d, user, request):
     pay = payable if not sp else dec(d.get('pay') or 0, 'pay')  # PUR-14 mua lẻ: trả đủ ngay, không ghi nợ
     if pay > payable:
         raise ApiError('invalid', 'Trả ngay lớn hơn số phải trả', {'field': 'pay'})
+    if po and sp and pay > 0:  # PTT-1: đơn đã trả trước → phiếu này tự trừ, trả ngay tối đa phần còn lại
+        pre = {}
+        _paid(pre)
+        t, used = pre.get('po', {}).get(po.no, [0, 0])
+        if pay > payable - min(payable, _d(t) - _d(used)):
+            raise ApiError('invalid', f'Đơn {po.no} đã trả trước {num(_d(t) - _d(used)):,}đ: trả ngay tối đa phần còn lại'.replace(',', '.'), {'field': 'pay'})
     m = d.get('payM') if d.get('payM') in PAY_M else 'Tiền mặt'
-    lines = [{**ln, 'net': num(r['net']), 'real': num(r0(r['ru'])), 'rb': float(round(r['rb'], 2)),
+    lines = [{**ln, 'net': num(r['net']), 'real': num(r0(r['ru'])), 'rb': float(round(r['rb'], 2)), 'nb': float(round(r['nb'], 2)),
               **({'kids': [{'pid': c.id, 'vid': v.key if v else '', 'base': num(b)} for c, v, b, _ in combo.kids(p)]} if ln.get('ra') else {})}
              for (p, _, _, ln), r in zip(rows, out, strict=True)]
     data = {'dT': '%' if d.get('dT', '%') == '%' else 'đ', 'dV': num(_d(d.get('dV'))), 'fee': num(fee), 'feeTo': 'ncc' if d.get('feeTo') == 'ncc' else 'other',
             'feeBy': 'qty' if d.get('feeBy') == 'qty' else 'value', 'goods': num(goods), 'od': num(od), 'payable': num(payable)}
+    if d.get('late'):  # NCT-1: phiếu nhận hàng tặng đến sau (0đ, ghi chương trình)
+        if payable or not sp:
+            raise ApiError('invalid', 'Nhận hàng tặng: phiếu 0đ của một NCC')
+        data['late'] = str(d.get('km') or d.get('note') or 'Hàng tặng')[:120]
     vt = _vat(d)
     if vt:
         data['vat'] = {'m': vt['m'], 'r': num(vt['r']), 'amt': num(r0(sum((r['vat'] for r in out), Z)))}
@@ -436,7 +576,10 @@ def receive(d, user, request):
     doc = StockDoc.objects.create(no=pn.no, kind='nh', why=f'Nhập hàng · {name}', by=user)
     cats = {c.id: c for c in Category.objects.all()}
     sm = stock_map()
+    cs = {}  # MHG-1 A1: vốn cũ → mới (đơn vị chính) theo máy chủ, máy dựng gợi ý giá bán bằng số này
     for (p, var, _f, ln), r in zip(rows, out, strict=True):
+        if not ln.get('ra') and ((ln['upd'] and _d(ln['price'])) or r.get('lt')):
+            cs[(p.id, var.key if var else None)] = {'pid': p.id, 'vid': var.key if var else None, 'oc': num(r0(r['old'])), 'nc': num(r0(r['neu']))}
         if ln.get('ra'):  # HH-5a: giá thực 1 bộ chia cho thành phần theo tỉ lệ vốn (chưa có vốn: giá lẻ)
             for c, v, b, unit in combo.alloc(p, r['rb']):
                 if ln['upd'] and _d(ln['price']):
@@ -444,7 +587,7 @@ def receive(d, user, request):
                 StockMove.objects.create(doc=doc, product=c, variant=v, qty=b * r['qb'], note=f'nhập rã lẻ {p.name}'[:120])
             continue
         StockMove.objects.create(doc=doc, product=p, variant=var, qty=r['qb'])
-        if ln['upd'] and _d(ln['price']):  # PUR-15: vốn một chỗ (variant.cost / cost_fix), ghi nhật ký vốn như sửa tay
+        if (ln['upd'] and _d(ln['price'])) or r.get('lt'):  # PUR-15: vốn một chỗ (variant.cost / cost_fix), ghi nhật ký vốn như sửa tay
             new, tgt = r0(r['neu']), var or p
             o = tgt.cost if var else tgt.cost_fix
             if o != new:
@@ -471,23 +614,31 @@ def receive(d, user, request):
             SupMove.objects.create(supplier=sp, kind='tt', ref=pc.no, amt=-pay, d=timezone.localdate(), by=user)
     if po:
         for pl in po.lines:
-            got = sum((_d(ln['qty']) for _, _, _, ln in rows if (ln['pid'], ln['vid'], ln['unit']) == (pl['pid'], pl.get('vid'), pl['unit'])), Z)
-            pl['rec'] = num(_d(pl['rec']) + got)
-        done = all(_d(x['rec']) >= _d(x['qty']) for x in po.lines)
+            mine = [ln for _, _, _, ln in rows if (ln['pid'], ln['vid'], ln['unit']) == (pl['pid'], pl.get('vid'), pl['unit'])]
+            pl['rec'] = num(_d(pl['rec']) + sum((_d(ln['qty']) for ln in mine), Z))
+            if any(ln.get('tg') for ln in mine) or pl.get('tg'):  # NCT-1: đã nhận phần tặng
+                pl['rtg'] = num(_d(pl.get('rtg')) + sum((_d(ln.get('tg')) for ln in mine), Z))
+        done = all(_pleft(x) <= 0 for x in po.lines)
         po.st = 'Hoàn tất' if done else 'Nhận một phần' if d.get('short', 'open') == 'open' else 'Hoàn tất (thiếu)'
+        miss = [] if done or d.get('short') != 'need' else [(pl, _pleft(pl)) for pl in po.lines if _pleft(pl) > 0]
         po.recs, po.xe = [*po.recs, pn.no], {}
         po.save(update_fields=['lines', 'st', 'recs', 'xe'])
-    got = {(ln['pid'], ln['vid']) for _, _, _, ln in rows}
+    got = {(ln['pid'], ln['vid'] or None) for _, _, _, ln in rows}
+    got |= {(k['pid'], k.get('vid') or None) for p, _, _, ln in rows if ln.get('ra') and p.cb for k in p.cb.get('items', [])}  # rã lẻ: món thành phần cũng đã nhập
     need = board('need')
-    if any((x['pid'], x.get('vid')) in got for x in need):
-        Board.objects.update_or_create(pk='need', defaults={'value': [x for x in need if (x['pid'], x.get('vid')) not in got]})
+    if any((x['pid'], x.get('vid') or None) in got for x in need):
+        Board.objects.update_or_create(pk='need', defaults={'value': [x for x in need if (x['pid'], x.get('vid') or None) not in got]})
+    if po and miss:  # người dùng 2026-11-28: NCC giao thiếu / không có → đóng đơn mua, phần thiếu vào Cần mua (đặt nơi khác)
+        _to_need(po, miss, user)
     audit(request, 'pn', pn.no, None, {'sid': sp and sp.id, 'payable': num(payable), 'pay': num(pay), 'lines': len(rows), 'po': head['po']})
-    return _result(pn, user, [p for p, _, _, _ in rows])
+    return {**_result(pn, user, [p for p, _, _, _ in rows]), 'cost': list(cs.values())}
 
 
 @transaction.atomic
 def pn_adjust(no, d, user, request):
-    """MH-9C6 POST purchase/receipts/<no>/dcn {lines [{i, qty?, price?, dT?, dV?, vr?}], why, appr}: phiếu điều chỉnh ĐCN… gắn với phiếu nhập NCC.
+    """MH-9C6 POST purchase/receipts/<no>/dcn {lines [{i, qty?, price?, dT?, dV?, vr?, to?}], why, appr}: phiếu điều chỉnh ĐCN… gắn với phiếu nhập NCC.
+    NH-2 ("đồng ý" 2026-11-28): to {pid, vid, unit?} = đổi sang hàng khác (nhập nhầm mã): trừ kho món sai (đủ tồn mới cho), cộng kho món đúng,
+    vốn món sai bỏ phần đã nhập, vốn món đúng nhận giá nhập thực của dòng; giá giữ → nợ NCC không đổi (đổi cả SL / giá thì tính như MH-9).
     Không sửa đè phiếu gốc: dòng gốc giữ ở data.org, mỗi lần điều chỉnh ghi data.adj; pn.lines = số đang hiệu lực (trả NCC, giá nhập gần nhất theo số này).
     Tồn ± chênh SL (giảm quá tồn hiện có → chặn) · vốn tính lại (CĐ = giá nhập thực mới; BQ = (vốn × tồn + chênh giá trị) / (tồn + chênh SL)) ·
     công nợ NCC ± chênh phải trả (SupMove dn). Lý do bắt buộc; Chủ làm thẳng, Người nhà cần PIN Chủ, nhân viên bị chặn."""
@@ -506,35 +657,84 @@ def pn_adjust(no, d, user, request):
         if not isinstance(i, int) or not 0 <= i < len(pn.lines):
             raise ApiError('invalid', 'Dòng điều chỉnh không có trong phiếu')
         ch[i] = x
-    new = []
+    new, sw = [], {}
     for i, ln in enumerate(pn.lines):
         x = ch.get(i, {})
         if x and ln.get('ra'):
             raise ApiError('invalid', 'Dòng rã lẻ khi nhập: điều chỉnh bằng Trả NCC / kiểm kho', {'row': i})
-        keep = {k: v for k, v in ln.items() if k not in ('net', 'real', 'rb', 'kids')}
-        new.append({**keep, **{k: x[k] for k in ('qty', 'price', 'dT', 'dV', 'vr') if k in x}})
-    rows = [_pline(i, x) for i, x in enumerate(new)]
+        keep = {k: v for k, v in ln.items() if k not in ('net', 'real', 'rb', 'nb', 'kids')}
+        to = x.get('to') if isinstance(x.get('to'), dict) else None
+        if to and (to.get('pid'), to.get('vid') or '') != (ln.get('pid'), ln.get('vid') or ''):
+            if ln.get('kids'):
+                raise ApiError('invalid', 'Dòng combo đóng sẵn: đổi hàng bằng Trả NCC rồi nhập lại', {'row': i})
+            try:
+                sw[i] = _pline(i, ln)  # món sai (hàng, loại, hệ số) theo dòng đang hiệu lực
+            except ApiError:
+                raise ApiError('invalid', 'Món trên phiếu đã lưu trữ / gộp: đổi hàng bằng kiểm kho', {'row': i}) from None
+            np = Product.objects.filter(pk=to.get('pid')).first()
+            unit = to.get('unit') or (ln['unit'] if np and any(u.get('n') == ln['unit'] for u in np.units) else (np.buy_unit if np else ''))
+            keep = {**{k: v for k, v in keep.items() if k not in ('cd', 'km')}, 'pid': to.get('pid'), 'vid': to.get('vid') or None, 'unit': unit}
+        nl = {**keep, **{k: x[k] for k in ('qty', 'tg', 'price', 'dT', 'dV', 'vr', 'tt', 'kg', 'pk') if k in x}}  # NKG-1: dòng theo cân giữ kg / giá kg (thành tiền tính lại)
+        if 'tt' not in x and any(k in x for k in ('qty', 'price', 'dT', 'dV')):  # TTN-1 đợt 2: sửa SL / giá / CK → bỏ thành tiền chốt cũ
+            nl.pop('tt', None)
+        new.append(nl)
+    rows = [_pline(i, x, True) for i, x in enumerate(new)]
+    if not any(_d(ln['qty']) for _p, _v, _f, ln in rows):
+        raise ApiError('invalid', 'Bỏ hết các dòng: dùng Trả NCC thay vì điều chỉnh')
+    if any(not _d(ln['qty']) and i in sw for i, (_p, _v, _f, ln) in enumerate(rows)):
+        raise ApiError('invalid', 'Dòng bỏ (SL 0) không đổi sang hàng khác')
     out, goods, od, _fee, payable = calc(pn.data, rows)
     by = use_appr(d.get('appr'), user, f'Điều chỉnh phiếu nhập {pn.no}', chu=True)
     a_no = next_no('ĐCN', StockDoc)  # lỗi phía sau → cả giao dịch (kể cả số) quay lại
     sm, cats, moves, chs = stock_map(), {c.id: c for c in Category.objects.all()}, [], []
+    gr, cur = _grp(rows, out), {}  # NH-1: vốn / tồn chạy theo từng món (dòng sau đọc kết quả dòng trước, không đọc lại bản cũ)
     for i, ((p, var, f, ln), r) in enumerate(zip(rows, out, strict=True)):
         o = pn.lines[i]
-        qb0 = _d(o['qty']) * f
+        qb0 = (_d(o['qty']) + _d(o.get('tg'))) * f
         dq, dv = r['qb'] - qb0, r['real'] - _d(o.get('rb')) * qb0
-        if not dq and abs(dv) < 1:
+        if i in sw:  # NH-2: món sai trả lại phần đã nhập (kho + vốn), món đúng nhập như dòng mới
+            op, ov, of_, _ol = sw[i]
+            oq, okey = (_d(o['qty']) + _d(o.get('tg'))) * of_, (op.id, ov.key if ov else '')
+            ost = cur[okey]['st'] if okey in cur else max(Z, sm.get(okey, Z))
+            if ost < oq:
+                raise ApiError('invalid', f'{op.name}: còn {num(ost)}, cần trả {num(oq)} để đổi sang {p.name} (đã bán / xuất bớt): sửa SL hoặc kiểm kho trước', {'row': i, 'field': 'to'})
+            ot = ov or op
+            oc0 = cur[okey]['c'] if okey in cur else (ot.cost if ov else ot.cost_fix) or Z
+            if _cm(op, cats, ov) == 'bq':
+                oc1 = r0((oc0 * ost - _d(o.get('rb')) * oq) / (ost - oq)) if ost - oq > 0 else oc0
+            else:  # vốn cố định: phiếu nhập đã ghi đè → lấy lại vốn trước phiếu (nhật ký vốn của chính phiếu), nếu sau đó chưa ai đổi
+                lg = CostLog.objects.filter(product=op, key=ov.key if ov else '', src__startswith=f'Phiếu nhập {pn.no}').order_by('-id').first()
+                oc1 = lg.o if lg and lg.v == oc0 and lg.o else oc0
+            cur[okey] = {'c': oc1, 'st': ost - oq}
+            moves.append((op, ov, -oq))
+            if oc1 != oc0 and oc1 > 0:
+                if ov:
+                    ov.cost = oc1
+                    ov.save(update_fields=['cost'])
+                else:
+                    op.cost_fix = oc1
+                    op.save(update_fields=['cost_fix'])
+                CostLog.objects.create(product=op, key=ov.key if ov else '', o=oc0, v=oc1, by=user, src=f'{a_no} đổi hàng {pn.no}')
+            chs.append({'i': i, 'to': [f"{o['pid']}|{o.get('vid') or ''}", f"{p.id}|{var.key if var else ''}"], 'q': [o['qty'], ln['qty']], 'p': [o['price'], ln['price']]})
+            qb0, dq, dv = Z, r['qb'], r['real']
+        elif not dq and abs(dv) < 1:
             continue
-        st = max(Z, sm.get((p.id, var.key if var else ''), Z))
+        key = (p.id, var.key if var else '')
+        st = cur[key]['st'] if key in cur else max(Z, sm.get(key, Z))
         if dq < 0 and st + dq < 0:
             raise ApiError('invalid', f'{p.name}: giảm {num(-dq)} quá tồn hiện có ({num(st)})', {'row': i, 'field': 'qty'})
-        chs.append({'i': i, 'q': [o['qty'], ln['qty']], 'p': [o['price'], ln['price']], 'd': [o.get('dV'), ln['dV']]})
+        if i not in sw:
+            chs.append({'i': i, 'q': [o['qty'], ln['qty']], 'p': [o['price'], ln['price']], 'd': [o.get('dV'), ln['dV']]})
         if dq:
             moves.append((p, var, dq))
-        if ln['upd'] and _d(ln['price']):
+        use = _use(gr.get(key, []))
+        if any(r is y for _l, y in use):
             tgt = var or p
-            c0 = (tgt.cost if var else tgt.cost_fix) or Z
+            c0 = cur[key]['c'] if key in cur else (tgt.cost if var else tgt.cost_fix) or Z
             fixed = ln.get('cd') or _cm(p, cats, var) != 'bq'
-            c1 = r0(r['rb']) if fixed else (r0((c0 * st + dv) / (st + dq)) if st + dq > 0 else c0)
+            q = sum((y['qb'] for _l, y in use), Z)
+            c1 = r0(sum((y['real'] for _l, y in use), Z) / q) if fixed and q else (r0((c0 * st + dv) / (st + dq)) if st + dq > 0 else c0)
+            cur[key] = {'c': c1, 'st': st + dq}
             if c1 != c0:
                 if var:
                     var.cost = c1
@@ -558,13 +758,13 @@ def pn_adjust(no, d, user, request):
         data['vat'] = {**data['vat'], 'amt': num(r0(sum((r['vat'] for r in out), Z)))}
     data['adj'] = [*data.get('adj', []), {'no': a_no, 'why': why, 'by': user.name, 'appr': by.name if by != user else '', 'at': timezone.now().isoformat(),
                                           'dn': num(dn), 'ch': chs}]
-    pn.lines = [{**ln, 'net': num(r['net']), 'real': num(r0(r['ru'])), 'rb': float(round(r['rb'], 2)), **({'kids': o['kids']} if o.get('kids') else {})}
-                for (_p, _v, _f, ln), r, o in zip(rows, out, pn.lines, strict=True)]
+    pn.lines = [{**ln, 'net': num(r['net']), 'real': num(r0(r['ru'])), 'rb': float(round(r['rb'], 2)), 'nb': float(round(r['nb'], 2)), **({'kids': o['kids']} if o.get('kids') else {})}
+                for (_p, _v, _f, ln), r, o in zip(rows, out, pn.lines, strict=True) if _d(ln['qty'])]  # NH-2b: dòng SL 0 rời phiếu (gốc giữ ở data.org)
     pn.data = data
     pn.save(update_fields=['lines', 'data'])
     audit(request, 'pn_dcn', a_no, {'payable': num(payable - dn)},
           {'pn': pn.no, 'why': why, 'dn': num(dn), 'lines': chs, 'appr': by.name if by != user else ''})
-    return {'no': a_no, 'pn': pn.no, 'dn': num(dn), 'pur': state(user), 'prods': _prods([p for p, _, _ in moves] + [p for p, _, _, _ in rows])}
+    return {'no': a_no, 'pn': pn.no, 'dn': num(dn), 'pur': state(user), 'prods': _prods([p for p, _, _ in moves] + [p for p, _, _, _ in rows] + [x[0] for x in sw.values()])}
 
 
 def _prods(ps):
@@ -686,6 +886,104 @@ def pay_debt(d, user, request):
 
 
 @transaction.atomic
+def collect(d, user, request):
+    """NCT-1 7a POST purchase/collect {sid, amt, m, d, note}: NCC nợ cửa hàng (sổ nợ âm: trả hàng trừ nợ, giảm giá HĐ…) trả tiền →
+    phiếu thu PT… vào sổ quỹ ("Thu NCC trả tiền") + sổ nợ NCC dòng thu (amt +). Tối đa bằng số NCC đang nợ. Chỉ Chủ / Người nhà."""
+    _mgr(user)
+    sp = Supplier.objects.select_for_update().filter(pk=d.get('sid')).first()
+    if not sp:
+        raise ApiError('invalid', 'Chọn NCC', {'field': 'sid'})
+    owe = -debts().get(sp.id, Z)
+    amt = dec(d.get('amt'), 'amt')
+    if owe <= 0:
+        raise ApiError('invalid', f'{sp.name} không nợ cửa hàng', {'field': 'amt'})
+    if amt <= 0 or amt > owe:
+        raise ApiError('invalid', f'Thu từ 1đ đến số NCC đang nợ ({num(owe):,}đ)'.replace(',', '.'), {'field': 'amt', 'owe': num(owe)})
+    m = d.get('m') if d.get('m') in PAY_M else 'Tiền mặt'
+    dd = doc_date(d.get('d'), user, d.get('dAppr'), 'Ngày phiếu thu')
+    note = str(d.get('note') or '').strip()[:200]
+    from sales.models import Receipt
+    no = next_no('PT', Receipt)
+    cash(no, 'ncc', acc_of(m), amt, 'Thu NCC trả tiền', user, sp.name, note)
+    SupMove.objects.create(supplier=sp, kind='thu', ref=no, amt=amt, d=dd, by=user)
+    audit(request, 'sup_collect', no, {'owe': num(owe)}, {'sid': sp.id, 'amt': num(amt), 'm': m, 'note': note})
+    return {'pt': {'no': no, 'sid': sp.id, 'amt': num(amt), 'm': m, 'd': _off(dd), 'note': note, 'left': num(owe - amt), 'by': user.name}, 'pur': state(user)}
+
+
+@transaction.atomic
+def pn_disc(no, d, user, request):
+    """NCT-1 8a POST purchase/receipts/<no>/gh {t % | đ, v, why}: NCC giảm giá HĐ sau khi đã nhập kho (phiếu GH…, ghi thêm như phiếu điều chỉnh).
+    Phần giảm chia theo tiền từng dòng → vốn: BQ = vốn tồn hiện tại giảm theo phần giảm của số còn tồn (đã bán hết: không đổi, ghi "đã bán hết");
+    vốn cố định: trừ thẳng phần giảm / đơn vị. Nợ: gạch phần HĐ còn nợ trước, dư gạch nợ khác của NCC (cũ trước), còn dư = NCC nợ cửa hàng.
+    Không thu / chi tiền. Một HĐ giảm nhiều lần, tổng không quá phải trả. Chỉ Chủ / Người nhà."""
+    _mgr(user)
+    pn = Pn.objects.select_for_update().filter(no=no).first()
+    if not pn or pn.st != 'nhap' or not pn.supplier_id:
+        raise ApiError('invalid', 'Chỉ giảm giá phiếu nhập NCC đã nhập kho')
+    why = str(d.get('why') or '').strip()[:160]
+    if not why:
+        raise ApiError('invalid', 'Giảm giá HĐ: cần lý do', {'field': 'why'})
+    pay0, done = _d(pn.data.get('payable')), sum((_d(g['amt']) for g in pn.data.get('gh', [])), Z)
+    v = dec(d.get('v'), 'v')
+    amt = r0(pay0 * v / 100) if d.get('t', '%') == '%' else r0(v)
+    if amt <= 0 or amt > pay0 - done:
+        raise ApiError('invalid', f'Giảm từ 1đ đến {num(pay0 - done):,}đ (phải trả HĐ trừ phần đã giảm)'.replace(',', '.'), {'field': 'v'})
+    rows = []
+    for i, ln in enumerate(pn.lines):
+        try:
+            p, var, f, _ln = _pline(i, {**ln, 'price': ln.get('price') or 0})
+        except ApiError:
+            p = None
+        rows.append((i, ln, p, var, f, _d(ln.get('real') or 0) * _d(ln['qty'])))
+    tot = sum((x[5] for x in rows), Z)
+    if tot <= 0:
+        raise ApiError('invalid', 'Phiếu không có dòng có tiền để chia phần giảm')
+    g_no = next_no('GH')
+    sm, cats, ls, ps, left = stock_map(), {c.id: c for c in Category.objects.all()}, [], [], amt
+    pays = [x for x in rows if x[5] > 0]
+    for k, (i, ln, p, var, f, val) in enumerate(pays):
+        sh = left if k == len(pays) - 1 else r0(amt * val / tot)
+        left -= sh
+        o = {'i': i, 's': num(sh)}
+        if not p or ln.get('ra'):
+            ls.append({**o, 'x': 'không đổi vốn (hàng lưu trữ / rã lẻ)'})
+            continue
+        tgt, qb = var or p, (_d(ln['qty']) + _d(ln.get('tg'))) * f
+        c0, st = (tgt.cost if var else tgt.cost_fix) or Z, max(Z, sm.get((p.id, var.key if var else ''), Z))
+        if ln.get('cd') or _cm(p, cats, var) != 'bq':
+            c1 = max(Z, r0(c0 - sh / qb)) if qb else c0
+        elif st <= 0:
+            ls.append({**o, 'o': num(c0), 'n': num(c0), 'x': 'đã bán hết'})
+            continue
+        else:
+            c1 = max(Z, r0((c0 * st - sh * min(st, qb) / qb) / st))
+        ls.append({**o, 'o': num(c0), 'n': num(c1), **({'x': f'còn {num(st)}/{num(qb)}'} if st < qb else {})})
+        if c1 != c0:
+            if var:
+                var.cost = c1
+                var.save(update_fields=['cost'])
+            else:
+                p.cost_fix = c1
+                p.save(update_fields=['cost_fix'])
+            CostLog.objects.create(product=p, key=var.key if var else '', o=c0, v=c1, by=user, src=f'{g_no} giảm giá HĐ {pn.no}')
+            ps.append(p)
+    sp = Supplier.objects.select_for_update().get(pk=pn.supplier_id)
+    paid = _paid()[0]
+    al = min(amt, max(Z, pay0 - paid.get(pn.no, Z)))
+    alloc = [{'no': pn.no, 'amt': num(al)}] if al > 0 else []
+    if amt > al:
+        alloc += _alloc(sp, amt - al)[0]
+    txt = f'NCC giảm giá HĐ {pn.no}' + (f' (HĐ {pn.inv})' if pn.inv else '') + f' · {why}'
+    Adj.objects.create(no=g_no, supplier=sp, amt=-amt, d=timezone.localdate(), why=txt[:200], alloc=alloc, by=user)
+    SupMove.objects.create(supplier=sp, kind='gh', ref=g_no, amt=-amt, d=timezone.localdate(), by=user)
+    pn.data = {**pn.data, 'gh': [*pn.data.get('gh', []), {'no': g_no, 'amt': num(amt), 'why': why, 'by': user.name, 'at': timezone.now().isoformat(),
+                                                          't': '%' if d.get('t', '%') == '%' else 'đ', 'v': num(v), 'ls': ls, 'al': alloc}]}
+    pn.save(update_fields=['data'])
+    owe = debts().get(sp.id, Z)
+    audit(request, 'pn_gh', g_no, None, {'pn': pn.no, 'amt': num(amt), 'why': why, 'alloc': alloc, 'ls': ls})
+    return {'no': g_no, 'pn': pn.no, 'amt': num(amt), 'hd': num(al), 'debt': num(owe), 'ls': ls, 'pur': state(user), 'prods': _prods(ps)}
+
+@transaction.atomic
 def return_to(d, user, request):
     """PUR-09 trả hàng NCC theo giá nhập thực phiếu gốc; how debt = trừ nợ NCC, cash = NCC hoàn tiền (mua lẻ luôn cash). Trừ kho ngay."""
     _mgr(user)
@@ -766,7 +1064,7 @@ def orders(d, user, request):
         if not ls:
             raise ApiError('invalid', 'Đơn mua chưa có hàng')
         po = _make(Po, 'DM', supplier=sp, exp=timezone.localdate() + timedelta(days=int(o.get('expOff') or 3)), for_doc=str(o.get('forDoc') or '')[:20],
-                   lines=[{k: ln[k] for k in ('pid', 'vid', 'unit', 'qty', 'rec', 'price')} for ln in ls], by=user)
+                   lines=[{k: ln[k] for k in ('pid', 'vid', 'unit', 'qty', 'tg', 'rec', 'price') if k in ln} for ln in ls], by=user)
         nos.append(po.no)
         audit(request, 'po', po.no, None, {'sid': sp.id, 'lines': len(ls)})
     if 'need' in d:
@@ -777,6 +1075,22 @@ def orders(d, user, request):
 def po_status(no, d, user, request):
     _mgr(user)
     po = Po.objects.filter(no=no).first()
+    if 'hen' in d:  # VC-2: Việc cần làm › Trả trước NCC: đã gọi NCC → ghi chú + ngày cần hàng mới (nhắc lại khi qua ngày này)
+        if not po or po.st not in OPEN_PO:
+            raise ApiError('invalid', 'Đơn mua đã đóng')
+        t = timezone.localdate()
+        try:
+            hen = date.fromisoformat(str(d['hen']))
+        except ValueError:
+            raise ApiError('invalid', 'Ngày hẹn không đúng', {'field': 'hen'}) from None
+        if not t <= hen <= t + timedelta(days=60):
+            raise ApiError('invalid', 'Ngày hẹn từ hôm nay tới 60 ngày', {'field': 'hen'})
+        note = str(d.get('note') or '').strip()[:120]
+        before, po.exp = po.exp, hen
+        po.log = [*(po.log or []), {'at': timezone.now().isoformat(timespec='minutes'), 'by': user.name, 't': f'Gọi NCC{": " + note if note else ""} · nhắc lại sau {hen:%d/%m}'}][-20:]
+        po.save(update_fields=['exp', 'log'])
+        audit(request, 'po_hen', no, {'exp': before.isoformat()}, {'exp': hen.isoformat(), 'note': note})
+        return {'pur': state(user)}
     st = d.get('st')
     if not po or po.st not in OPEN_PO or st not in ('NCC xác nhận', 'Đã huỷ') or (st == 'Đã huỷ' and po.st == 'Nhận một phần') or po.xe:
         raise ApiError('invalid', 'Không đổi được trạng thái đơn mua')
@@ -784,6 +1098,92 @@ def po_status(no, d, user, request):
     po.save(update_fields=['st'])
     audit(request, 'po_st', no, {'st': before}, {'st': st})
     return {'pur': state(user)}
+
+
+def _pleft(pl):
+    """SL còn chờ của dòng đơn mua = đặt − đã nhận − đã xử lý (MH-11: chuyển Cần mua / bỏ mua)."""
+    return max(Z, _d(pl['qty']) - _d(pl['rec']) - _d(pl.get('x')))
+
+
+def _to_need(po, miss, user, sign=1):
+    """Phần thiếu [(dòng đơn, SL theo đơn vị dòng)] vào Cần mua (đơn vị nhỏ nhất), nguồn 'ncc', ghi số đơn + NCC cũ. sign=-1: hoàn tác (trừ lại)."""
+    need, ps = board('need'), {p.id: p for p in Product.objects.filter(pk__in=[pl['pid'] for pl, _ in miss])}
+    for pl, q in miss:
+        p = ps.get(pl['pid'])
+        if not p:
+            continue
+        qb, key = q * unit_need(p, pl.get('vid'), pl['unit']), (pl['pid'], pl.get('vid'))
+        x = next((x for x in need if (x['pid'], x.get('vid')) == key), None)
+        note = f'{po.no}: NCC giao thiếu {num(q)} {pl["unit"]} · NCC cũ {po.supplier.name}'
+        if sign < 0:
+            if x:
+                left = _d(x.get('qty')) - qb
+                if left > 0:
+                    x['qty'] = num(left)
+                else:
+                    need.remove(x)
+        elif x:
+            x['qty'], x['note'] = num(_d(x.get('qty')) + qb), ((x.get('note') or '') + ' · ' + note).strip(' ·')[:200]
+        else:
+            need.append({'at': _now(), 'pid': pl['pid'], 'vid': pl.get('vid'), 'qty': num(qb), 'src': 'ncc', 'asks': 0, 'by': user.name, 'note': note[:200], 'osid': po.supplier_id})
+    Board.objects.update_or_create(pk='need', defaults={'value': need})
+
+
+@transaction.atomic
+def po_short(no, d, user, request):
+    """MH-11 ("đồng ý" 2026-11-28, wireframe mh-11.html W1 · W2): phần thiếu / không giao của đơn mua đang mở.
+    lines [{i, a: need (chuyển Cần mua) | bo (bỏ mua)}], why (bỏ mua: mặc định "NCC không có hàng") → dòng ghi x (SL đã xử lý) + xs nhật ký;
+    hết phần chờ → "Hoàn tất (thiếu)" (trả trước dư: NCC giữ, như huỷ đơn). {undo: k}: hoàn tác lần xử lý k (trạng thái + Cần mua). Chủ / Người nhà."""
+    _mgr(user)
+    po = Po.objects.select_for_update().filter(no=no).first()
+    if not po:
+        raise ApiError('not_found', 'Không có đơn mua này', status_code=404)
+    if d.get('undo'):
+        k = str(d['undo'])
+        back, st0 = [], None
+        for pl in po.lines:
+            xs = [x for x in pl.get('xs') or [] if x.get('k') == k]
+            for x in xs:
+                st0 = st0 or x.get('st0')
+                pl['x'] = num(max(Z, _d(pl.get('x')) - _d(x['q'])))
+                if x['a'] == 'need':
+                    back.append((pl, _d(x['q'])))
+            if xs:
+                pl['xs'] = [x for x in pl['xs'] if x.get('k') != k]
+        if not st0:
+            raise ApiError('invalid', 'Không có lần xử lý này để hoàn tác')
+        if back:
+            _to_need(po, back, user, -1)
+        po.st = st0
+        po.save(update_fields=['lines', 'st'])
+        audit(request, 'po_short_undo', po.no, None, {'k': k})
+        return {'pur': state(user)}
+    if po.st not in OPEN_PO:
+        raise ApiError('invalid', 'Đơn mua không còn mở')
+    why = str(d.get('why') or '').strip()[:120] or 'NCC không có hàng'
+    k, at, chs, miss = timezone.now().strftime('%y%m%d%H%M%S%f'), timezone.localtime().isoformat(timespec='minutes'), [], []
+    for x in d.get('lines') or []:
+        i, a = (x.get('i'), x.get('a')) if isinstance(x, dict) else (None, None)
+        if not isinstance(i, int) or not 0 <= i < len(po.lines) or a not in ('need', 'bo'):
+            raise ApiError('invalid', 'Dòng xử lý không đúng')
+        pl = po.lines[i]
+        q = _pleft(pl)
+        if q <= 0:
+            continue
+        pl['x'] = num(_d(pl.get('x')) + q)
+        pl.setdefault('xs', []).append({'k': k, 'a': a, 'q': num(q), 'by': user.name, 'at': at, 'st0': po.st, **({'why': why} if a == 'bo' else {})})
+        chs.append({'i': i, 'a': a, 'q': num(q)})
+        if a == 'need':
+            miss.append((pl, q))
+    if not chs:
+        raise ApiError('invalid', 'Không có dòng nào còn chờ để xử lý')
+    if miss:
+        _to_need(po, miss, user)
+    if all(_pleft(pl) <= 0 for pl in po.lines):
+        po.st = 'Hoàn tất (thiếu)'
+    po.save(update_fields=['lines', 'st'])
+    audit(request, 'po_short', po.no, None, {'k': k, 'lines': chs, 'why': why})
+    return {'k': k, 'st': po.st, 'pur': state(user)}
 
 
 @transaction.atomic
@@ -802,6 +1202,16 @@ def po_xe(no, d, user, request):
         if not po or po.st not in OPEN_PO:
             raise ApiError('invalid', 'Đơn mua không còn mở')
     before = po.xe
+    if d.get('lay'):  # PTT-1 C2: đã nhận ở nhà xe {lay: {by, k}} (hàng chưa nhập kho)
+        if not po.xe or po.xe.get('lay'):
+            raise ApiError('invalid', 'Đơn chưa ghi gửi xe hoặc đã nhận')
+        lk = int(dec(d['lay'].get('k') or 0, 'k'))
+        if lk < 0:
+            raise ApiError('invalid', 'Số kiện nhận không âm', {'field': 'k'})
+        po.xe = {**po.xe, 'lay': True, 'layBy': str(d['lay'].get('by') or user.name).strip()[:60], 'layK': lk, 'layAt': timezone.localdate().isoformat()}
+        po.save(update_fields=['xe'])
+        audit(request, 'po_xe_lay', po.no, before, po.xe)
+        return {'no': po.no, 'pur': state(user)}
     if d.get('off'):
         if not po.xe:
             raise ApiError('invalid', 'Đơn chưa ghi gửi xe')
@@ -821,7 +1231,13 @@ def po_xe(no, d, user, request):
             raise ApiError('invalid', 'Ngày gửi không đúng', {'field': 'd'}) from None
         if dd > timezone.localdate():
             raise ApiError('invalid', 'Ngày gửi sau hôm nay', {'field': 'd'})
-        po.xe = {'xe': x.id, 'xeName': x.name, 'xePhone': x.phone, 'ben': x.ben, 'd': dd.isoformat(), 'k': k, 'bn': str(d.get('bn') or '').strip()[:60],
+        try:  # PTT-1 C2: ngày hẹn hàng tới bến (trống = không hẹn)
+            hen = date.fromisoformat(str(d['hen'])) if d.get('hen') else None
+        except ValueError:
+            raise ApiError('invalid', 'Ngày hẹn tới không đúng', {'field': 'hen'}) from None
+        if hen and hen < dd:
+            raise ApiError('invalid', 'Ngày hẹn tới trước ngày gửi', {'field': 'hen'})
+        po.xe = {**({'hen': hen.isoformat()} if hen else {}), 'xe': x.id, 'xeName': x.name, 'xePhone': x.phone, 'ben': x.ben, 'd': dd.isoformat(), 'k': k, 'bn': str(d.get('bn') or '').strip()[:60],
                  'cuoc': num(cuoc), 'cuocBy': 'ncc' if d.get('cuocBy') == 'ncc' else 'ch', 'prev': po.xe.get('prev') or po.st}
         po.st = 'Hàng ở nhà xe'
     po.save(update_fields=['xe', 'st'])
@@ -829,18 +1245,76 @@ def po_xe(no, d, user, request):
     return {'no': po.no, 'pur': state(user)}
 
 
-NEED_KEYS = ('pid', 'vid', 'qty', 'src', 'asks', 'by', 'note', 'sid', 'price', 'buy', 'sig', 'typed')  # sig: dấu tồn lúc Báo hết ở POS (POS đợt 24/10)
+@transaction.atomic
+def prepay(d, user, request):
+    """PTT-1 C1 trả trước cho NCC, gắn đơn mua (R1 a): {po, amt, m, note} · chưa có đơn: {sid, amt, m, note, exp} tạo đơn nhanh (chưa có dòng hàng).
+    Phiếu chi PC (sổ quỹ trừ tiền, sổ nợ NCC −) · alloc [{no: đơn, amt, pre: 1}] → _paid chia vào phiếu nhập của đơn khi hàng về."""
+    _mgr(user)
+    amt, m = dec(d.get('amt'), 'amt'), d.get('m') if d.get('m') in PAY_M else 'Tiền mặt'
+    if amt <= 0:
+        raise ApiError('invalid', 'Số tiền trả trước phải lớn hơn 0', {'field': 'amt'})
+    note = str(d.get('note') or '').strip()[:100]
+    if d.get('po'):
+        po = Po.objects.select_for_update(of=('self',)).filter(no=d['po']).select_related('supplier').first()
+        if not po or po.st not in OPEN_PO:
+            raise ApiError('invalid', 'Đơn mua không còn mở', {'field': 'po'})
+    else:
+        sp = Supplier.objects.filter(pk=d.get('sid'), arch=False).first()
+        if not sp:
+            raise ApiError('invalid', 'Chọn NCC', {'field': 'sid'})
+        try:
+            exp = date.fromisoformat(str(d.get('exp') or (timezone.localdate() + timedelta(days=7))))
+        except ValueError:
+            raise ApiError('invalid', 'Ngày cần hàng không đúng', {'field': 'exp'}) from None
+        po = _make(Po, 'DM', supplier=sp, exp=exp, lines=[], by=user)
+    sp = po.supplier
+    pc = _make(Pay, 'PC', supplier=sp, amt=amt, m=m, why=(f'Trả trước {po.no}' + (f' · {note}' if note else ''))[:160],
+               alloc=[{'no': po.no, 'amt': num(amt), 'pre': 1}], by=user)
+    SupMove.objects.create(supplier=sp, kind='tt', ref=pc.no, amt=-amt, d=timezone.localdate(), by=user)
+    cash(pc.no, 'ncc', acc_of(m), -amt, 'Trả trước NCC', user, sp.name, note=po.no)
+    audit(request, 'sup_prepay', pc.no, None, {'po': po.no, 'sid': sp.id, 'amt': num(amt), 'm': m})
+    return {'pc': pc.no, 'po': po.no, 'pur': state(user)}
+
+
+NEED_KEYS = ('at', 'tg', 'pid', 'vid', 'qty', 'src', 'asks', 'by', 'note', 'sid', 'price', 'buy', 'sig', 'typed', 'osid')  # osid: MH-12 NCC cũ đã giao thiếu (gợi ý NCC khác)  # sig: dấu tồn lúc Báo hết ở POS (POS đợt 24/10)
+
+
+def _now():
+    return timezone.now().isoformat(timespec='milliseconds')
+
+
+def _got_after(keys):
+    """{(pid, vid): mốc ISO} → các khoá đã có phiếu nhập (đã nhập kho) sau mốc của nó."""
+    if not keys:
+        return set()
+    at = {k: datetime.fromisoformat(v) for k, v in keys.items() if _iso(v)}
+    if not at:
+        return set()
+    out = set()
+    for pn in Pn.objects.filter(st='nhap', at__gt=min(at.values())).only('at', 'lines'):
+        ks = {(ln.get('pid'), ln.get('vid') or None) for ln in pn.lines} | {(c.get('pid'), c.get('vid') or None) for ln in pn.lines for c in ln.get('kids') or []}
+        out |= {k for k in ks if k in at and pn.at > at[k]}
+    return out
+
+
+def _iso(v):
+    try:
+        return datetime.fromisoformat(str(v)).tzinfo is not None
+    except ValueError:
+        return False
 
 
 def _typed(t):
-    """MH-4 (\"đồng ý MH-C4\"): mốc tồn đã gõ ở Cần mua {v, at} — máy khác cũng thấy tồn đổi sau lúc gõ. Sai dạng → bỏ."""
+    """MH-4 (\"đồng ý MH-C4\"): mốc tồn đã gõ ở Cần mua {v, at, by?} — máy khác cũng thấy tồn đổi sau lúc gõ; CM-3: by = người đếm (ô Tồn khoá). Sai dạng → bỏ."""
     try:
-        return {'v': num(dec(t['v'], 'typed')), 'at': str(t['at'])[:25]} if isinstance(t, dict) and t.get('at') else None
+        if not (isinstance(t, dict) and t.get('at')):
+            return None
+        return {'v': num(dec(t['v'], 'typed')), 'at': str(t['at'])[:25], **({'by': str(t['by'])[:40]} if t.get('by') else {})}
     except (ApiError, KeyError):
         return None
 
 
-SUG_KEYS = ('k', 'pid', 'vid', 'nm', 'oc', 'nc', 'ob', 'nb', 'nbm', 'gs', 'st', 'below', 'no')  # MH-8: dòng gợi ý (+ giá đang sửa dở)
+SUG_KEYS = ('k', 'pid', 'vid', 'nm', 'oc', 'nc', 'ob', 'nb', 'nbm', 'gs', 'st', 'below', 'no', 'at', 'rep')  # MH-8: dòng gợi ý (+ giá đang sửa dở)
 
 
 def put_board(key, value, user, request):
@@ -869,11 +1343,56 @@ def put_board(key, value, user, request):
         value = [{k: x[k] for k in NEED_KEYS if x.get(k) is not None} for x in value if x.get('pid')]
         value = [{**x, 'typed': _typed(x['typed'])} if 'typed' in x else x for x in value]
         value = [{k: v for k, v in x.items() if v is not None} for x in value]
+        old = {(x['pid'], x.get('vid') or None): x for x in board('need')}
+        k_ = lambda x: (x['pid'], x.get('vid') or None)  # noqa: E731
         if not user.mgr:  # nhân viên ngoài không nhận giá dự kiến: giữ phần Chủ đã chọn
-            old = {(x['pid'], x.get('vid')): x for x in board('need')}
-            value = [{**x, **{k: old[(x['pid'], x.get('vid'))][k] for k in ('price',) if k in old.get((x['pid'], x.get('vid')), {})}} for x in value]
+            value = [{**x, **{k: old[k_(x)][k] for k in ('price',) if k in old.get(k_(x), {})}} for x in value]
+        # mốc thêm dòng (at) do máy chủ giữ · dòng không còn trên máy chủ mà mang mốc cũ + đã có phiếu nhập sau mốc
+        # = máy mở trang cũ gửi lại dòng phiếu nhập đã xoá → bỏ (người dùng 2026-12-08: dễ mua thêm nhầm)
+        back = {k_(x): x['at'] for x in value if k_(x) not in old and x.get('at')}
+        gone = _got_after(back)
+        value = [{**x, 'at': old[k_(x)].get('at')} if k_(x) in old else {**x, 'at': x.get('at') or _now()} for x in value if k_(x) not in gone]
+        value = [{k: v for k, v in x.items() if v is not None} for x in value]
     Board.objects.update_or_create(pk=key, defaults={'value': value})
     return value
+
+
+@transaction.atomic
+def quote_one(d, user):
+    """GP-1 (DUYỆT WIREFRAME GP-1, "đồng ý" 2026-11-19): ghi MỘT báo giá NCC (POS / Cần mua), không gửi cả bảng → hai máy ghi cùng lúc không đè nhau.
+    Cùng NCC + hàng / loại + đơn vị: báo giá mới thay cũ. Ngày báo = hôm nay, người ghi = người đăng nhập; hạn mặc định 30 ngày.
+    Ghi thêm một dòng Lịch sử giá (what "báo giá NCC …", không tính là đổi giá bán)."""
+    _mgr(user)
+    sid, pid, vid, unit = str(d.get('sid') or ''), str(d.get('pid') or ''), d.get('vid') or None, str(d.get('unit') or '').strip()
+    s = Supplier.objects.filter(pk=sid).first()
+    p = Product.objects.filter(pk=pid).first()
+    if not s or not p:
+        raise ApiError('invalid', 'Thiếu NCC hoặc hàng', {'field': 'sid' if not s else 'pid'})
+    if vid and not p.vars.filter(key=vid, gone=False).exists():
+        raise ApiError('invalid', 'Loại không có', {'field': 'vid'})
+    if not unit or len(unit) > 20:
+        raise ApiError('invalid', 'Đơn vị không hợp lệ', {'field': 'unit'})
+    price = dec(d.get('price'), 'price')
+    if price <= 0:
+        raise ApiError('invalid', 'Giá báo phải lớn hơn 0', {'field': 'price'})
+    try:
+        exp = int(d.get('exp') or 30)
+    except (TypeError, ValueError):
+        exp = 0
+    if not 1 <= exp <= 365:
+        raise ApiError('invalid', 'Hạn báo giá 1–365 ngày', {'field': 'exp'})
+    b, _ = Board.objects.select_for_update().get_or_create(pk='quotes', defaults={'value': []})
+    same = lambda q: (q['sid'], q['pid'], q.get('vid'), q['unit']) == (sid, pid, vid, unit)  # noqa: E731
+    old = next((q for q in b.value if same(q)), None)
+    t = timezone.localdate()
+    b.value = [{'sid': sid, 'pid': pid, 'vid': vid, 'unit': unit, 'price': num(price), 'by': user.name[:40],
+                'at': t.isoformat(), 'expAt': (t + timedelta(days=exp)).isoformat()}, *[q for q in b.value if not same(q)]]
+    b.save(update_fields=['value'])
+    from catalog.models import PriceLog
+    from catalog.services import QW
+    PriceLog.objects.create(product=p, key=vid or '', o=old['price'] if old else None, v=price, by=user, src='POS / Mua hàng',
+                            what=(f'{QW} {s.name}'[:37 - len(unit)] + ' /' + unit)[:40])
+    return [_q_front(q) for q in b.value]
 
 
 # ---------- SRC-11 phiếu báo kho · INV-15 duyệt lệch tồn (bước 7d · G6) ----------
@@ -927,8 +1446,15 @@ def counts():
     """Phiếu báo kho 60 ngày + món Chủ yêu cầu đếm lại (lần đếm mới nhất của món là "lai")."""
     cs = list(Count.objects.filter(at__gte=timezone.now() - timedelta(days=60)).select_related('by').order_by('at', 'id'))
     last = {(c.product_id, c.vid): c for c in cs}
+    lai = [c for c in last.values() if c.st == 'lai' and not c.adj]  # HHG-1: đếm lại theo đợt kiểm (adj = số đợt) không vào Báo kho
+    if lai:  # người dùng 2026-12-08: món đã đếm trong đợt kiểm kho sau lần báo → hết yêu cầu (không cần phiếu báo kho nữa)
+        from stock.models import Turn
+        tk = {}
+        for pid, vid, at in Turn.objects.filter(at__gt=min(c.at for c in lai), product_id__in={c.product_id for c in lai}).values_list('product_id', 'vid', 'at'):
+            tk[(pid, vid)] = max(at, tk.get((pid, vid), at))
+        lai = [c for c in lai if not ((t := tk.get((c.product_id, c.vid))) and t > c.at)]
     return {'counts': [_c_front(c) for c in cs],
-            'recount': [{'pid': c.product_id, 'vid': c.vid or None, 'note': c.why, 'by': c.done_by, 'from': c.no} for c in last.values() if c.st == 'lai']}
+            'recount': [{'pid': c.product_id, 'vid': c.vid or None, 'note': c.why, 'by': c.done_by, 'from': c.no} for c in lai]}
 
 
 @transaction.atomic
@@ -958,7 +1484,7 @@ def send_count(d, user, request):
                 n['qty'] = max(n['qty'], num(q))
                 n['asks'] = n.get('asks', 0) + (src == 'hoi')
             else:
-                need.append({'pid': p.id, 'vid': vid or None, 'qty': num(q), 'src': f'{BK_SRC[src]} · {no}', 'asks': int(src == 'hoi'), 'by': user.name,
+                need.append({'at': _now(), 'pid': p.id, 'vid': vid or None, 'qty': num(q), 'src': f'{BK_SRC[src]} · {no}', 'asks': int(src == 'hoi'), 'by': user.name,
                              **({'note': str(it['note'])[:200]} if it.get('note') else {})})
     Board.objects.update_or_create(pk='need', defaults={'value': need})
     audit(request, 'stock_count', no, None, {'kh': kh, 'ch': ch, 'nd': nd})
@@ -971,6 +1497,17 @@ def count_act(d, user, request):
     bo = giữ tồn máy, lai = yêu cầu đếm lại, sua = sửa số đếm (ghi chú ai sửa). Lần báo cũ hơn cùng món: duyet → thay, bo / lai → cùng trạng thái."""
     _mgr(user)
     a, ids = d.get('a'), [int(x) for x in d.get('ids') or []]
+    if a == 'rc_bo':  # người dùng 2026-12-08: Chủ / Người nhà bỏ yêu cầu đếm lại (đã đếm cách khác / không cần nữa) → giữ tồn máy
+        ks = {(str(x.get('pid')), x.get('vid') or '') for x in d.get('keys') or [] if isinstance(x, dict)}
+        cs = [c for c in Count.objects.select_for_update(of=('self',)).filter(st='lai', adj='', product_id__in={k[0] for k in ks}) if (c.product_id, c.vid) in ks]
+        if not cs:
+            raise ApiError('invalid', 'Không còn yêu cầu đếm lại nào để bỏ (đã có người đếm / bỏ? tải lại)')
+        why = ('bỏ yêu cầu đếm lại · ' + str(d.get('why') or '').strip())[:200].rstrip(' ·')
+        for c in cs:
+            c.st, c.why, c.done_by = 'bo', why, user.name
+            c.save(update_fields=['st', 'why', 'done_by'])
+        audit(request, 'count_rc_bo', ','.join(str(c.id) for c in cs), None, {'n': len(cs)})
+        return {'pur': state(user)}
     cs = list(Count.objects.select_for_update(of=('self',)).filter(pk__in=ids, st='cho').select_related('product'))
     if not cs or len(cs) != len(set(ids)):
         raise ApiError('invalid', 'Có món đã được xử lý (máy khác?): tải lại trang')
@@ -980,9 +1517,14 @@ def count_act(d, user, request):
         c.cnt = v
         c.save(update_fields=['cnt', 'note'])
         return {'pur': state(user)}
-    if a not in ('duyet', 'bo', 'lai'):
+    if a not in ('duyet', 'bo', 'lai', 'kk'):
         raise ApiError('invalid', 'Thao tác không hợp lệ')
     adj = ''
+    if a == 'kk':  # HHG-1 W4 ("đồng ý" 2026-12-05): Yêu cầu đếm lại → đợt kiểm kho gồm các món (không còn vào Báo kho)
+        from stock.services import create as kk_new
+        r = kk_new({'sc': {'picks': [[c.product_id, c.vid or ''] for c in cs]}, 'who': d.get('who'), 'note': str(d.get('note') or 'Đếm lại từ Duyệt tồn')[:300]}, user, request)
+        adj, a = r['no'], 'lai'  # lai + adj = số đợt: không hiện ở "Chủ yêu cầu đếm lại" của Báo kho
+        d = {**d, 'why': f'đếm lại · đợt {adj}'}
     if a == 'duyet':
         sm, lines = stock_map(), []
         for c in cs:
@@ -990,7 +1532,8 @@ def count_act(d, user, request):
             cost = (var.cost if var else c.product.cost_fix) or Z
             if abs((c.cnt - c.sys) * cost) >= BIG and user.role != 'chu':
                 raise ApiError('forbidden', f'{c.product.name}: lệch lớn (≥ 200.000đ theo vốn) chỉ Chủ duyệt', status_code=403)
-            lines.append({'pid': c.product_id, 'vid': c.vid, 'v': c.cnt + sm.get((c.product_id, c.vid), Z) - c.sys})
+            # bán / xuất sau lúc đếm nhiều hơn số đếm (hàng đã rời kệ trước lúc đếm, bill ghi sau) → không để tồn âm: tối thiểu 0
+            lines.append({'pid': c.product_id, 'vid': c.vid, 'v': max(Z, c.cnt + sm.get((c.product_id, c.vid), Z) - c.sys)})
         who = ', '.join(sorted({c.by.name for c in cs}))
         adj = adjust(lines, f'Kiểm kho · {", ".join(sorted({c.no for c in cs}))} · {who} (duyệt: {user.name})', user, request=request)
     why = str(d.get('why') or '').strip()[:200]
@@ -1001,11 +1544,18 @@ def count_act(d, user, request):
         c.save(update_fields=['st', 'why', 'adj', 'done_by'])
     audit(request, 'count_' + a, ','.join(str(i) for i in ids), None, {'adj': adj, 'why': why})
     sm = stock_map()
+    if a == 'duyet':  # người dùng 2026-12-01: đã duyệt tồn → dòng Cần mua cùng món có mốc "đã đếm" (ô Tồn khoá, như đếm ở Cần mua · CM-3)
+        got = {(c.product_id, c.vid or ''): c for c in cs}
+        nd = board('need')
+        if any((x.get('pid'), x.get('vid') or '') in got for x in nd):
+            at = timezone.now().isoformat()[:25]
+            Board.objects.update_or_create(pk='need', defaults={'value': [{**x, 'typed': {'v': num(sm.get((x['pid'], x.get('vid') or ''), Z)), 'at': at, 'by': got[k].by.name[:40]}}
+                                                                          if (k := (x.get('pid'), x.get('vid') or '')) in got else x for x in nd]})
     return {'adj': adj, 'pur': state(user), 'stock': [{'pid': c.product_id, 'vid': c.vid or None, 'v': num(sm.get((c.product_id, c.vid), Z))} for c in cs]}
 
 
 # ---------- Lát C · B7: sổ nợ một NCC theo ngày chứng từ ----------
-KRANK = {'dau': 0, 'pn': 1, 'dn': 2, 'tn': 2, 'tt': 3, 'dc': 4}
+KRANK = {'dau': 0, 'pn': 1, 'dn': 2, 'tn': 2, 'gh': 2, 'tt': 3, 'thu': 3, 'dc': 4}
 
 
 def ledger(sid, frm, to, user):
@@ -1025,7 +1575,9 @@ def ledger(sid, frm, to, user):
     pns = {p.no: p for p in Pn.objects.filter(no__in=[m.ref for m in ms if m.kind == 'pn'])}
     whys = dict(Pay.objects.filter(no__in=[m.ref for m in ms if m.kind == 'tt']).values_list('no', 'why'))
     whys.update(Tn.objects.filter(no__in=[m.ref for m in ms if m.kind == 'tn']).values_list('no', 'why'))
-    whys.update(Adj.objects.filter(no__in=[m.ref for m in ms if m.kind == 'dc']).values_list('no', 'why'))
+    whys.update(Adj.objects.filter(no__in=[m.ref for m in ms if m.kind in ('dc', 'gh')]).values_list('no', 'why'))
+    from cash.models import Cash  # NCT-1 phiếu thu NCC trả tiền
+    whys.update({c.no: c.cat + (' · ' + c.note if c.note else '') for c in Cash.objects.filter(no__in=[m.ref for m in ms if m.kind == 'thu'])})
     for p in Pn.objects.filter(supplier=sp, data__has_key='adj'):  # MH-9C6
         whys.update({a['no']: f"{p.no} · {a['why']}" for a in p.data['adj']})
     head = sum((m.amt for m in ms if f and (m.d or lo) < f), Z)
@@ -1047,8 +1599,9 @@ def ledger(sid, frm, to, user):
 
 
 # ---------- MH-2 Trả NCC theo bước (DUYỆT WIREFRAME 2026-11-01, "đồng ý MH-C2") ----------
-TN_NEXT = {'goi': ('gom',), 'gom': ('goi',), 'giao': ('goi',), 'lay': ('giao',), 'xong': ('giao',), 'huy': ('gom', 'goi')}
-TN_MGR = ('giao', 'lay', 'xong')  # đụng kho, nợ, tiền: chỉ Chủ / Người nhà
+TN_NEXT = {'goi': ('gom',), 'gom': ('goi',), 'giao': ('goi',), 'lay': ('giao',), 'xong': ('giao',), 've': ('giao',), 'huy': ('gom', 'goi')}
+TN_MGR = ('giao', 'lay', 'xong', 've')
+TN_KIND = ('tra', 'doi', 'sua')  # đụng kho, nợ, tiền: chỉ Chủ / Người nhà
 STALE, STALE_XE = 7, 2  # ngày dừng ở một bước → Việc cần làm · MH-6: đóng gói / gửi xe mà NCC chưa lấy: 2 ngày
 
 
@@ -1065,13 +1618,14 @@ def _tlog(st, user, **kw):
 
 
 def _tn_front(t, mgr, extra=None):
-    o = {'no': t.no, 'sid': t.supplier_id, 'off': _off(t.at), 'from': t.src or (t.pn.no if t.pn_id else ''), 'why': t.why, 'st': t.st, 'ship': t.ship,
+    o = {'no': t.no, 'kind': t.kind or 'tra', 'sid': t.supplier_id, 'off': _off(t.at), 'from': t.src or (t.pn.no if t.pn_id else ''), 'why': t.why, 'st': t.st, 'ship': t.ship,
          'stOff': _off(t.st_at) if t.st_at else _off(t.at), 'gBy': t.g_by, 'rej': t.rej, 'log': t.log,
-         'items': [{k: x.get(k) for k in ('pid', 'vid', 'unit', 'qty')} for x in t.items],
-         'lines': [{**{k: x.get(k) for k in ('pid', 'vid', 'unit', 'qty')}, 'src': x.get('pno') or (t.pn.no if t.pn_id else ''),
-                    **({'acc': x['acc']} if x.get('acc') is not None else {}), **({'price': x.get('price')} if mgr else {})} for x in t.lines]}
+         'items': [{k: x.get(k) for k in ('pid', 'vid', 'unit', 'qty', *(('np',) if mgr else ())) if x.get(k) is not None or k != 'np'} for x in t.items],
+         'lines': [{**{k: x.get(k) for k in ('pid', 'vid', 'unit', 'qty')}, 'src': 'chưa có phiếu nhập' if x.get('np') else x.get('pno') or (t.pn.no if t.pn_id else ''),
+                    **({'acc': x['acc']} if x.get('acc') is not None else {}), **({'back': x['back']} if x.get('back') else {}),
+                    **({'price': x.get('price')} if mgr else {})} for x in t.lines]}
     if mgr:
-        o.update(val=num(t.val), how=t.how, **(extra or {}))
+        o.update(val=num(t.val), how=t.how, **({'fee': num(t.fee), 'feeHow': t.fee_how} if t.fee else {}), **(extra or {}))
     return o
 
 
@@ -1094,23 +1648,48 @@ def _pieces(sid, it, rets):
     return out, need
 
 
-def _items(d, sid, skip=None):
+def _np0(p, vid, unit):
+    """MH-15: giá mặc định phần trả không có phiếu nhập = giá vốn hiện tại (loại / hàng) × hệ số đơn vị"""
+    v = next((x for x in p.vars.all() if x.key == vid), None) if vid else None
+    c = v.cost if v and v.cost is not None else p.cost_fix
+    return r0(_d(c or 0) * unit_need(p, vid, unit))
+
+
+def _np(p, it, x, mgr, n):
+    """giá phần không phiếu: Chủ / Người nhà gửi np (> 0, ≤ 3 lần giá vốn nếu có vốn) · nhân viên / trống = giá vốn hiện tại"""
+    d0 = _np0(p, it['vid'], it['unit'])
+    if not mgr or x.get('np') in (None, ''):
+        return d0
+    v = r0(dec(x['np'], 'np', n))
+    if v <= 0:
+        raise ApiError('invalid', f'{p.name}: giá trả phần chưa có phiếu nhập phải > 0', {'row': n, 'field': 'np'})
+    if d0 > 0 and v > d0 * 3:
+        raise ApiError('invalid', f'{p.name}: giá trả {num(v)} gấp hơn 3 lần giá vốn {num(d0)} — kiểm tra lại số', {'row': n, 'field': 'np'})
+    return v
+
+
+def _items(d, sid, skip=None, mgr=False, rows=None):
+    """MH-15: SL chia vào phiếu nhập cũ của NCC (mới trước); phần thiếu = trả không gắn phiếu, giá np (lưu ở item).
+    rows (list) = nhận chi tiết từng dòng cho xem trước (kể cả dòng SL 0)."""
     rets, out, val = _rets(skip), [], Z
     for n, x in enumerate(d.get('items') or []):
         q = dec(x.get('qty') or 0, 'qty', n)
-        if q <= 0:
-            continue
         p = Product.objects.prefetch_related('vars').filter(pk=x.get('pid')).first()
         if not p:
             raise ApiError('invalid', f'Dòng {n + 1}: không có hàng', {'row': n})
         it = {'pid': p.id, 'vid': x.get('vid') or None, 'unit': str(x.get('unit') or ''), 'qty': num(q)}
         unit_need(p, it['vid'], it['unit'], n)
-        ps, miss = _pieces(sid, it, rets)
+        ps, miss = _pieces(sid, it, rets) if q > 0 else ([], Z)
+        np = _np(p, it, x, mgr, n)
+        if rows is not None:
+            rows.append({'pcs': [{'pno': y['pno'], 'qty': y['qty'], 'price': y['price']} for y in ps], 'miss': num(max(miss, Z)), 'np': num(np)})
+        if q <= 0:
+            continue
         if miss > 0:
-            raise ApiError('invalid', f'{p.name}: NCC này chỉ còn trả được {num(q - miss)} {it["unit"]}', {'row': n})
-        val += sum((_d(y['qty']) * _d(y['price']) for y in ps), Z)
+            it['np'] = num(np)
+        val += sum((_d(y['qty']) * _d(y['price']) for y in ps), Z) + max(miss, Z) * np
         out.append(it)
-    if not out:
+    if not out and rows is None:
         raise ApiError('invalid', 'Chưa có hàng trả')
     return out, val
 
@@ -1134,22 +1713,29 @@ def tn_plan(d, user, request):
         t, sid = None, str(d.get('sid') or '')
         if not Supplier.objects.filter(pk=sid).exists():
             raise ApiError('invalid', 'Chọn nhà cung cấp', {'field': 'sid'})
-    items, val = _items(d, sid)
+    if d.get('preview'):  # MH-15: xem trước giá từng dòng (Chủ / Người nhà), không lưu
+        _mgr(user)
+        rows = []
+        _, val = _items(d, sid, t.pk if t else None, True, rows)
+        return {'rows': rows, 'val': num(val)}
+    items, val = _items(d, sid, mgr=user.mgr)
     why = str(d.get('why') or 'Hàng lỗi')[:120]
+    kind = d.get('kind') if d.get('kind') in TN_KIND else (t.kind if t else 'tra')
     if t:
-        t.items, t.why, t.val = items, why, val
+        t.items, t.why, t.val, t.kind = items, why, val, kind
         t.log = [*t.log, _tlog('gom', user, do='sua')]
-        t.save(update_fields=['items', 'why', 'val', 'log'])
+        t.save(update_fields=['items', 'why', 'val', 'kind', 'log'])
     else:
-        t = _make(Tn, 'TN', supplier_id=sid, how='', why=why, lines=[], items=items, val=val, by=user, st='gom', st_at=timezone.now(), log=[_tlog('gom', user)])
+        t = _make(Tn, 'TN', supplier_id=sid, how='', why=why, lines=[], items=items, val=val, kind=kind, by=user, st='gom', st_at=timezone.now(), log=[_tlog('gom', user)])
     audit(request, 'tn_gom', t.no, None, {'items': len(items)})
     now = d.get('now')
-    if now:
+    if now is not None and now is not False:  # MH-15 đợt 2: đổi / sửa gửi now = {} (không hỏi tiền)
         _mgr(user)
         _go(t, 'goi', {}, user)
         _go(t, 'giao', {'by': user.name}, user)
-        _go(t, 'xong', {'how': now.get('how') if isinstance(now, dict) else 'debt'}, user)
-        audit(request, 'sup_return', t.no, None, {'val': num(t.val), 'how': t.how})
+        if t.kind == 'tra':  # MH-15 đợt 2: NCC đổi / sửa giao ngay → dừng ở "Đang ở NCC"
+            _go(t, 'xong', {'how': now.get('how') if isinstance(now, dict) else 'debt'}, user)
+        audit(request, 'sup_return', t.no, None, {'val': num(t.val), 'how': t.how, 'kind': t.kind})
     return {'tn': _tn_front(t, user.mgr), 'pur': state(user), 'hold': _hold(), 'prods': _tn_prods(t, user)}
 
 
@@ -1166,8 +1752,12 @@ def _go(t, to, d, user):
         t.st_at, t.log = timezone.now(), [*t.log, _tlog('lay', user)]
         t.save()
         return
-    if to == 'xong' and _xe_wait(t):
+    if to in ('xong', 've') and _xe_wait(t):
         raise ApiError('invalid', f'{t.no}: hàng còn ở nhà xe — bấm "NCC đã lấy ở nhà xe" trước')
+    if (to == 've') != (t.kind in ('doi', 'sua')) and to in ('xong', 've'):
+        raise ApiError('invalid', f'{t.no}: ' + ('phiếu NCC đổi / sửa — dùng "Nhận hàng về"' if to == 'xong' else 'phiếu trả hàng không có bước nhận về'))
+    if to == 've':
+        return _ve(t, d, user)
     if to == 'giao':  # trừ kho lúc này; giá chốt theo phiếu nhập (mới trước); tồn không đủ thì chặn
         rets, sm, lines, val, src = _rets(t.pk), stock_map(), [], Z, []
         doc = StockDoc.objects.create(no=t.no, kind='tn', why=f'Trả NCC · {t.supplier.name if t.supplier_id else ""}', by=user)
@@ -1180,16 +1770,17 @@ def _go(t, to, d, user):
                 nm = p.name + (' ' + it['vid'] if it['vid'] else '')
                 raise ApiError('invalid', f'{nm}: tồn {num(have)}, không đủ trả {num(q * f)} — kiểm kho trước', {'row': n})
             ps, miss = _pieces(t.supplier_id, it, rets)
-            if miss > 0:
-                raise ApiError('invalid', f'{p.name}: NCC này chỉ còn trả được {num(q - miss)} {it["unit"]}', {'row': n})
+            if miss > 0:  # MH-15: phần không có phiếu nhập — giá đã chốt lúc gom (np), thiếu thì giá vốn hiện tại
+                ps.append({'pn': None, 'pno': '', 'i': None, 'np': True, 'pid': it['pid'], 'vid': it.get('vid'), 'unit': it['unit'], 'qty': num(miss),
+                           'price': num(_d(it['np']) if it.get('np') is not None else _np0(p, it['vid'], it['unit']))})
             StockMove.objects.create(doc=doc, product=p, variant=var, qty=-q * f)
             for y in ps:
                 val += _d(y['qty']) * _d(y['price'])
-                if y['pno'] not in src:
+                if y['pno'] and y['pno'] not in src:
                     src.append(y['pno'])
             lines += ps
         t.lines, t.val, t.src, t.g_by = lines, val, ', '.join(src), str(d.get('by') or user.name)[:80]
-        t.pn = Pn.objects.filter(pk=lines[0]['pn']).first() if lines else None
+        t.pn = Pn.objects.filter(pk=next((x['pn'] for x in lines if x.get('pn')), None)).first()
         t.ship = _ship(t, d.get('ship') or {}, user)
         kw = {'by': t.g_by, 'how': t.ship['how']}
     if to == 'xong':  # NCC xác nhận: SL nhận từng dòng; phần không nhận về kho / xuất huỷ; tiền trừ nợ / hoàn tiền / đổi hàng
@@ -1242,13 +1833,13 @@ def _ship(t, s, user):
 
 @transaction.atomic
 def tn_step(no, d, user, request):
-    """Chuyển bước phiếu trả: do = goi | gom (mở lại) | giao {by, ship} | lay (NCC đã lấy ở nhà xe) | xong {acc[], rej, how} | huy."""
+    """Chuyển bước phiếu trả: do = goi | gom (mở lại) | giao {by, ship} | lay (NCC đã lấy ở nhà xe) | xong {acc[], rej, how} | ve {back[], rest, fee, feeHow} (NCC đổi / sửa) | huy."""
     t = _tn_get(no)
     to = str(d.get('do') or '')
     if to not in TN_NEXT:
         raise ApiError('invalid', 'Bước không hợp lệ')
     _go(t, to, d, user)
-    audit(request, 'tn_' + to, t.no, None, {'val': num(t.val)} if to == 'xong' else None)
+    audit(request, 'tn_' + to, t.no, None, {'val': num(t.val)} if to in ('xong', 've') else None)
     return {'tn': _tn_front(t, user.mgr), 'pur': state(user), 'hold': _hold(), 'prods': _tn_prods(t, user)}
 
 
@@ -1274,6 +1865,67 @@ def tn_hold():
     return out
 
 
+def _ve(t, d, user):
+    """MH-15 đợt 2: nhận hàng NCC đổi / sửa về (nhiều lần) · back[] SL từng dòng (0…còn ở NCC) → cộng kho ·
+    rest: phần còn ở NCC = cho (chờ tiếp) | debt (trừ nợ) | cash (NCC hoàn tiền) | bo (không tính) → Hoàn tất · fee + feeHow (NCC sửa)."""
+    bs, got, doc, kw = d.get('back') or [], Z, None, {}
+    for n, x in enumerate(t.lines):
+        left = _d(x['qty']) - _d(x.get('back') or 0)
+        b = dec(bs[n], 'back', n) if n < len(bs) and bs[n] not in (None, '') else Z
+        if b < 0 or b > left:
+            raise ApiError('invalid', f'Dòng {n + 1}: nhận về từ 0 tới {num(left)}', {'row': n})
+        if b > 0:
+            if doc is None:
+                k = sum(1 for g in t.log if g.get('st') == 've') + 1
+                doc = StockDoc.objects.create(no=f'{t.no}R{k}', kind='tn', why=f'Nhận {"đổi" if t.kind == "doi" else "sửa"} về · {t.no}', by=user)
+            p = Product.objects.prefetch_related('vars').get(pk=x['pid'])
+            var = next((v for v in p.vars.all() if v.key == x['vid']), None) if x['vid'] else None
+            StockMove.objects.create(doc=doc, product=p, variant=var, qty=b * unit_need(p, x['vid'], x['unit']))
+            x['back'] = num(_d(x.get('back') or 0) + b)
+            got += b
+    fee = dec(d.get('fee') or 0, 'fee')
+    if fee < 0 or (fee and t.kind != 'sua'):
+        raise ApiError('invalid', 'Phí sửa không hợp lệ', {'field': 'fee'})
+    if fee:
+        fh = 'cash' if d.get('feeHow') == 'cash' or not t.supplier_id else 'debt'
+        if fh == 'debt':
+            SupMove.objects.create(supplier=t.supplier, kind='tn', ref=t.no, amt=fee, d=timezone.localdate(), by=user)
+        else:
+            fc = _make(Pay, 'PC', supplier=None, amt=fee, m='Tiền mặt', why=f'Phí sửa hàng NCC · {t.no}', by=user)
+            cash(fc.no, 'ncc', 'tm', -fee, 'Phí sửa hàng NCC', user, t.supplier.name if t.supplier_id else '', t.no)
+        t.fee, t.fee_how, kw['fee'], kw['feeHow'] = t.fee + fee, fh, num(fee), fh
+    left = [(x, _d(x['qty']) - _d(x.get('back') or 0)) for x in t.lines]
+    rest = d.get('rest') if d.get('rest') in ('cho', 'debt', 'cash', 'bo') else 'cho'
+    if not got and not fee and rest == 'cho':
+        raise ApiError('invalid', 'Chưa nhận món nào')
+    if all(q <= 0 for _, q in left):
+        t.st, t.how, t.val = 'xong', 'none', Z
+    elif rest != 'cho':
+        amt = sum((q * _d(x['price']) for x, q in left), Z)
+        how = 'none' if rest == 'bo' or not amt else ('debt' if rest == 'debt' and t.supplier_id else 'cash')
+        if how == 'debt':
+            SupMove.objects.create(supplier=t.supplier, kind='tn', ref=t.no, amt=-amt, d=timezone.localdate(), by=user)
+        elif how == 'cash':
+            cash(t.no, 'ncc', 'tm', amt, 'NCC hoàn tiền (không đổi / sửa được)', user, t.supplier.name if t.supplier_id else '')
+        t.st, t.how, t.val, kw['rest'] = 'xong', how, amt if how != 'none' else Z, rest
+    if t.st == 'xong':
+        t.st_at = timezone.now()
+    t.lines = [*t.lines]
+    t.log = [*t.log, _tlog('ve', user, got=num(got), **kw)]
+    t.save()
+
+
+def tn_away(user):
+    """MH-15 đợt 2: Việc cần làm › Đang ở NCC — phiếu NCC đổi / sửa đã giao còn hàng chưa về (nhân viên: không giá)."""
+    now, out = timezone.now(), []
+    for t in Tn.objects.filter(st='giao', kind__in=('doi', 'sua')).select_related('supplier').order_by('st_at'):
+        left = sum((_d(x['qty']) - _d(x.get('back') or 0) for x in t.lines), Z)
+        days = (now - t.st_at).days if t.st_at else 0
+        out.append({'no': t.no, 'kind': t.kind, 'sup': t.supplier.name if t.supplier_id else '', 'supPhone': t.supplier.phone if t.supplier_id else '',
+                    'left': num(left), 'days': days, 'late': days > STALE, **({'val': num(sum((( _d(x['qty']) - _d(x.get('back') or 0)) * _d(x['price']) for x in t.lines), Z))} if user.mgr else {})})
+    return out
+
+
 def tn_stale(user):
     """Phiếu trả dừng ở một bước quá STALE ngày (Việc cần làm ở POS). Nhân viên: chỉ gom / đóng gói, không có giá."""
     now, sts = timezone.now(), ('gom', 'goi', 'giao') if user.mgr else ('gom', 'goi')
@@ -1281,4 +1933,4 @@ def tn_stale(user):
     return [{'no': t.no, 'sup': t.supplier.name if t.supplier_id else '', 'supPhone': t.supplier.phone if t.supplier_id else '', 'st': t.st,
              'days': (now - t.st_at).days, 'xe': t.ship.get('xeName', '') if _xe_wait(t) else '', 'xePhone': t.ship.get('xePhone', '') if _xe_wait(t) else '',
              **({'val': num(t.val)} if user.mgr else {})}
-            for t in qs if (now - t.st_at).days > _due(t)]
+            for t in qs if (now - t.st_at).days > _due(t) and not (t.st == 'giao' and t.kind in ('doi', 'sua') and not _xe_wait(t))]

@@ -140,6 +140,19 @@ def test_nhap_ncc_combo(shop):
     assert stock('ong', '21-1.6') == 65 and stock('keo') == 53
 
 
+def test_nhap_ra_le_ten_bo_dai(shop):
+    """lỗi 2026-12-06: nhập NCC rã lẻ bộ tên dài → nhật ký vốn "Phiếu nhập … (rã <tên>)" > 40 ký tự → lỗi 500."""
+    chu, _ = shop
+    chu.post(P, {**B1, 'name': 'Bộ ống nhựa PVC Bình Minh Ø21 dày 1.6 kèm keo dán'}, format='json')
+    sid = chu.post('/api/v1/purchase/suppliers', {'name': 'NCC bộ', 'phone': '0283000111', 'term': 30}, format='json').data['id']
+    d = {'uid': 'n1', 'sid': sid, 'lines': [{'pid': 'b1', 'vid': None, 'unit': 'bộ', 'qty': 2, 'price': 130000, 'dT': '%', 'dV': 0, 'upd': True}],
+         'dT': '%', 'dV': 0, 'fee': 0, 'feeTo': 'other', 'feeBy': 'value', 'pay': 0, 'payM': 'Tiền mặt'}
+    r = chu.post('/api/v1/purchase/receipts', d, format='json')
+    assert r.status_code == 201, r.json()
+    s = CostLog.objects.filter(src__startswith='Phiếu nhập').values_list('src', flat=True)
+    assert s and all(len(x) <= 40 for x in s) and 'Phiếu nhập PN000001 (rã Bộ ống' in s[0]
+
+
 def test_kiem_kho_va_giu_hang(shop):
     chu, _ = shop
     chu.post(P, B1, format='json')
@@ -155,3 +168,16 @@ def test_kiem_kho_va_giu_hang(shop):
                        data={'hold': True, 'status': OPEN[0], 'lines': [{'pid': 'b1', 'vid': None, 'unit': 'bộ', 'qty': 3}]})
     assert reserved('ong', '21-1.6') == 12 and reserved('keo', None) == 3
     assert _avail({'pid': 'b1', 'vid': None}, 'DH000001') == 15  # (60 − 0) / 4 = 15 bộ, keo 50 → không giới hạn
+
+
+def test_nhap_ra_le_xoa_can_mua_thanh_phan(shop):
+    """người dùng 2026-12-08: nhập bộ rã lẻ → dòng Cần mua của món thành phần cũng hết (máy chủ); phiếu trả cờ ra cho gợi ý "đã nhập rã từ …"."""
+    chu, _ = shop
+    chu.post(P, B1, format='json')
+    sid = chu.post('/api/v1/purchase/suppliers', {'name': 'NCC bộ', 'phone': '0283000112', 'term': 30}, format='json').data['id']
+    old = chu.put('/api/v1/purchase/board/need', [{'pid': 'keo', 'vid': None, 'qty': 5, 'src': 'Hết hàng', 'asks': 0, 'by': 'Chủ'}], format='json').json()
+    d = {'uid': 'n2', 'sid': sid, 'lines': [{'pid': 'b1', 'vid': None, 'unit': 'bộ', 'qty': 2, 'price': 130000, 'dT': '%', 'dV': 0, 'upd': True}],
+         'dT': '%', 'dV': 0, 'fee': 0, 'feeTo': 'other', 'feeBy': 'value', 'pay': 0, 'payM': 'Tiền mặt'}
+    r = chu.post('/api/v1/purchase/receipts', d, format='json')
+    assert r.status_code == 201 and r.data['pur']['need'] == [] and r.data['pur']['rc'][0]['lines'][0]['ra'] is True
+    assert chu.put('/api/v1/purchase/board/need', old, format='json').json() == []  # máy cũ gửi lại → bỏ (thành phần đã nhập)

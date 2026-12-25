@@ -30,7 +30,8 @@ def test_bao_cao(shop):  # noqa: F811
     chu.post('/api/v1/cash/move', {'from': 'tm', 'amt': 10000}, format='json')  # chuyển quỹ: không phải thu / chi
     s = chu.get(R + 'sales').json()
     # 48.000 + 100.000 − 24.000 trả · lãi (48.000 − 2×17.300) + 0 (chưa có vốn) + (76.000 − 2×30.600) − (24.000 − 17.300)
-    assert s['cards'] == {'dt': 124000, 'lai': 21500, 'hd': 2, 'avg': 62000, 'giam': 0, 'no': 50000, 'ret': 24000}
+    assert s['cards'].pop('per') == {'nd': 1, 'ns': 1, 'sdt': 124000, 'dt': 124000, 'lai': 21500, 'hd': 2}  # AVG-1: kỳ 1 ngày
+    assert s['cards'] == {'dt': 124000, 'lai': 21500, 'hd': 2, 'avg': 62000, 'giam': 0, 'km': 0, 'no': 50000, 'ret': 24000}
     assert s['nMiss'] == 1 and s['miss'][0]['no'] == h2 and len(s['days']) == 1 and s['days'][0]['dt'] == 124000
     g = {r['k']: (r['dt'], r['lai']) for r in chu.get(R + 'sales', {'by': 'nhom'}).json()['rows']}
     assert g == {'Sơn': (48000, 6700), 'Điện nước': (76000, 14800)}

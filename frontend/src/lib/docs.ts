@@ -1,13 +1,13 @@
 /* Báo giá (QUO/QEV) & đơn đặt (ORD), chuyển từ docs/wireframes/_shared/docs.js + bao-gia.html + _shared/qdoc.js (Phần B đã duyệt).
-   Bản thật (bước 7c): máy chủ giữ cọc / đợt giao / SL chốt (backend/quotes); ở đây tính để hiện + chạy bản dữ liệu giả (docOps.ts). */
+   Bản thật (bước 7c): máy chủ giữ cọc / lần giao / SL chốt (backend/quotes); ở đây tính để hiện + chạy bản dữ liệu giả (docOps.ts). */
 import { nb } from './nb';
 import { quoteRules } from '../data/docs';
-import { byId } from '../data/mock';
+import { byId, customers, walk } from '../data/mock';
 import { fmt, unitOf } from './pricing';
 import { fullName } from './variant';
-import { mkOf, mpSfx } from './small';
+import { mkOf, mpSfx, phOf } from './small';
 
-export interface DocLine { pid: string; vid: string | null; unit: string; qty: number; price: number; as?: string /* POS-3 chữ lượng nhỏ "2 xị" */; mp?: boolean /* theo giá đơn vị chính */; pk?: boolean /* POS-5 đã bấm áp giá gói */; cq?: number | null; dq?: number; ok?: boolean /* dòng dưới sàn đã duyệt (V2) */; tmp?: string /* BH-4 mã hàng tạm mua ngoài */; at?: string /* nơi mua */ }
+export interface DocLine { pid: string; vid: string | null; note?: string /* hàng gõ tay: tên gõ */; unit: string; qty: number; price: number; as?: string /* POS-3 chữ lượng nhỏ "2 xị" */; mp?: boolean /* theo giá đơn vị chính */; pk?: boolean /* POS-5 đã bấm áp giá gói */; cq?: number | null; dq?: number; ok?: boolean /* dòng dưới sàn đã duyệt (V2) */; tmp?: string /* BH-4 mã hàng tạm mua ngoài */; at?: string /* nơi mua */; wt?: number /* BDH-1 C3: thiếu hàng lúc lập đơn (chờ hàng về) */ }
 export interface FreeLine { name: string; unit: string; qty: number; price: number; cq?: number | null; buy?: number /* BH-4 giá mua dự kiến (chỉ đơn đặt, Chủ / Người nhà) */; at?: string; tmp?: string /* HH-6: dùng lại hàng tạm cũ (mã nội bộ) */ }
 export type RecvMode = 'pickup' | 'ship' | 'proxy' | 'bus';
 export interface Recv { mode: RecvMode; name?: string; phone?: string; addr?: string; fee?: number; feeBy?: 'Khách' | 'Cửa hàng'; note?: string; when?: string; wt?: string /* GH-1 giờ hẹn giao: 14:30 | Sáng | Chiều | Tối */; zone?: string }
@@ -22,12 +22,17 @@ export interface Doc {
   disc?: Disc; sent?: { ch: 'zalo' | 'in'; off: number }; callOff?: number | null; /* Q4 giảm tổng · C4 đã gửi khách, hẹn gọi lại */
   dep?: number; depM?: string; depUsed?: number; hold?: boolean; remind?: number; snooze?: number; from?: string;
   batches?: Batch[]; recv?: Recv; log?: Follow[];
+  tel?: { ph?: string; name?: string /* BGL-3 */; p3: string; note: string; at: string; n?: number; nb?: number }; /* BGL-1 báo giá ĐT không khách (cid = '') · BGL-2 n / nb: số này xin bao nhiêu lần / có mua (chỉ khi ≥ 2) */
+  mk?: string; /* BDH-1 C3: giờ lập (ISO, máy chủ) */
 }
 
 const pad = (n: number) => String(n).padStart(2, '0');
 export const dm = (off?: number) => { if (off == null) return ''; const d = new Date(); d.setDate(d.getDate() + off); return pad(d.getDate()) + '/' + pad(d.getMonth() + 1); };
-export const lineName = (l: Pick<DocLine, 'pid' | 'vid'>) => fullName(l);
+export const lineName = (l: Pick<DocLine, 'pid' | 'vid'> & { note?: string }) => fullName(l);
 const all = (d: Doc): (DocLine | FreeLine)[] => [...d.lines, ...(d.free ?? [])];
+/* BGL-3: khách của phiếu — báo giá ĐT không lưu hồ sơ thì lấy tên + SĐT ghi trên phiếu (xem, in, Zalo, tìm, nạp vào giỏ) */
+export const phTxt = (p: string) => (/^0\d{9}$/.test(p) ? `${p.slice(0, 4)} ${p.slice(4, 7)} ${p.slice(7)}` : p);
+export const docCust = (d: Pick<Doc, 'cid' | 'tel'>, none = 'Khách gọi ĐT') => (d.tel && !d.cid ? { ...walk, name: d.tel.name || none, phone: phTxt(d.tel.ph ?? '') } : customers.find((c) => c.id === d.cid) ?? walk);
 export const total = (d: Pick<Doc, 'lines' | 'free'>) => [...d.lines, ...(d.free ?? [])].reduce((s, l) => s + Math.round(l.price * l.qty), 0);
 export const closedVal = (d: Doc) => all(d).reduce((s, l) => s + Math.round(l.price * (l.cq ?? 0)), 0);
 export const isOpen = (d: Doc) => ['Nháp', 'Chưa gửi', 'Đã gửi', 'Đang giữ', 'Giao một phần'].includes(d.status);
@@ -84,7 +89,7 @@ export function resultStatus(lines: { qty: number }[], cq: number[]) {
 
 /* QEV: đánh giá khách theo lịch sử báo giá */
 export function evalOf(docs: Doc[], cid: string) {
-  const qs = docs.filter((d) => d.kind === 'quote' && d.cid === cid), r = quoteRules;
+  const qs = docs.filter((d) => d.kind === 'quote' && d.cid === cid && !d.tel), r = quoteRules; /* BGL-1 R14: BG ĐT không tính */
   const decided = qs.filter((d) => !isOpen(d)), won = decided.filter((d) => d.status.startsWith('Chốt'));
   const val = decided.reduce((s, d) => s + total(d), 0), cval = decided.reduce((s, d) => s + closedVal(d), 0);
   let qty = 0, cq = 0; decided.forEach((d) => all(d).forEach((l) => { qty += l.qty; cq += l.cq ?? 0; }));
@@ -106,7 +111,7 @@ export function orderEditCheck(d: Doc, lines: (DocLine & { oi?: number })[]) {
     if (b.st === 'Đã giao') continue;
     for (const x of b.lines) {
       const nl = lines.find((l) => l.oi === x.i), left = nl ? nl.qty - (nl.dq ?? 0) : 0;
-      if (left < x.qty) bad.push(`Đợt ${b.n}: ${lineName(d.lines[x.i])} cần ${x.qty}, còn ${left}`);
+      if (left < x.qty) bad.push(`Lần ${b.n}: ${lineName(d.lines[x.i])} cần ${x.qty}, còn ${left}`);
     }
   }
   const rest = lines.reduce((s, l) => s + Math.round(l.price * (l.qty - (l.dq ?? 0))), 0);
@@ -149,7 +154,8 @@ export function docQ(l: DocLine): { q: string; price: number; amt: number } {
   const amt = Math.round(l.price * l.qty);
   if (!l.as) return { q: `${l.qty} ${l.unit}`, price: l.price, amt };
   const p = byId(l.pid), mk = mkOf(p, l);
-  return { q: l.as + mpSfx(p, l), price: mk ? Math.round(amt / mk.n) : amt, amt };
+  const ph = phOf(l.as).n; /* PH-1: giá một phần */
+  return { q: l.as + mpSfx(p, l), price: ph > 1 ? Math.round(amt / ph) : mk ? Math.round(amt / mk.n) : amt, amt };
 }
 export function docRows(d: Doc, batch?: number): { i: number; qty: number }[] {
   if (d.kind === 'quote') return d.lines.map((l, i) => ({ i, qty: d.status.startsWith('Chốt') ? l.cq ?? 0 : l.qty })).filter((r) => r.qty > 0);
@@ -208,11 +214,11 @@ export function ordMoney(d: Doc) {
 /* Q1: chép gửi Zalo — chữ gọn, không vốn / lãi; có giảm, vận chuyển, hiệu lực */
 export function zaloText(d: Doc, cust: { name: string }, store: { name: string; phone?: string }) {
   const r = d.recv ?? { mode: 'pickup' }, q = d.kind === 'quote', s = docTot(d);
-  return [(q ? 'BÁO GIÁ ' : 'PHIẾU ĐẶT HÀNG ') + d.no + (d.ver > 1 ? ` (v${d.ver})` : '') + ' · ' + store.name, 'Kính gửi: ' + cust.name, '',
+  return [(q ? 'BÁO GIÁ ' : 'PHIẾU ĐẶT HÀNG ') + d.no + (d.ver > 1 ? ` (v${d.ver})` : '') + (store.name ? ' · ' + store.name : ''), 'Kính gửi: ' + cust.name + (d.tel?.ph && !d.cid ? ' · ' + phTxt(d.tel.ph) : ''), '',
     ...[...d.lines.map((l) => ({ name: lineName(l), ...docQ(l) })), ...(d.free ?? []).map((l) => ({ name: l.name, q: `${l.qty} ${l.unit}`, price: l.price, amt: Math.round(l.price * l.qty) }))].map((l, i) => `${i + 1}. ${l.name}: ${l.q} × ${fmt(l.price)} = ${fmt(l.amt)}`),
     '', ...sumLines(d).map(([k, v]) => `${k}: ${v}${/^\d|^−/.test(v) ? 'đ' : ''}`),
     ...(r.mode !== 'pickup' ? [recvTxt(r)] : []),
-    ...(!q && d.dep ? ['Đã cọc: ' + fmt(d.dep) + 'đ', `Còn lại: ${fmt(Math.max(0, s - d.dep))}đ (phí giao tính theo từng đợt)`] : []),
+    ...(!q && d.dep ? ['Đã cọc: ' + fmt(d.dep) + 'đ', `Còn lại: ${fmt(Math.max(0, s - d.dep))}đ (phí giao tính theo từng lần)`] : []),
     ...[d.note ? 'Điều kiện: ' + d.note : '', q ? `Hiệu lực đến ${dm(d.expOff)}. Giá bán thẳng, không tách VAT.` : 'Hàng được giữ đến khi khách nhận hoặc huỷ đơn.', store.phone ? 'ĐT: ' + store.phone : ''].filter(Boolean)].map(nb).join('\n'); /* IN-C5: ngày / SĐT không ngắt giữa chừng khi Zalo xuống dòng */
 }
 /* C4: hẹn gọi lại sau khi gửi (mặc định 2 ngày) */

@@ -9,7 +9,7 @@ const { call } = await asUser('Chủ');
 const T = Date.now() % 100000, PID = 'p14' + T, NM = 'Dây điện đôi ' + T;
 await call('POST', 'catalog/products', { id: PID, code: 'P14' + T, name: NM, cat: 'son', base: 9000, units: [{ n: 'm', f: 1 }, { n: 'cuộn 100 m', f: 100 }], saleUnit: 'm', buyUnit: 'cuộn 100 m' });
 const br = await chromium.launch(), errs = [];
-for (const [W, H] of [[1440, 900], [1024, 768], [390, 844], [320, 640]]) {
+for (const [W, H] of [[1440, 900], [1280, 800], [1024, 768], [390, 844], [320, 640]]) {
   const ph = W < 1024, ctx = await br.newContext({ viewport: { width: W, height: H } }), pg = await ctx.newPage(), kb = pg.keyboard, w = (t = 300) => pg.waitForTimeout(t);
   pg.on('pageerror', (e) => errs.push(e.message));
   const esc = async () => { while (await pg.locator('[data-modal]').count()) { await kb.press('Escape'); await w(200); } };
@@ -34,19 +34,23 @@ for (const [W, H] of [[1440, 900], [1024, 768], [390, 844], [320, 640]]) {
       if (W === 1024) { await pg.focus('[data-testid=cart-sep]'); await kb.press('ArrowLeft'); await w(); ok(await uok() && await qok(), `${W}: giỏ hẹp 350 → kéo rộng 390: ĐVT hiện đủ, ô SL đủ`); await kb.press('Home'); await w(); }
       ok(await cw() === D, `${W}: giỏ mặc định = độ rộng cũ ${D} · ${await cw()}`);
       await pg.focus('[data-testid=cart-sep]'); await kb.press('ArrowLeft'); await kb.press('ArrowLeft'); await w();
-      const want = Math.min(D + 80, Math.max(D, Math.min(760, Math.round(W * 0.6))));
+      const want = Math.min(D + 80, Math.max(D, Math.min(760, Math.round(W * 0.6), W - 620)));
       ok(await cw() === want && await pg.getAttribute('[data-testid=cart-sep]', 'aria-valuenow') === String(want), `${W}: ← hai lần rộng thêm 80 → ${want} · ${await cw()}`);
       for (let i = 0; i < 15; i++) await kb.press('ArrowLeft');
-      await w(); ok(await cw() === Math.max(D, Math.min(760, Math.round(W * 0.6))), `${W}: tối đa 760 / 60% màn hình · ${await cw()}`);
+      await w(); ok(await cw() === Math.max(D, Math.min(760, Math.round(W * 0.6), W - 620)), `${W}: tối đa 760 / 60% màn hình · ${await cw()}`);
+      /* người dùng 2026-11-21: kéo giỏ rộng làm mất ô tìm → phần hàng giữ ≥ 620px, ô tìm đủ rộng, nút công cụ một hàng (chỉ biểu tượng khi hẹp) */
+      const sq = await pg.evaluate(() => { const q = document.getElementById('q').closest('label').getBoundingClientRect(), bar = document.getElementById('q').closest('label').parentElement.getBoundingClientRect(); return { q: Math.round(q.width), h: Math.round(bar.height) }; });
+      ok(sq.q >= 200 && sq.h <= 60, `${W}: giỏ rộng tối đa: ô tìm ${sq.q}px, thanh công cụ một hàng (${sq.h}px)`);
+      ok(/\d+ dòng/.test(await pg.getByTestId('c-count').innerText()), `${W}: giỏ ghi số dòng / món "${await pg.getByTestId('c-count').innerText()}"`);
       for (let i = 0; i < 25; i++) await kb.press('ArrowRight');
       await w(); ok(await cw() === D, `${W}: không hẹp hơn độ rộng cũ ${D} · ${await cw()}`);
       await kb.press('Shift+ArrowLeft'); await kb.press('Shift+ArrowLeft'); await w();
-      const W2 = Math.min(D + 20, Math.max(D, Math.min(760, Math.round(W * 0.6))));
+      const W2 = Math.min(D + 20, Math.max(D, Math.min(760, Math.round(W * 0.6), W - 620)));
       await pg.reload(); await pg.waitForSelector('[data-pid]'); await w(800); await esc();
       ok(await cw() === W2, `${W}: Shift ← 10 px, tải lại vẫn nhớ ${W2} · ${await cw()}`);
       const b = await pg.locator('[data-testid=cart-sep]').boundingBox();
       await pg.mouse.move(b.x + 4, b.y + 200); await pg.mouse.down(); await pg.mouse.move(b.x - 56, b.y + 200, { steps: 6 }); await pg.mouse.up(); await w();
-      ok(Math.abs(await cw() - Math.min(W2 + 60, Math.max(D, Math.min(760, Math.round(W * 0.6))))) <= 2, `${W}: kéo vạch chia sang trái 60 px · ${await cw()}`);
+      ok(Math.abs(await cw() - Math.min(W2 + 60, Math.max(D, Math.min(760, Math.round(W * 0.6), W - 620)))) <= 2, `${W}: kéo vạch chia sang trái 60 px · ${await cw()}`);
       await pg.focus('[data-testid=cart-sep]'); await kb.press('Home'); await w();
       ok(await cw() === D && await pg.evaluate(() => getComputedStyle(document.activeElement).outlineStyle !== 'none'), `${W}: Home về mặc định ${D}, focus thấy rõ`);
       ok(await qok(), `${W}: ô SL vẫn đủ sau khi đổi độ rộng`);

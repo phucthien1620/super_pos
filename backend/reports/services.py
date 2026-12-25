@@ -13,7 +13,7 @@ from django.db.models import Max, Sum
 from django.utils import timezone
 
 from catalog.models import Category, Product
-from catalog.services import num, stock_map
+from catalog.services import GO, num, stock_map
 from core.errors import ApiError
 from sales.models import Invoice, Return, Work
 
@@ -79,14 +79,16 @@ def _lines(a0, a1):
     """Dòng doanh thu (+) của HĐ trong kỳ và dòng trả (−) của phiếu trả trong kỳ:
     [{d, no, pid, name, cat, who, pay (tỷ lệ theo hình thức), rev, cost (None = chưa có vốn), q (đơn vị nhỏ nhất)}]."""
     root, out = _roots(), []
-    invs = list(Invoice.objects.filter(at__gte=a0, at__lt=a1).select_related('by').prefetch_related('lines__product', 'lines__sup'))
+    invs = list(Invoice.objects.filter(at__gte=a0, at__lt=a1).select_related('by').prefetch_related('lines__product', 'lines__sup', 'lines__variant'))
     pay = defaultdict(lambda: Z)
     for w in Work.objects.filter(inv__in=invs, back=False):
         pay[(w.inv_id, w.i)] += w.pay if w.von is None else w.von  # DV-12 vốn công nhân viên / để sau
+    from svc.services import ext_cost
+    xc = ext_cost(invs)  # tiền hãng / thợ ngoài của HĐ trả sửa
     for inv in invs:
         inf, ls = inv.info or {}, list(inv.lines.all())
         sub = sum((ln.total for ln in ls), Z)
-        red = Decimal(str(inf.get('disc') or 0)) + Decimal(str(inf.get('pts') or 0)) * VPP + Decimal(str(inf.get('bot') or 0))
+        red = Decimal(str(inf.get('disc') or 0)) + Decimal(str(inf.get('pts') or 0)) * VPP + Decimal(str(inf.get('bot') or 0)) + Decimal(str((inf.get('pmh') or {}).get('v') or 0))  # UD-1: phiếu mua hàng trừ tiền hàng
         k = (sub - red) / sub if sub else Z  # giảm cả bill chia đều theo tiền dòng
         pm = {m: Decimal(str(v)) for m, v in (inf.get('pay') or {}).items() if m in PAYN}
         if 'cash' in pm:
@@ -98,20 +100,26 @@ def _lines(a0, a1):
             p = ln.product
             lc = _lc(ln)
             cost = pay[(inv.id, i)] if p.svc and (inv.id, i) in pay and ln.cost is not None else (lc * ln.base if lc is not None else None)  # LT-1C3
-            out.append({'d': d, 'no': inv.no, 'inv': inv.id, 'cid': inv.customer_id, 'pid': p.id, 'name': p.name, 'cat': root(p.cat_id),
+            if cost is not None and (inv.id, i) in xc:
+                cost += xc[(inv.id, i)]
+            out.append({'d': d, 'h': timezone.localtime(inv.at).hour, 'vid': ln.variant.key if ln.variant_id else '', 'catid': p.cat_id,  # R3
+                        'no': inv.no, 'inv': inv.id, 'cid': inv.customer_id, 'pid': p.id, 'name': p.name, 'cat': root(p.cat_id),
                         'br': _br(p), 'who': inv.by.name,
                         'pay': shares,
-                        'rev': ln.total * k, 'cost': cost, 'q': ln.base})
-    for r in Return.objects.filter(at__gte=a0, at__lt=a1).select_related('inv__by').prefetch_related('inv__lines__product', 'inv__lines__sup'):
+                        'rev': ln.total * k, 'cost': cost, 'q': ln.base,
+                        **({'go': ln.note, 'pr': ln.total / ln.qty, 'at': inv.at} if p.id == GO else {})})  # LV-C3 hàng gõ tay: tên đã gõ
+    for r in Return.objects.filter(at__gte=a0, at__lt=a1).select_related('inv__by').prefetch_related('inv__lines__product', 'inv__lines__sup', 'inv__lines__variant'):
         ls, d = list(r.inv.lines.all()), timezone.localdate(r.at)
         for x in r.rows:
             ln = ls[int(x['i'])] if 0 <= int(x['i']) < len(ls) else None
             if not ln or not ln.qty:
                 continue
             q = Decimal(str(x['qty'])) * ln.base / ln.qty
-            out.append({'d': d, 'no': r.no, 'inv': None, 'cid': r.inv.customer_id, 'pid': ln.product_id, 'name': ln.product.name,
+            out.append({'d': d, 'h': timezone.localtime(r.at).hour, 'vid': ln.variant.key if ln.variant_id else '', 'catid': ln.product.cat_id,  # R3
+                        'no': r.no, 'inv': None, 'cid': r.inv.customer_id, 'pid': ln.product_id, 'name': ln.product.name,
                         'cat': root(ln.product.cat_id), 'br': _br(ln.product), 'who': r.inv.by.name,
-                        'pay': {'ret': Decimal(1)}, 'rev': -Decimal(str(x.get('refund') or 0)), 'cost': -_lc(ln) * q if _lc(ln) is not None else None, 'q': -q})
+                        'pay': {'ret': Decimal(1)}, 'rev': -Decimal(str(x.get('refund') or 0)), 'cost': -_lc(ln) * q if _lc(ln) is not None else None, 'q': -q,
+                        **({'go': ln.note} if ln.product_id == GO else {})})
     return invs, out
 
 
@@ -173,6 +181,21 @@ def _lai(x):
     return x['rev'] - x['cost'] if x['cost'] is not None else Z
 
 
+def _per(p, d0, d1, dt, lai, invs):
+    """AVG-1: trung bình / ngày lịch tới hôm nay (nd), ngày có bán (ns); kỳ có mốc tháng: / tháng (tháng đang chạy tính phần ngày đã qua)."""
+    t = timezone.localdate()
+    e = min(d1, t)
+    nd = (e - d0).days + 1 if e >= d0 else 0
+    ns = len({timezone.localdate(i.at) for i in invs})
+    o = {'nd': nd, 'ns': ns, 'sdt': num(dt / ns) if ns else 0,  # sdt: doanh thu / ngày có bán
+         'dt': num(dt / nd) if nd else 0, 'lai': num(lai / nd) if nd else 0, 'hd': round(len(invs) / nd, 2 if len(invs) < nd else 1) if nd else 0}  # dưới 1 HĐ / ngày: 2 số lẻ (0,03)
+    if p.get('cuts') and nd:
+        cs = sorted({_d(x, None) for x in str(p['cuts']).split(',') if x.strip()}) + [d1 + timedelta(days=1)]
+        nm = sum(min(1, max(0, ((min(b, e + timedelta(days=1)) - a).days) / (b - a).days)) for a, b in zip(cs, cs[1:]))
+        o.update(nm=round(nm, 2), mdt=num(dt / Decimal(str(nm))) if nm else 0, mlai=num(lai / Decimal(str(nm))) if nm else 0)
+    return o
+
+
 def sales(p):
     """GET reports/sales?from=&to=&by=: thẻ số + theo ngày (kỳ > 62 ngày gộp theo tuần) + bảng chia theo + dòng chưa có vốn."""
     d0, d1, a0, a1 = rng(p)
@@ -180,8 +203,9 @@ def sales(p):
     invs, ls = _lines(a0, a1)
     dt, lai = sum((x['rev'] for x in ls), Z), sum((_lai(x) for x in ls), Z)
     cards = {'dt': num(dt), 'lai': num(lai), 'hd': len(invs), 'avg': num(dt / len(invs)) if invs else 0,
-             'giam': num(sum((Decimal(str((i.info or {}).get('disc') or 0)) for i in invs), Z)), 'no': num(sum((i.debt for i in invs), Z)),
+             'giam': num(sum((Decimal(str((i.info or {}).get('disc') or 0)) for i in invs), Z)), 'km': num(sum((Decimal(str((i.info or {}).get('km') or 0)) for i in invs), Z)), 'no': num(sum((i.debt for i in invs), Z)),
              'ret': num(-sum((x['rev'] for x in ls if x['inv'] is None), Z))}
+    cards['per'] = _per(p, d0, d1, dt, lai, invs)
     key, keys, wk = _buckets(p, d0, d1)
     series = defaultdict(lambda: [Z, Z])
     for x in ls:
@@ -211,9 +235,36 @@ def sales(p):
         tab = [{'k': k, 'dt': num(v[0]), 'lai': num(v[1]), 'hd': len(v[2])} for k, v in rows.items()]
         tab.sort(key=lambda r: r['k'], reverse=not p.get('cuts')) if by == 'ngay' else _brlast(tab, lambda r: r['dt'])  # theo tháng: tăng dần
     miss = [{'no': x['no'], 'name': x['name'], 'pid': x['pid']} for x in ls if x['cost'] is None]
-    return {'from': d0.isoformat(), 'to': d1.isoformat(), 'week': wk, 'cuts': bool(p.get('cuts')), 'cards': cards, 'days': days, 'by': by, 'rows': tab,
+    from .r3 import hours, prev
+    extra = {**prev(p, by), **({'hours': hours(ls)} if d0 == d1 and not p.get('cuts') else {})}  # R3: kỳ trước · một ngày → theo giờ
+    return {**extra, 'from': d0.isoformat(), 'to': d1.isoformat(), 'week': wk, 'cuts': bool(p.get('cuts')), 'cards': cards, 'days': days, 'by': by, 'rows': tab,
             'miss': miss[:50],
             'nMiss': len(miss)}
+
+
+def go(p):
+    """LV-C3 GET reports/go?from=&to=: Hàng gõ tay gom theo tên đã gõ (không phân biệt hoa thường, bỏ khoảng trắng thừa; trống tên một dòng):
+    số lần bán, SL, tiền bán (sau giảm cả bill, trừ hàng trả), vốn tính, giá gần nhất, các bill (để bấm xem). Nhiều lần bán xếp trước."""
+    d0, d1, a0, a1 = rng(p)
+    _, ls = _lines(a0, a1)
+    g = {}
+    for x in ls:
+        if 'go' not in x:
+            continue
+        nm = ' '.join(x['go'].split())
+        r = g.setdefault(nm.lower(), {'name': nm, 'n': 0, 'q': Z, 'dt': Z, 'von': Z, 'pr': 0, 'at': None, 'nos': []})
+        r['q'] += x['q']
+        r['dt'] += x['rev']
+        r['von'] += x['cost'] or Z
+        if x['inv']:
+            r['n'] += 1
+            r['nos'].append({'no': x['no'], 'who': x['who'], 'd': x['d'].isoformat()})
+            if r['at'] is None or x['at'] > r['at']:
+                r['at'], r['pr'] = x['at'], num(x['pr'])
+    rows = sorted(g.values(), key=lambda r: (-r['n'], -r['dt']))
+    return {'from': d0.isoformat(), 'to': d1.isoformat(),
+            'rows': [{'name': r['name'], 'n': r['n'], 'q': num(r['q']), 'dt': num(r['dt']), 'von': num(r['von']), 'pr': r['pr'],
+                      'nos': sorted(r['nos'], key=lambda y: y['no'], reverse=True)[:30]} for r in rows]}
 
 
 def _unit(p):
@@ -225,8 +276,12 @@ def items(p):
     d0, d1, a0, a1 = rng(p)
     _, ls = _lines(a0, a1)
     agg, miss = defaultdict(lambda: [Z, Z, Z, '', '', '']), set()
+    from catalog.codes import fold as _fold
+    qq = _fold(str(p.get('q') or '')).lower().split()  # R3 đợt 2: tìm theo tên (không dấu, đủ mọi từ)
     for x in ls:
         if p.get('cat') and x['cat'] != p['cat'] or p.get('brand') and x['br'] != p['brand']:
+            continue
+        if qq and not all(t in _fold(x['name']).lower() for t in qq):
             continue
         a = agg[x['pid']]
         a[0] += x['q']
@@ -237,8 +292,9 @@ def items(p):
             miss.add(x['pid'])
     ps = {q.id: q for q in Product.objects.filter(pk__in=agg)}
     k = {'sl': 0, 'lai': 2}.get(p.get('sort'), 1)
-    top = sorted(agg.items(), key=lambda kv: -kv[1][k])[:20]
-    return {'rows': [{'pid': pid, 'name': a[3], 'cat': a[4], 'br': a[5], 'q': num(a[0]), 'unit': _unit(ps[pid]), 'dt': num(a[1]), 'lai': num(a[2]),
+    lim = int(p.get('n') or 20) if str(p.get('n') or '20') in ('20', '50', '100') else 20  # R3 đợt 2: Xem thêm
+    top = sorted(agg.items(), key=lambda kv: -kv[1][k])[:lim]
+    return {'n': len(agg), 'rows': [{'pid': pid, 'name': a[3], 'cat': a[4], 'br': a[5], 'q': num(a[0]), 'unit': _unit(ps[pid]), 'dt': num(a[1]), 'lai': num(a[2]),
                       **({'miss': True} if pid in miss else {})} for pid, a in top],
             'cats': sorted({x['cat'] for x in ls} | {c.name for c in Category.objects.filter(parent=None)}),  # R2: mọi nhóm gốc (lọc cả bán chậm)
             'brands': _brands()}
@@ -432,6 +488,21 @@ def xlsx(tab, p):
             ws.append([x['k'], x['dt'], x['lai'] if not x.get('miss') or r['by'] == 'nhomk' else None, x['hd'],
                        *([x.get('grp', ''), x.get('no')] if r['by'] == 'khach' else [x['n']] if cu else [])])
         ws.append(['Cộng', r['cards']['dt'], r['cards']['lai'], r['cards']['hd']])
+        pe = r['cards']['per']
+        ws.append([f"Trung bình / ngày ({pe['nd']} ngày, {pe['ns']} ngày có bán)", pe['dt'], pe['lai'], pe['hd']])
+        ws.append([f"Doanh thu / ngày có bán ({pe['ns']} ngày)", pe['sdt'], None, None])
+        if 'nm' in pe:
+            ws.append([f"Trung bình / tháng ({str(pe['nm']).replace('.', ',')} tháng)", pe['mdt'], pe['mlai'], None])
+    elif tab == 'ud':  # UD-1 đợt 3
+        r = ud(p)
+        ws.title = 'Phiếu mua hàng'
+        ws.append(['Mã', 'Tiền', 'Trạng thái', 'Khách', 'HĐ phát', 'HĐ dùng', 'Ngày phát', 'Hạn'])
+        for x in r['vcs']:
+            ws.append([x['code'], x['v'], UDST[x['st']], x['cn'], x['inv'], x['used'], x['at'], x['exp']])
+        w2 = wb.create_sheet('Hỗ trợ giao')
+        w2.append(['HĐ', 'Ngày', 'Hỗ trợ giao'])
+        for x in r['hds']:
+            w2.append([x['no'], x['d'], x['giao']])
     elif tab == 'items':
         r = items(p)
         ws.title = 'Bán chạy'
@@ -489,6 +560,27 @@ def xlsx(tab, p):
         w4.append(['Mã món', 'Món', 'Khách', 'Tình trạng'])
         for x in r['c5']:
             w4.append([x['code'], x['name'], x['cust'], x['tag']])
+    elif tab == 'pins':  # R3: bảng các bộ ghim; pin = id → chi tiết bộ đó (hàng + không bán)
+        from .r3 import detail, pins
+        if p.get('pin'):
+            r = detail({**p, 'kind': 'pin', 'k': p['pin']})
+            ws.title = 'Bộ ghim · hàng'
+            ws.append(['Bộ ghim', r['name']])
+            ws.append(['Hàng', 'Loại', 'SL', 'ĐVT', 'Doanh thu', 'Lãi'])
+            for x in r['items']:
+                ws.append([x['name'], x['vid'], x['q'], x['unit'], x['dt'], None if x.get('miss') else x['lai']])
+            w2 = wb.create_sheet('Không bán')
+            w2.append(['Hàng', 'Loại', 'Tồn', 'ĐVT', 'Vốn tồn', 'Bán gần nhất'])
+            for x in r['none']:
+                w2.append([x['name'], x['vid'], x['q'], x['unit'], x['val'], x['last'] or 'chưa bán'])
+        else:
+            r = pins(p)
+            ws.title = 'Bộ ghim'
+            ws.append(['Bộ ghim', 'Số hàng trong bộ', 'Số hàng có bán', 'Doanh thu', 'Lãi', 'Số HĐ'])
+            for x in r['rows']:
+                ws.append([x['name'], x['n'], x['nh'], x['dt'], None if x.get('miss') else x['lai'], x['hd']])
+            t = r['tot']
+            ws.append(['Cộng (hàng ở nhiều bộ tính 1 lần)', None, t['nh'], t['dt'], t['lai'], t['hd']])
     else:
         raise ApiError('invalid', 'Tab báo cáo không có', {'field': 'tab'})
     for w in wb.worksheets:
@@ -501,3 +593,124 @@ def xlsx(tab, p):
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue(), f'bao-cao-{tab}-{timezone.localdate():%Y-%m-%d}.xlsx'
+
+
+def km(p):
+    """KM-1 đợt 2 W8: GET reports/km?from=&to= — hiệu quả bộ KM: lần áp (số HĐ), lần bỏ (HĐ POS báo bỏ), giá trị quà / giảm (tiền KM),
+    vốn quà (dòng tặng), doanh thu hàng chính (dòng cha của quà + dòng giảm của bộ, sau KM). KM tay gộp một dòng."""
+    from catalog.services import setting
+    _, _, a0, a1 = rng(p)
+    names = {s['id']: s['n'] for s in setting('kmSets')}
+    rows = defaultdict(lambda: {'hd': set(), 'bo': 0, 'v': Z, 'c': Z, 'dt': Z})
+    for inv in Invoice.objects.filter(at__gte=a0, at__lt=a1).prefetch_related('lines'):
+        ls = list(inv.lines.all())
+        for x in (inv.info or {}).get('kmx') or []:
+            rows[x]['bo'] += 1
+        for i, ln in enumerate(ls):
+            k = ln.km or {}
+            if not k.get('v'):
+                continue
+            r = rows[k.get('set') or '']
+            r['hd'].add(inv.id)
+            r['v'] += Decimal(str(k['v']))
+            if k.get('k') in ('all', 'n'):
+                lc = _lc(ln)
+                r['c'] += lc * ln.base * (Decimal(1) if k.get('k') == 'all' else min(Decimal(1), Decimal(str(k.get('x') or 0)) / ln.qty)) if lc is not None else Z
+            par = k.get('par')
+            if k.get('set') and isinstance(par, int) and 0 <= par < len(ls):
+                r['dt'] += ls[par].total
+            elif k.get('set'):
+                r['dt'] += ln.total
+    out = [{'id': i, 'n': names.get(i) or ('KM tay' if not i else i), 'hd': len(r['hd']), 'bo': r['bo'], 'v': num(r['v']), 'c': num(r['c']), 'dt': num(r['dt']) if i else None}
+           for i, r in rows.items()]
+    return sorted(out, key=lambda x: (not x['id'], -x['v']))
+
+
+UDST = {'con': 'Đang lưu hành', 'dung': 'Đã dùng', 'het': 'Hết hạn', 'huy': 'Huỷ'}
+
+
+def ud(p):
+    """UD-1 đợt 3 Báo cáo › Ưu đãi: GET reports/ud?from=&to=&prog= (tên chương trình, trống = tất cả).
+    Phiếu phát trong kỳ: đã phát · khách quay lại dùng · hết hạn không dùng · huỷ · đang lưu hành. Hiệu quả quay lại (đơn dùng phiếu).
+    Hỗ trợ giao (HĐ trong kỳ). Chi phí = hỗ trợ giao + phiếu đã dùng (HĐ dùng trong kỳ), so với lãi các đơn có ưu đãi.
+    ponytail: đơn thiếu vốn tính lãi theo phần có vốn (như R1)."""
+    from sales.models import Voucher
+    _, _, a0, a1 = rng(p)
+    t, prog = timezone.localdate(), str(p.get('prog') or '')
+
+    def lai(inv):
+        return sum((ln.total - _lc(ln) * ln.base for ln in inv.lines.all() if _lc(ln) is not None), Z) - Decimal(str((inv.info.get('pmh') or {}).get('v') or 0))
+    vs = Voucher.objects.filter(at__gte=a0, at__lt=a1).select_related('inv', 'used', 'customer').prefetch_related('used__lines__sup').order_by('id')
+    if prog:
+        vs = vs.filter(prog=prog)
+    vs = list(vs)
+
+    def st(v):
+        return 'dung' if v.st == 'dung' else 'huy' if v.st == 'huy' else 'het' if v.exp < t else 'con'
+    g = {k: [0, Z] for k in ('all', 'dung', 'het', 'huy', 'con')}
+    for v in vs:
+        for k in ('all', st(v)):
+            g[k][0] += 1
+            g[k][1] += v.v
+    us = [v for v in vs if v.used_id]
+    nw = [v for v in vs if v.customer_id and v.inv.customer_id == v.customer_id and not Invoice.objects.filter(customer_id=v.customer_id, at__lt=v.inv.at).exists()]  # phiếu phát ở đơn đầu của khách
+    back = {'dt': num(sum((u.used.total for u in us), Z)), 'lai': num(sum((lai(u.used) for u in us), Z)),
+            'days': round(sum(((u.used_at or u.at) - u.at).days for u in us) / len(us)) if us else None,
+            'new': len(nw), 'newBack': sum(1 for v in nw if v.used_id)}
+    invs = list(Invoice.objects.filter(at__gte=a0, at__lt=a1).prefetch_related('lines__sup'))
+    hs = [i for i in invs if (i.info.get('ud') or {}).get('giao') and (not prog or i.info['ud'].get('n') == prog)]
+    giao = sum((Decimal(str(i.info['ud']['giao'])) for i in hs), Z)
+    pm = [i for i in invs if i.info.get('pmh') and (not prog or Voucher.objects.filter(code=i.info['pmh'].get('code'), prog=prog).exists())]
+    pmv = sum((Decimal(str(i.info['pmh'].get('v') or 0)) for i in pm), Z)
+    out_ids = {v.inv_id for v in Voucher.objects.filter(inv__in=invs, **({'prog': prog} if prog else {}))}
+    has = {i.id: i for i in [*hs, *pm, *(i for i in invs if i.id in out_ids)]}
+    lu = sum((lai(i) for i in has.values()), Z)
+    cost = giao + pmv
+    progs = sorted(set(Voucher.objects.exclude(prog='').values_list('prog', flat=True).distinct()) | {(i.info.get('ud') or {}).get('n') for i in invs if (i.info.get('ud') or {}).get('n')})
+    return {'ph': {k: {'n': n, 'v': num(v)} for k, (n, v) in g.items()}, 'back': back,
+            'giao': {'n': len(hs), 'v': num(giao)}, 'cost': num(cost), 'lai': num(lu), 'pct': round(float(cost / lu * 100), 1) if lu > 0 else None, 'progs': progs,
+            'vcs': [{'code': v.code, 'v': num(v.v), 'st': st(v), 'cn': v.customer.name if v.customer_id else '', 'inv': v.inv.no, 'used': v.used.no if v.used_id else '',
+                     'at': timezone.localtime(v.at).date().isoformat(), 'exp': v.exp.isoformat()} for v in vs[:500]],
+            'hds': [{'no': i.no, 'd': timezone.localtime(i.at).date().isoformat(), 'giao': num(Decimal(str(i.info['ud']['giao'])))} for i in hs[:500]]}
+
+
+def prio(p=None):
+    """UT-1 C4b GET reports/prio: hàng đang có cờ ưu tiên — bán từ ngày cắm tới hôm nay (n ngày) so với n ngày ngay trước ngày cắm.
+    Cờ chỉ cho vài loại (vs): chỉ tính các loại đó. SL theo đơn vị nhỏ nhất, doanh thu đã trừ hàng trả."""
+    from catalog.services import prio_live
+    t = timezone.localdate()
+    ps = [x for x in Product.objects.exclude(prio__isnull=True).exclude(st='luu') if prio_live(x.prio)]
+    if not ps:
+        return {'rows': []}
+    win = {}
+    for x in ps:
+        at = _d(x.prio.get('at'), t)
+        n = (t - at).days + 1
+        win[x.id] = (at, n, at - timedelta(days=n), x.prio.get('vs'))
+    tz = timezone.get_current_timezone()
+    # ponytail: một lượt _lines từ ngày sớm nhất; cờ cắm rất lâu (> 1–2 năm) thì đọc nhiều HĐ — giới hạn cửa sổ nếu chậm
+    _, ls = _lines(datetime.combine(min(w[2] for w in win.values()), time.min, tz), datetime.combine(t + timedelta(days=1), time.min, tz))
+    agg = defaultdict(lambda: [Z, Z, Z])  # q, dt, q0
+    for ln in ls:
+        x = win.get(ln['pid'])
+        if not x:
+            continue
+        vs = x[3]
+        if vs and ln['vid'] not in vs:
+            continue
+        a = agg[ln['pid']]
+        if ln['d'] >= x[0]:
+            a[0] += ln['q']
+            a[1] += ln['rev']
+        elif ln['d'] >= x[2]:
+            a[2] += ln['q']
+    st = stock_map([x.id for x in ps])
+    out = []
+    for x in ps:
+        pr, (at, n, _, _), a = x.prio, win[x.id], agg[x.id]
+        vs = pr.get('vs')
+        out.append({'pid': x.id, 'name': x.name, **{k: pr[k] for k in ('vs', 'why', 'until', 'by') if pr.get(k)}, 'at': at.isoformat(), 'days': n,
+                    'q': num(a[0]), 'dt': num(a[1]), 'q0': num(a[2]), 'unit': _unit(x),
+                    'stock': num(sum((v for (pid, k), v in st.items() if pid == x.id and (not vs or k in vs)), Z))})
+    out.sort(key=lambda r: (r['at'], r['name']), reverse=True)
+    return {'rows': out}

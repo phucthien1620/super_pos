@@ -39,7 +39,9 @@ class Supplier(models.Model):
 class SupMove(AppendOnly):
     """Sổ nợ NCC chỉ ghi thêm: amt + = tiệm nợ thêm (phiếu nhập, nợ đầu kỳ), − = giảm (trả tiền, trả hàng trừ nợ)."""
     KIND = [('pn', 'Phiếu nhập'), ('tt', 'Trả nợ'), ('tn', 'Trả hàng'), ('dau', 'Nợ đầu kỳ'), ('dc', 'Điều chỉnh'),
-            ('dn', 'Điều chỉnh phiếu nhập')]  # dc: phiếu Adj (ref = số DC…) · dn MH-9C6: ref = số ĐCN…, amt = chênh phải trả
+            ('dn', 'Điều chỉnh phiếu nhập'), ('thu', 'NCC trả tiền'), ('gh', 'NCC giảm giá HĐ')]
+    # dc: phiếu Adj (ref = số DC…) · dn MH-9C6: ref = số ĐCN…, amt = chênh phải trả
+    # NCT-1: thu = phiếu thu PT… (NCC trả tiền khi NCC nợ cửa hàng, amt +) · gh = phiếu Adj số GH… (NCC giảm giá HĐ, amt −)
     supplier = models.ForeignKey(Supplier, on_delete=models.PROTECT, related_name='moves')
     kind = models.CharField(max_length=3, choices=KIND)
     ref = models.CharField(max_length=20)
@@ -82,6 +84,7 @@ class Po(models.Model):
     recs = models.JSONField(default=list)
     # MH-7 NCC gửi nhà xe {xe, xeName, xePhone, ben, d, k, bn, cuoc, cuocBy ch | ncc, prev (trạng thái trước), lay (đã lấy, chờ nhập giá)}
     xe = models.JSONField(default=dict, blank=True)
+    log = models.JSONField(default=list, blank=True)  # VC-2: gọi NCC (ghi chú + hẹn) từ Việc cần làm [{at, by, t}]
     by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
     at = models.DateTimeField(auto_now_add=True)
 
@@ -134,7 +137,10 @@ class Tn(models.Model):
     supplier = models.ForeignKey(Supplier, null=True, blank=True, on_delete=models.PROTECT)
     how = models.CharField(max_length=4)
     why = models.CharField(max_length=120)
-    lines = models.JSONField()
+    lines = models.JSONField()  # MH-15 đợt 2: back = SL đã nhận về (NCC đổi / sửa)
+    kind = models.CharField(max_length=3, default='tra')  # MH-15 đợt 2 (DUYỆT WIREFRAME mh-15b.html): tra | doi (NCC đổi) | sua (NCC sửa)
+    fee = models.DecimalField(default=0, **MONEY)  # phí sửa (NCC sửa) · fee_how debt (ghi nợ NCC) | cash (phiếu chi)
+    fee_how = models.CharField(max_length=4, blank=True)
     val = models.DecimalField(**MONEY)
     by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
     at = models.DateTimeField(auto_now_add=True)

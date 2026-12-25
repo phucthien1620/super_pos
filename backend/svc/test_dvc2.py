@@ -27,16 +27,19 @@ def test_quy_dinh_va_gui_hang(shop):  # noqa: F811
     assert lan.get(S, {'q': no}).json()[0]['rule'] == [20, 60, 10]  # phiếu mới lấy số mới (lưu vào phiếu)
     st = lambda i, a, c=lan, **k: (chu if a == 'bg' else c).post(f'{S}/{no}/step', {'i': i, 'a': a, **k}, format='json')  # noqa: E731
     tho = Driver.objects.create(name='Thợ Tư', kind='th')
-    assert lan.get('/api/v1/svc/ext').json()['dt'] == [{'id': f'x:{tho.id}', 'name': 'Thợ Tư'}]
+    assert lan.get('/api/v1/svc/ext').status_code == 403  # NV-5 Q4: nhân viên không thấy nơi gửi
+    assert chu.get('/api/v1/svc/ext').json()['dt'] == [{'id': f'x:{tho.id}', 'name': 'Thợ Tư'}]
     st(0, 'kiem')
-    assert st(0, 'gui', to='Thợ Tư').status_code == 400  # Sửa chữa: chỉ gửi sau khi khách đồng ý
+    assert st(0, 'gui', to='Thợ Tư').status_code == 403  # NV-5 Q4: nhân viên không gửi ngoài
+    assert st(0, 'gui', chu, to='Thợ Tư').status_code == 400  # Sửa chữa: chỉ gửi sau khi khách đồng ý
     st(0, 'bg', cong=200000, lk=[])
     st(0, 'dong', who='')
-    assert 'nơi gửi' in st(0, 'gui').json()['message']
-    j = st(0, 'gui', ref=f'x:{tho.id}', how='xe', xe='Xe Phương Trang', note='gấp').json()
+    assert 'nơi gửi' in st(0, 'gui', chu).json()['message']
+    j = st(0, 'gui', chu, ref=f'x:{tho.id}', how='xe', xe='Xe Phương Trang', note='gấp').json()
     assert j['items'][0]['st'] == 'hang' and j['items'][0]['ext']['to'] == 'Thợ Tư'
-    assert 'Quét tem' in st(0, 've', kq='sua').json()['message']
-    st(0, 've', kq='sua', scan='q', cost=150000)  # nhân viên: không ghi tiền
+    assert 'Quét tem' in st(0, 've', chu, kq='sua').json()['message']
+    assert st(0, 've', kq='sua', scan='q').status_code == 403  # NV-5 Q4: nhân viên không nhận về
+    st(0, 've', chu, kq='sua', scan='q')
     assert not Work.objects.exists()
     # Chủ nhận về món 1 gửi đối tác: tiền vào sổ công (không HĐ), nhân viên không thấy tiền
     st(1, 'kiem', chu)
@@ -74,7 +77,7 @@ def test_doi_moi(shop):  # noqa: F811
     c = chu.get('/api/v1/stock/card', {'pid': 'keo'}).json()
     assert c['rows'][-1]['k'] == 'Đổi bảo hành'
     assert chu.get(S, {'q': no}).json()[0]['items'][0]['doi']['cost'] == 17300  # chi phí BH = vốn món thay
-    assert lan.post(f'{S}/{no}/step', {'i': 0, 'a': 'tncc'}, format='json').status_code == 400  # chỉ Chủ / Người nhà
+    assert lan.post(f'{S}/{no}/step', {'i': 0, 'a': 'tncc'}, format='json').status_code == 403  # chỉ Chủ / Người nhà
     assert chu.post(f'{S}/{no}/step', {'i': 0, 'a': 'tncc'}, format='json').json()['items'][0]['doi']['ncc']
     assert 'Lan' in ScLog.objects.filter(sc__no=no, ev='doi').first().by.name and 'Chủ duyệt PIN' in ScLog.objects.filter(sc__no=no, ev='doi').first().txt
 

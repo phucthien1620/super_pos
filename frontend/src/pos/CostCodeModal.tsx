@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { shop } from '../data/mock';
-import { ccCode, ccErr } from '../lib/cc';
+import { ccCode, ccErr, ccView } from '../lib/cc';
 import { Modal } from '../ui/Modal';
 import { usePos } from './usePos';
 
@@ -17,7 +17,12 @@ export function CostCodeModal({ onClose }: { onClose: () => void }) {
   };
   return (
     <Modal size="sm" title="Mã chữ giá vốn · hạn đổi / trả" onClose={onClose} footer={<button className="btn pri xl" onClick={onClose}>XONG</button>}>
-      <p className="text-[11.5px] text-muted mt-0">Vốn, giá nhập, giá NCC báo hiện bằng chữ để khách đứng cạnh không đọc được. <b>Alt+V</b> đổi chữ ↔ số (tự về chữ sau 30 giây). {!chu && <b>Chỉ Chủ sửa.</b>}</p>
+      <p className="text-[11.5px] text-muted mt-0">Vốn, giá nhập, giá NCC báo hiện bằng chữ để khách đứng cạnh không đọc được. <b>Alt+V</b> đổi chữ ↔ số tạm 30 giây. {!chu && <b>Chỉ Chủ sửa.</b>}</p>
+      <div className="flex flex-wrap items-center gap-2 mb-2 text-[12.5px]" role="radiogroup" aria-label="Vốn / giá nhập hiển thị mặc định">{/* VON-1 */}
+        <b>Mặc định hiện</b>
+        {([[undefined, 'Mã chữ'], ['so', 'Số']] as const).map(([v, t]) => <button key={t} type="button" role="radio" aria-checked={cc.show === v} id={'cc-show-' + (v ?? 'chu')} disabled={!chu}
+          className={`btn sm max-sm:min-h-11 ${cc.show === v ? 'pri' : ''}`} onClick={() => up(() => { if (v) cc.show = v; else delete cc.show; ccView.flip = false; })}>{t}</button>)}
+        <span className="text-[11.5px] text-muted basis-full">{cc.show === 'so' ? 'Vốn hiện số mọi nơi · Alt+V che bằng mã chữ 30 giây (khách đứng cạnh).' : 'Vốn hiện mã chữ · Alt+V xem số 30 giây.'} Nhân viên không có quyền xem vốn: không đổi.</span></div>
       <div className="grid grid-cols-[86px_236px] items-center gap-y-1.5" data-testid="cc-set">
         <span /><span className="font-mono text-[16px] tracking-[12px] pl-[7px] text-muted" aria-hidden>1234567890</span>
         {[0, 1].map((i) => (

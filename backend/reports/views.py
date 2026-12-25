@@ -9,6 +9,7 @@ from core.perm import Mgr
 from . import services as sv
 from . import sup
 from .svc import svc_rep
+from .r3 import bdetail, detail, pins
 
 
 def _view(fn):
@@ -20,7 +21,7 @@ def _view(fn):
     return V
 
 
-Sales, Items, Slow, Debts, Overview, Buy, Svc = (_view(f) for f in (sv.sales, sv.items, sv.slow, sv.debts, sv.overview, sv.buy, svc_rep))
+Sales, Items, Slow, Debts, Overview, Buy, Svc, Go, Pins, Detail, Bdetail, Km, Ud, Prio = (_view(f) for f in (sv.sales, sv.items, sv.slow, sv.debts, sv.overview, sv.buy, svc_rep, sv.go, pins, detail, bdetail, sv.km, sv.ud, sv.prio))
 
 
 class Xlsx(APIView):

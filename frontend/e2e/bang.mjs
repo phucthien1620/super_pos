@@ -15,7 +15,7 @@ export function bang(br) {
 export async function reveal(pg, sel) {
   const l = pg.locator(sel).first();
   if (await l.isVisible()) return;
-  for (const b of ['#b-tools', '#b-lo']) {
+  for (const b of ['#b-more', '#b-tools', '#b-lo']) {
     if (!(await pg.locator(b).isVisible())) continue;
     await pg.click(b); await pg.waitForTimeout(250);
     if (await l.isVisible()) return;

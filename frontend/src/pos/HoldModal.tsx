@@ -4,7 +4,7 @@ import { Plus } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { store } from '../data/mock';
 import { code, day, DONE, henT, HOLD_G, holdG, holdMine, holdNeed, itName, ST, type Sc, type ScItem } from '../lib/sc';
-import { Modal } from '../ui/Modal';
+import { Modal, K } from '../ui/Modal';
 import { usePos } from './usePos';
 import { useScRem } from './RemModal';
 
@@ -27,7 +27,7 @@ export function HoldModal({ onClose, onNew }: { onClose: () => void; onNew: () =
   return <Modal size="md" title={<>Món đang giữ · <span className="num">{rows.length}</span></>} onClose={onClose}
     tools={<label className="flex items-center gap-1 text-[12.5px] whitespace-nowrap cursor-pointer"><input type="checkbox" id="hold-mine" checked={mine} onChange={(e) => { setMine(e.target.checked); setAt(0); }} />Của tôi</label>}>
     <div className="flex flex-col gap-1.5" data-testid="hold">
-      <button className="btn pri self-stretch" data-k="z" data-testid="hold-new" onClick={onNew}><Plus />Tiếp nhận mới · Alt+Z</button>
+      <button className="btn pri self-stretch" data-k="z" data-testid="hold-new" onClick={onNew}><Plus />Tiếp nhận mới<K>Alt+Z</K></button>
       {q.isError && <p className="alert bad m-0">Chưa tải được phiếu sửa</p>}
       <div ref={box} tabIndex={0} role="listbox" aria-label="Món đang giữ: ↑↓ chọn, Enter mở phiếu" aria-activedescendant={rows.length ? 'hold-' + cur : undefined}
         onKeyDown={keys} className="flex flex-col gap-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded" data-testid="hold-list">
@@ -43,7 +43,7 @@ export function HoldModal({ onClose, onNew }: { onClose: () => void; onNew: () =
               {r.it.st === 'cho' ? `${r.it.de?.by ?? ''} đề nghị ${r.it.de?.lk?.length ?? 0} linh kiện` : ST[r.it.st]} · {since(r.it)}{DONE_T(r.it)} · nhận: {r.s.by}</span>
           </div></div>)}
       </div>
-      <p className="text-[11.5px] text-muted m-0">↑↓ chọn · Enter mở đúng phiếu ở Dịch vụ · Esc đóng</p>
+      <p className="text-[11.5px] text-muted m-0 max-sm:hidden">↑↓ chọn · Enter mở đúng phiếu ở Dịch vụ · Esc đóng</p>
     </div>
   </Modal>;
 }

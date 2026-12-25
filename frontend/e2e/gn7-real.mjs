@@ -38,7 +38,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     await pg.check('input[name=pg-nh][value=tru]'); await w(150);
     ok(/14\.000đ/.test(await pg.getByTestId('pg-nop').innerText()), `${W}: C2 chọn trừ phí → nộp 14.000đ`);
     await pg.click('#pg-ok'); await w(600);
-    const tt = (await pg.locator('[role=status]').allTextContents()).join(' '); await w(900);
+    const tt = (await pg.locator('[role=status], [data-testid=toast-err]').allTextContents()).join(' '); await w(900);
     const sc = await ship(c);
     ok(sc.st === 'xong' && /^NT/.test(sc.nop) && /đã nộp 14\.000đ vào tiền mặt/.test(tt), `${W}: C2 Xong, phiếu ${sc.nop}, báo "đã nộp 14.000đ vào tiền mặt"`);
     /* bỏ tick: như cũ */

@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Thử mất mạng · Super POS</title>
+<link rel="manifest" href="./manifest.webmanifest"><link rel="apple-touch-icon" href="./icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Thử mất mạng">
+<style>
+:root{color-scheme:light dark;--bg:#fff;--s:#f4f4f5;--t:#18181b;--m:#52525b;--l:#d4d4d8;--p:#2563eb;--pf:#fff;--ok:#166534;--bad:#b91c1c}
+@media(prefers-color-scheme:dark){:root{--bg:#18181b;--s:#27272a;--t:#fafafa;--m:#a1a1aa;--l:#52525b;--p:#60a5fa;--pf:#0b1220;--ok:#86efac;--bad:#fca5a5}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--t);font:16px/1.5 system-ui,sans-serif}
+main{max-width:680px;margin:auto;padding:16px;padding-bottom:calc(24px + env(safe-area-inset-bottom))}
+h1{font-size:22px;margin:0}h2{font-size:17px;margin:22px 0 6px}p{margin:6px 0}.m{color:var(--m);font-size:14px}
+#net{border:2px solid var(--l);border-radius:10px;padding:10px 12px;margin:12px 0;font-weight:600}
+button{min-height:48px;padding:0 18px;border-radius:10px;border:2px solid var(--l);background:var(--bg);color:var(--t);font:inherit;font-weight:600;cursor:pointer}
+button.pri{background:var(--p);border-color:var(--p);color:var(--pf)}button:disabled{opacity:.55;cursor:default}:focus-visible{outline:3px solid var(--p);outline-offset:2px}
+.b{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}.b button{flex:1 1 180px}
+ul{list-style:none;padding:0;margin:8px 0;border:1px solid var(--l);border-radius:10px}li{padding:10px 12px;border-top:1px solid var(--l);overflow-wrap:anywhere}li:first-child{border:0}
+ul b{display:block}.ok{color:var(--ok);font-weight:700}.bad{color:var(--bad);font-weight:700}.w{color:var(--m);font-weight:700}ol{padding-left:22px;margin:6px 0}ol li{border:0;padding:3px 0}
+textarea{width:100%;min-height:170px;font:14px/1.45 ui-monospace,monospace;background:var(--s);color:var(--t);border:1px solid var(--l);border-radius:10px;padding:10px}
+</style>
+</head>
+<body><main>
+<h1>Thử bán hàng khi mất mạng</h1>
+<p class="m">Trang thử riêng, dùng 20.000 mã hàng giả. Không đọc, không sửa dữ liệu của tiệm.</p>
+<div id="net" role="status">Đang hỏi máy chủ…</div>
+<h2>Cách thử</h2>
+<ol>
+<li><b>iPhone:</b> mở bằng Safari, Chia sẻ › Thêm vào MH chính, rồi mở từ biểu tượng đó và làm tiếp.</li>
+<li>Có mạng: bấm <b>1 · Chép về máy</b>, chờ báo xong.</li>
+<li>Đóng hẳn trang. Bật <b>chế độ máy bay</b> (PC: rút dây mạng và tắt wifi).</li>
+<li>Mở lại trang này. Mở được thì máy tự ghi ĐẠT ở dòng "Mở lại khi mất mạng".</li>
+<li>Bấm <b>2 · Đọc thử</b>, tắt chế độ máy bay, rồi chép kết quả gửi lại.</li>
+</ol>
+<div class="b"><button class="pri" id="go">1 · Chép về máy</button><button id="rd">2 · Đọc thử</button></div>
+<p id="msg" role="alert"></p>
+<h2>Kết quả</h2><ul id="out"></ul>
+<textarea id="txt" readonly aria-label="Kết quả dạng chữ"></textarea>
+<div class="b"><button id="cp">Chép kết quả</button><button id="rm">Xoá dữ liệu thử</button></div>
+<script>
+const N = 20000, G = 500, $ = (i) => document.getElementById(i), msg = (t) => { $('msg').textContent = t; };
+let R = {}, on = null;
+const p = (r) => new Promise((a, b) => { r.onsuccess = () => a(r.result); r.onerror = () => b(r.error); });
+const done = (t) => new Promise((a, b) => { t.oncomplete = () => a(); t.onabort = t.onerror = () => b(t.error || new Error('ghi bị huỷ')); });
+let dbp; const db = () => dbp ??= new Promise((a, b) => { const r = indexedDB.open('thu-off', 1); r.onupgradeneeded = () => { r.result.createObjectStore('hang'); r.result.createObjectStore('kq'); }; r.onsuccess = () => a(r.result); r.onerror = () => b(r.error); });
+const put = async () => { const t = (await db()).transaction('kq', 'readwrite'); t.objectStore('kq').put(R, 'r'); await done(t); };
+const mb = (n) => (n / 1048576).toFixed(1) + ' MB', sec = (n) => (n / 1000).toFixed(2) + ' giây', day = (t) => new Date(t).toLocaleString('vi-VN');
+const item = (i) => ({ id: 'g' + i, code: 'HH' + String(i).padStart(6, '0'), name: `Hàng thử số ${i} · ống nhựa Ø${i % 90} dày ${(i % 9) / 10}`, cat: 'nhom' + (i % 300), bars: ['893' + String(i).padStart(10, '0')],
+  units: [{ n: 'cái', f: 1, p: 1000 + i }, { n: 'hộp', f: 12, p: 11000 + i * 12 }], tiers: [{ min: 10, p: 900 + i }], note: Array.from({ length: 50 }, () => Math.random().toString(36).slice(2, 12)).join(' ') /* chữ ngẫu nhiên: trình duyệt không nén nhỏ hơn hàng thật */, stock: i % 70 });
+async function ping() {
+  try { const c = new AbortController(), t = setTimeout(() => c.abort(), 5000); const r = await fetch('/api/v1/auth/users', { cache: 'no-store', signal: c.signal, credentials: 'omit' }); clearTimeout(t); on = r.status < 500; } catch { on = false; }
+  $('net').textContent = on ? 'Đang nối được máy chủ' : 'Không nối được máy chủ';
+}
+const app = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+function rows() {
+  const x = [['Chứng chỉ của tiệm', isSecureContext ? 1 : 0, isSecureContext ? 'Trình duyệt tin cậy' : 'Chưa tin cậy: cài chứng chỉ của tiệm lên máy này'],
+    ['Giữ phần mềm trên máy', R.sw === undefined ? null : R.sw ? 1 : 0, R.sw === undefined ? 'Chưa chạy' : R.sw ? 'Đã giữ' : 'Không giữ được: ' + (R.swe || '')],
+    ['Chép 20.000 mã giả', R.n === undefined ? null : R.n === N ? 1 : 0, R.n === undefined ? 'Chưa chạy' : `${R.n} mã · ghi ${sec(R.w)} · chiếm khoảng ${R.use ? mb(R.use) : 'không rõ'}${R.quo ? ' / được dùng ' + mb(R.quo) : ''}`],
+    ['Đọc lại 20.000 mã', R.rn === undefined ? null : R.rn === N ? 1 : 0, R.rn === undefined ? 'Chưa chạy' : `${R.rn} mã · ${sec(R.r)}`],
+    ['Mở lại khi mất mạng', R.off ? (R.offn === N ? 1 : 0) : null, R.off ? `${R.off} lần · lần cuối ${day(R.offat)} · còn ${R.offn} / ${N} mã` : 'Chưa thử'],
+    ['Trình duyệt hứa giữ lâu dài', R.per === undefined ? null : R.per ? 1 : null, R.per === undefined ? 'Chưa hỏi' : R.per ? 'Có' : 'Không hứa: máy đầy có thể bị xoá'],
+    ['Mở như ứng dụng', app() ? 1 : null, app() ? 'Có' : 'Không, đang mở trong trình duyệt'],
+    ['Khoá một tab gửi', navigator.locks ? 1 : 0, navigator.locks ? 'Có' : 'Không có']];
+  if (R.at) x.push(['Chép lúc', null, day(R.at)]);
+  return x;
+}
+function draw() {
+  const x = rows(), L = (s) => (s === 1 ? 'ĐẠT' : s === 0 ? 'KHÔNG ĐẠT' : 'GHI NHẬN');
+  $('out').replaceChildren(...x.map(([a, s, t]) => { const l = document.createElement('li'), b = document.createElement('b'), k = document.createElement('span'); b.textContent = a; k.className = s === 1 ? 'ok' : s === 0 ? 'bad' : 'w'; k.textContent = L(s); l.append(b, k, ' · ' + t); return l; }));
+  $('txt').value = ['THỬ MẤT MẠNG · ' + day(Date.now()), ...x.map(([a, s, t]) => `[${L(s)}] ${a}: ${t}`), 'Máy: ' + navigator.userAgent, 'Địa chỉ: ' + location.origin].join('\n');
+}
+const run = (id, f) => { $(id).onclick = async () => { const bs = [...document.querySelectorAll('button')]; bs.forEach((b) => { b.disabled = true; }); try { await f(); } catch (e) { msg('Lỗi: ' + (e?.message || e)); } bs.forEach((b) => { b.disabled = false; }); draw(); $(id).focus(); }; };
+run('go', async () => {
+  if (!on) { await ping(); if (!on) { msg('Cần nối được máy chủ khi chép. Bật mạng rồi bấm lại.'); return; } }
+  msg('Đang giữ phần mềm…'); R.sw = false; R.swe = '';
+  try {
+    if (!navigator.serviceWorker) throw new Error('trình duyệt không hỗ trợ hoặc trang chưa tin cậy');
+    await navigator.serviceWorker.register('./sw.js');
+    await Promise.race([navigator.serviceWorker.ready, new Promise((_, b) => setTimeout(() => b(new Error('chờ quá 20 giây')), 20000))]);
+    R.sw = !!(await caches.match('./index.html')); if (!R.sw) R.swe = 'không thấy trang đã cất';
+  } catch (e) { R.swe = String(e?.message || e); }
+  R.per = navigator.storage?.persist ? await navigator.storage.persist() : false;
+  const d = await db(); let t = d.transaction('hang', 'readwrite'); t.objectStore('hang').clear(); await done(t);
+  let w = 0;
+  for (let i = 0; i < N; i += G) { /* gói 500 mã: màn hình không đứng khi ghi */
+    const a = Array.from({ length: G }, (_, j) => item(i + j)), s = performance.now();
+    t = d.transaction('hang', 'readwrite'); t.objectStore('hang').put(a, i / G); await done(t); w += performance.now() - s;
+    msg(`Đang chép ${i + G} / ${N} mã…`);
+  }
+  R.w = w; R.n = await count(); R.at = Date.now();
+  const e = await navigator.storage?.estimate?.(); R.use = e?.usage; R.quo = e?.quota;
+  await put(); msg('Đã chép xong. Giờ đóng hẳn trang, tắt mạng rồi mở lại.');
+});
+const all = async () => (await p((await db()).transaction('hang').objectStore('hang').getAll())).flat();
+const count = async () => { const a = await all(); return new Set(a.map((x) => x.id)).size; };
+run('rd', async () => { const s = performance.now(), a = await all(); R.r = performance.now() - s; R.rn = a.length; await put(); msg(a.length ? `Đọc được ${a.length} mã.` : 'Máy chưa có dữ liệu thử: bấm 1 trước.'); });
+run('cp', async () => { draw(); try { await navigator.clipboard.writeText($('txt').value); msg('Đã chép kết quả.'); } catch { $('txt').select(); msg('Máy không cho chép tự động: giữ vào khung chữ rồi chọn Sao chép.'); } });
+run('rm', async () => {
+  const t = (await db()).transaction(['hang', 'kq'], 'readwrite'); t.objectStore('hang').clear(); t.objectStore('kq').clear(); await done(t);
+  for (const r of await navigator.serviceWorker?.getRegistrations?.() ?? []) if (new URL(r.scope).pathname.endsWith('/thu-off/')) await r.unregister();
+  for (const k of await caches?.keys?.() ?? []) if (k.startsWith('thu-off-')) await caches.delete(k);
+  R = {}; msg('Đã xoá dữ liệu thử trên máy này.');
+});
+(async () => {
+  draw();
+  try { R = (await p((await db()).transaction('kq').objectStore('kq').get('r'))) ?? {}; } catch (e) { msg('Máy không cho lưu dữ liệu (đang mở ẩn danh?): ' + (e?.message || e)); }
+  await ping();
+  if (!on && R.at) { R.off = (R.off || 0) + 1; R.offat = Date.now(); R.offn = await count(); await put(); msg('Mở được khi không nối được máy chủ.'); }
+  draw(); document.body.dataset.ready = '1';
+})();
+setInterval(ping, 15000);
+</script>
+</main></body></html>

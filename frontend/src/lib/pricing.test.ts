@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { walk, customers } from '../data/mock';
-import { apvOk, billCost, botOf, botTargets, calc, discOf, lvKey, ruleTxt, support, totals } from './pricing';
+import { apvOk, billCost, botOf, botTargets, calc, discOf, kmOf, lvKey, ruleTxt, support, totals } from './pricing';
 import type { Bill } from './types';
 
 const bill = (lines: Bill['lines'], over: Partial<Bill> = {}): Bill => ({
@@ -59,8 +59,17 @@ describe('calc', () => {
 describe('totals', () => {
   it('giảm giá %, đổi điểm, phí giao khách chịu', () => {
     const b = bill([ln('keo', 'lon', 10)], { cust: customers[0], group: 'Lẻ', discount: { type: 'pct', val: 10 }, usePoints: true, delivery: { on: true, name: '', phone: '', addr: '', note: '', driver: 'd1', fee: 40000, feeBy: 'Khách', cod: false } });
-    expect(totals(b)).toEqual({ sub: 240000, disc: 24000, pts: 34000, fee: 40000, dep: 0, grand: 222000, ret: 0 });
+    expect(totals(b)).toEqual({ sub: 240000, km: 0, disc: 24000, pts: 34000, pmh: 0, fee: 40000, dep: 0, grand: 222000, ret: 0 });
     expect(totals({ ...b, src: { no: 'DH-0003', kind: 'order', dep: 500000, exp: false } })).toMatchObject({ dep: 222000, grand: 0 });
+  });
+  it('KM-1: KM dòng trừ vào tiền hàng (sub = sau KM), giảm % bill tính trên tiền sau KM; giá bán giữ', () => {
+    const l = { ...ln('keo', 'lon', 4), km: { k: 'n' as const, x: 1, w: 'Khách quen' } }, b = bill([l], { discount: { type: 'pct', val: 10 } });
+    expect(calc(l, 'Lẻ').total).toBe(96000);
+    expect(kmOf(l, 'Lẻ')).toBe(24000);
+    expect(totals(b)).toMatchObject({ sub: 72000, km: 24000, disc: 7200, grand: 64800 });
+    expect(kmOf({ ...l, km: { k: 'pct', x: 150, w: 'x' } }, 'Lẻ')).toBe(96000); /* % tối đa 100 */
+    expect(kmOf({ ...l, km: { k: 'vnd', x: 200000, w: 'x' } }, 'Lẻ')).toBe(96000); /* không quá tiền dòng */
+    expect(kmOf({ ...l, km: { k: 'all', x: 0, w: 'x' } }, 'Lẻ')).toBe(96000);
   });
   it('giảm giá không vượt tạm tính', () => {
     expect(discOf(1000, { type: 'vnd', val: 5000 })).toBe(1000);
@@ -157,5 +166,13 @@ describe('T5 duyệt theo mức', () => {
   it('khoá dòng như máy chủ: hàng|loại|đơn vị', () => {
     expect(lvKey({ pid: 'keo', vid: null, unit: 'lon' })).toBe('keo||lon');
     expect(lvKey({ pid: 'ong', vid: '21-1.6', unit: 'cây' })).toBe('ong|21-1.6|cây');
+  });
+});
+
+describe('UD-1 đợt 2 phiếu mua hàng', () => {
+  it('trừ vào tiền hàng, không quá tiền hàng (như máy chủ)', () => {
+    const b = bill([ln('keo', 'lon', 10)]), s = totals(b).sub;
+    expect(totals({ ...b, pmh: { code: 'PMH1', v: 10000 } }).grand).toBe(s - 10000);
+    expect(totals({ ...b, pmh: { code: 'PMH1', v: s + 50000 } })).toMatchObject({ pmh: s, grand: 0 });
   });
 });

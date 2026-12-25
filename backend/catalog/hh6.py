@@ -5,14 +5,47 @@ from django.db import transaction
 from core.errors import ApiError
 from core.models import audit
 
-from .models import PriceLog, Product, Setting
-from .services import num, products_by_ids, reprint_add, rp_keys, save_product, setting
+from .models import PriceLog, Product, Setting, Variant
+from .services import DG, QW, num, products_by_ids, reprint_add, rp_keys, save_product, setting
 
 
 def prices(pid):
     """Lịch sử giá bán mới nhất trước (tối đa 200 dòng)."""
     return [{'at': x.at.isoformat(), 'key': x.key, 'o': num(x.o) if x.o is not None else None, 'v': num(x.v), 'what': x.what, 'by': x.by.name, 'src': x.src}
             for x in PriceLog.objects.filter(product_id=pid).select_related('by').order_by('-at', '-id')[:200]]
+
+
+@transaction.atomic
+def approve(items, user, request):
+    """HHG-1 W1 ("đồng ý" 2026-12-05): "Đã duyệt giá" — không đổi giá, ghi một dòng nhật ký giá (o = v = giá lẻ hiện tại) cho từng loại.
+    items: [{pid, key?}] · thiếu key ở hàng nhiều loại = mọi loại còn dùng. Mốc giá (pAt, lọc Giá lâu chưa đổi) tính theo dòng mới nhất."""
+    if not isinstance(items, list) or not items or len(items) > 5000:
+        raise ApiError('invalid', 'Chọn từ 1 đến 5.000 hàng', {'field': 'items'})
+    want = {}
+    for x in items:
+        pid = str((x or {}).get('pid') or '') if isinstance(x, dict) else ''
+        if not pid:
+            raise ApiError('invalid', 'Thiếu mã hàng', {'field': 'items'})
+        want.setdefault(pid, set()).add(x.get('key'))
+    ps = {p.id: p for p in Product.objects.filter(pk__in=want)}
+    vs = {}
+    for v in Variant.objects.filter(product_id__in=ps, gone=False):
+        vs.setdefault(v.product_id, {})[v.key] = v.price
+    rows = []
+    for pid, ks in want.items():
+        p = ps.get(pid)
+        if not p:
+            continue
+        if p.attrs is None:
+            rows.append(PriceLog(product=p, key='', o=p.base, v=p.base, what=DG, by=user, src='Duyệt giá'))
+            continue
+        allv = vs.get(pid, {})
+        for k in (allv if None in ks or '' in ks else [k for k in ks if k in allv]):
+            rows.append(PriceLog(product=p, key=k, o=allv[k], v=allv[k], what=DG, by=user, src='Duyệt giá'))
+    PriceLog.objects.bulk_create(rows, batch_size=1000)
+    audit(request, 'price_ok', ','.join(list(want)[:20]), None, {'n': len(rows)})
+    ids = list({r.product_id for r in rows})
+    return {'n': len(rows), 'products': products_by_ids(ids, user) if len(ids) <= 500 else []}
 
 
 def _keys(v):
@@ -28,6 +61,13 @@ def tem_skip(keys, request):
     old = setting('reprint')
     left = [k for k in old if k not in ks]
     Setting.objects.update_or_create(key='reprint', defaults={'value': left})
+    why = setting('rpWhy')  # TKM-1: bỏ qua tem → bỏ lý do KM; tem cũ còn KM thì quên luôn (không nhắc lại)
+    tk = setting('temKm')
+    for k in ks:
+        why.pop(k, None)
+        tk.pop(k.split('|')[0], None)
+    Setting.objects.update_or_create(key='rpWhy', defaults={'value': why})
+    Setting.objects.update_or_create(key='temKm', defaults={'value': tk})
     audit(request, 'tem_skip', '', {'keys': sorted(ks & set(old))}, {'n': len(old) - len(left)})
     return {'reprint': left}
 
@@ -96,7 +136,7 @@ def promote(pid, d, user, request):
         raise ApiError('invalid', 'Thiếu hồ sơ hàng')
     old = p.code
     p = save_product({**d, 'id': pid, 'st': 'ban'}, user, request, src='Thành hàng bán')
-    if not PriceLog.objects.filter(product=p).exists():  # mốc giá đầu tiên của hàng bán
+    if not PriceLog.objects.filter(product=p).exclude(what__startswith=QW).exists():  # mốc giá đầu tiên của hàng bán
         PriceLog.objects.create(product=p, key='', o=None, v=p.base, by=user, src='Thành hàng bán')
     audit(request, 'tmp_promote', pid, {'code': old}, {'code': p.code, 'no': p.no})
     return products_by_ids([pid], user)[0]

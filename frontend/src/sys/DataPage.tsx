@@ -1,14 +1,14 @@
 /* Hệ thống › Dữ liệu & sao lưu (#/du-lieu) — DUYỆT WIREFRAME Hệ thống · Dữ liệu & sao lưu (docs/wireframes/du-lieu.html, 2026-10-20; "đồng ý T-1…T-5").
    Thẻ trạng thái xanh / đỏ (quá 24 giờ hoặc lỗi) · Sao lưu ngay (Chủ, Alt+S) · danh sách bản sao lưu + Tải về (Chủ, nhập lại PIN; máy chủ kiểm, ghi nhật ký)
    · hướng dẫn khôi phục (không có nút) · sang Xuất Excel. Người nhà chỉ xem; nhân viên không vào. Bản dữ liệu giả: danh sách giả trong trình duyệt. */
-import { keyBtn, KeysBtn, usePageKeys } from '../ui/Keys';
+import { keyBtn, usePageKeys } from '../ui/Keys';
+import { SysShell } from './SysShell';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Copy, Download, FileSpreadsheet, Menu, RefreshCw, ShoppingCart } from 'lucide-react';
+import { Check, Copy, Download, RefreshCw, TriangleAlert } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { api, ApiErr, MOCK } from '../lib/api';
-import { Drawer } from '../pos/TopBar';
 import { usePos } from '../pos/usePos';
-import { Modal } from '../ui/Modal';
+import { Modal, K } from '../ui/Modal';
 
 export interface BkFile { f: string; kind: string; at: number; size: number }
 /* GD-1: trạng thái đẩy Google Drive (container cloud); on=false = chưa cài, không cảnh báo */
@@ -29,7 +29,8 @@ export const bkWarn = (s?: BkState | null) => (!s?.on ? null : !s.ok ? (s.err ? 
 export function DataPage() {
   usePageKeys([['Alt+S', 'Sao lưu ngay (Chủ)']]);
   const pos = usePos(), qc = useQueryClient(), chu = pos.role === 'chu', mgr = pos.role !== 'nv';
-  const [drawer, setDrawer] = useState(false), [busy, setBusy] = useState(false), [dl, setDl] = useState<BkFile | null>(null);
+  const [busy, setBusy] = useState(false), [dl, setDl] = useState<BkFile | null>(null);
+  const [dt, setDt] = useState<'bk' | 'rs'>(() => (/[?&]t=rs/.test(location.hash) ? 'rs' : 'bk')); /* MNU-1 W4 */
   const q = useQuery({ queryKey: ['backups'], enabled: mgr, queryFn: () => (MOCK ? Promise.resolve(structuredClone(FAKE)) : api.get<BkState>('system/backups')) });
   const s = q.data, w = bkWarn(s), last = s?.list?.[0];
   const now = async () => {
@@ -50,28 +51,39 @@ export function DataPage() {
   });
 
   return (
-    <div className="flex flex-col h-dvh">
-      <header className="flex items-center gap-2 h-12 px-2.5 bg-surface border-b border-line flex-none">
-        <button className="btn ghost ib" onClick={() => setDrawer(true)} aria-label="Mở menu chức năng"><Menu /></button><KeysBtn />
-        <span className="grid place-items-center size-7 rounded-lg bg-primary text-primary-fg text-[11px] font-extrabold">SP</span>
-        <b className="text-[13px]">Hệ thống · Dữ liệu & sao lưu</b><span className="flex-1" />
-        <a className="btn" href="#/"><ShoppingCart /><span className="max-sm:hidden">Bán hàng</span></a>
-      </header>
-      <main className="flex-1 min-h-0 overflow-auto">
+    <SysShell title="Sao lưu & khôi phục">
+      <div className="flex-1 min-h-0 overflow-auto">
         <div className="max-w-[1100px] mx-auto p-3 flex flex-col gap-3 text-[13px]">
           {!mgr ? <div className="border-2 border-line rounded-lg p-3" data-testid="noperm"><b>Không có quyền.</b> Màn Dữ liệu & sao lưu chỉ dành cho Chủ và Người nhà.</div>
             : !s ? <div className="text-muted">{q.isError ? 'Chưa tải được trạng thái sao lưu.' : 'Đang tải…'}</div>
             : <>
+              {/* MNU-1 W4: 2 thẻ — Sao lưu (việc hằng ngày) · Khôi phục / Xoá làm lại (nguy hiểm, khung đỏ) */}
+              <div role="tablist" aria-label="Dữ liệu" className="flex gap-1 border-b border-line">
+                {([['bk', 'Sao lưu'], ['rs', 'Khôi phục · Xoá làm lại']] as const).map(([k, n]) => <button key={k} role="tab" id={'dt-' + k} aria-selected={dt === k} onClick={() => { setDt(k); history.replaceState(null, '', '#/du-lieu' + (k === 'rs' ? '?t=rs' : '')); }}
+                  className={`px-3 h-9 pointer-coarse:h-11 border-b-[3px] -mb-px cursor-pointer whitespace-nowrap ${dt === k ? 'border-primary font-bold' : 'border-transparent text-muted hover:text-fg'}`}>{n}</button>)}
+              </div>
+              {dt === 'rs' ? <>
+              <div className="rounded-lg border-2 border-danger bg-danger/8 p-3 text-danger" role="note" data-testid="rs-warn"><b>Thao tác nguy hiểm</b> — làm trên máy chủ cửa hàng, ghi đè / xoá dữ liệu. Đọc kỹ từng bước trước khi làm.</div>
+              <section className="border-2 border-dashed border-line rounded-lg p-3" data-testid="bk-guide">
+                <h2 className="text-[15px] font-semibold m-0 mb-1">Khôi phục</h2>
+                <p className="m-0"><b>Không có nút khôi phục trên màn này:</b> khôi phục <b>ghi đè toàn bộ dữ liệu</b> và cần dừng phần mềm. Làm trên máy chủ cửa hàng:</p>
+                <ol className="my-1 pl-5"><li>Báo mọi quầy ngừng bán (dữ liệu sau bản sao lưu sẽ mất).</li><li>Mở cửa sổ lệnh trên máy chủ, vào thư mục phần mềm.</li>
+                  <li>Chạy <code className="bg-surface-2 px-1 rounded break-all">deploy/khoi-phuc.sh backups/&lt;tên file&gt;</code> rồi gõ đúng câu xác nhận máy hỏi.</li><li>Đăng nhập lại, kiểm tra vài hoá đơn / tồn gần nhất.</li></ol>
+                <p className="m-0 text-[12px]">Ảnh sửa / BH sao lưu riêng ở <code className="bg-surface-2 px-1 rounded">backups/media</code> (một bản, chép thêm hằng đêm): khôi phục ảnh = chép thư mục này trở lại ổ ảnh của phần mềm.</p>
+                <p className="m-0 text-[12px] text-muted">Muốn thử mà không đụng dữ liệu thật: <code className="bg-surface-2 px-1 rounded">deploy/kiem-khoi-phuc.sh</code> (diễn tập). Nên chép file đã tải về ra <b>ổ ngoài / USB</b> định kỳ.</p>
+              </section>
+              {chu && <RstCard toast={pos.toast} />}
+              </> : <>
               <section data-testid="bk-st" role={w ? 'alert' : 'status'} className={`flex flex-wrap items-center gap-3 rounded-lg p-3 border-2 ${w ? 'border-danger bg-danger/8' : 'border-success bg-success/8'}`}>
                 <div className="flex-1 min-w-[260px]">
                   {!s.on ? <><b className="text-[16px]">Chưa cấu hình sao lưu</b><div className="text-muted text-[12px]">Bản chạy thử (không có máy chủ sao lưu). Bản cài trên máy cửa hàng tự sao lưu mỗi đêm.</div></>
                     : s.err ? <><b className="text-[16px] text-danger">⚠ Lần sao lưu gần nhất bị LỖI</b><div>Lỗi: <b>{s.err}</b></div>
                       <div className="text-muted text-[12px]">{last ? `Bản tốt gần nhất: ${when(last.at)}. ` : ''}Bấm Sao lưu ngay; vẫn lỗi thì báo người cài đặt.</div></>
-                    : <><b className={`text-[16px] ${w ? 'text-danger' : ''}`}>{w ? '⚠ ' + w : '✔ Đã sao lưu'}</b>
+                    : <><b className={`text-[16px] ${w ? 'text-danger' : ''}`}>{w ? <><TriangleAlert className="inline size-4 align-[-3px]" aria-hidden /> {w}</> : <><Check className="inline size-4 align-[-3px]" aria-hidden /> Đã sao lưu</>}</b>
                       {s.last != null && <div>Lần gần nhất: <b>{when(s.last)}</b> (cách đây {Math.floor(s.ageH ?? 0)} giờ){last ? ` · ${KIND[last.kind] ?? last.kind} · ${mb(last.size)}` : ''}</div>}
                       <div className="text-muted text-[12px]">Máy tự sao lưu mỗi đêm từ 02:00 (máy tắt lúc đó thì sao lưu ngay khi bật lại). Quá 24 giờ chưa có bản mới thì báo đỏ ở đây và trên POS.</div></>}
                 </div>
-                {s.on && (chu ? <button className="btn pri" id="bk-now" data-k="s" title="Alt+S" disabled={busy} onClick={now}><RefreshCw className={busy ? 'animate-spin' : ''} />{busy ? 'Đang sao lưu…' : 'Sao lưu ngay · Alt+S'}</button>
+                {s.on && (chu ? <button className="btn pri" id="bk-now" data-k="s" title="Alt+S" disabled={busy} onClick={now}><RefreshCw className={busy ? 'animate-spin' : ''} />{busy ? 'Đang sao lưu…' : <>Sao lưu ngay<K>Alt+S</K></>}</button>
                   : <span className="text-[12px] text-muted">Chỉ Chủ bấm Sao lưu ngay</span>)}
               </section>
               {s.on && <CloudBox c={s.cloud} />}
@@ -88,24 +100,13 @@ export function DataPage() {
                   {!s.list?.length && <div className="px-2 py-2 text-muted">Chưa có bản sao lưu nào.</div>}
                 </div>
               </section>}
-              <section className="border-2 border-dashed border-line rounded-lg p-3" data-testid="bk-guide">
-                <h2 className="text-[15px] font-semibold m-0 mb-1">Khôi phục</h2>
-                <p className="m-0"><b>Không có nút khôi phục trên màn này:</b> khôi phục <b>ghi đè toàn bộ dữ liệu</b> và cần dừng phần mềm. Làm trên máy chủ cửa hàng:</p>
-                <ol className="my-1 pl-5"><li>Báo mọi quầy ngừng bán (dữ liệu sau bản sao lưu sẽ mất).</li><li>Mở cửa sổ lệnh trên máy chủ, vào thư mục phần mềm.</li>
-                  <li>Chạy <code className="bg-surface-2 px-1 rounded break-all">deploy/khoi-phuc.sh backups/&lt;tên file&gt;</code> rồi gõ đúng câu xác nhận máy hỏi.</li><li>Đăng nhập lại, kiểm tra vài hoá đơn / tồn gần nhất.</li></ol>
-                <p className="m-0 text-[12px]">Ảnh sửa / BH sao lưu riêng ở <code className="bg-surface-2 px-1 rounded">backups/media</code> (một bản, chép thêm hằng đêm): khôi phục ảnh = chép thư mục này trở lại ổ ảnh của phần mềm.</p>
-                <p className="m-0 text-[12px] text-muted">Muốn thử mà không đụng dữ liệu thật: <code className="bg-surface-2 px-1 rounded">deploy/kiem-khoi-phuc.sh</code> (diễn tập). Nên chép file đã tải về ra <b>ổ ngoài / USB</b> định kỳ.</p>
-              </section>
-              {chu && <RstCard toast={pos.toast} />}
-              {!MOCK && <PhotoBox toast={pos.toast} />}
-              <section><h2 className="text-[15px] font-semibold m-0 mb-1">Xuất dữ liệu ra Excel</h2>
-                <a className="btn" href="#/nhap-xuat" id="bk-excel"><FileSpreadsheet />Xuất Excel danh mục / khách / NCC</a></section>
+              <p className="text-[12px] text-muted m-0" data-testid="bk-moved">Ảnh sửa chữa: Hệ thống › Sửa chữa / BH › Ảnh sửa chữa · Xuất Excel: Hệ thống › Dữ liệu › Xuất Excel.</p>{/* HT-2 C6 / C8 */}
+              </>}
             </>}
         </div>
-      </main>
+      </div>
       {dl && <DlModal x={dl} onClose={() => setDl(null)} toast={pos.toast} />}
-      <Drawer open={drawer} onClose={() => setDrawer(false)} />
-    </div>
+    </SysShell>
   );
 }
 
@@ -149,7 +150,7 @@ function RstCard({ toast }: { toast: (s: string) => void }) {
         <p className="m-0 mb-2 text-[12.5px]"><b>Không có nút xoá trên phần mềm</b> (không bấm nhầm, không xoá từ xa). Xoá bằng lệnh trên máy chủ cửa hàng — lệnh tự sao lưu trước, in số lượng, hỏi câu xác nhận rồi mới xoá.</p>
         <div className="grid grid-cols-2 max-sm:grid-cols-1 gap-2">
           {lv(1, 'Mức 1 · Xoá dữ liệu thử, giữ danh mục', r.l1, 'hàng, nhóm, thuộc tính, ảnh hàng, khách, NCC, nhà xe / thợ, tài khoản, máy quầy, máy in, thông tin cửa hàng.', 'bash deploy/resetdata.sh')}
-          {lv(2, 'Mức 2 · Xoá sạch cả danh mục', r.l2, <>tài khoản, máy quầy, máy in, thông tin cửa hàng, số Mã số đã cấp · <b className="text-fg">file ảnh hàng</b> (nhập lại file Excel có cột Ảnh là gắn lại; xoá luôn ảnh: thêm <code>--xoa-anh-hang</code>).</>, 'bash deploy/resetdata.sh all')}
+          {lv(2, 'Mức 2 · Xoá sạch cả danh mục', r.l2, <>tài khoản Chủ / Người nhà (<b className="text-fg">xoá tài khoản Nhân viên</b>), máy quầy, máy in, thông tin cửa hàng, số Mã số đã cấp · <b className="text-fg">file ảnh hàng</b> (nhập lại file Excel có cột Ảnh là gắn lại; xoá luôn ảnh: thêm <code>--xoa-anh-hang</code>).</>, 'bash deploy/resetdata.sh all')}
         </div>
         <p className="m-0 mt-1.5 text-[11.5px] text-muted">Tuỳ chọn thêm: <code>--xem-truoc</code> chỉ in số lượng, không xoá · <code>--giu-so</code> đánh số bill / phiếu tiếp nối (mặc định về 1). Nhật ký xoá: <code>backups/reset.log</code>. Số lượng đếm lúc mở màn.</p>
       </>}
@@ -160,7 +161,7 @@ function RstCard({ toast }: { toast: (s: string) => void }) {
 /* DV-3C4 thời hạn tự xoá ảnh sửa / BH + dung lượng (máy chủ svc/photo-cfg; Chủ / Người nhà) */
 interface PhSt { cfg: { tt: number; nn: number; xn: number }; n: number; bytes: number; free: number; soon: number }
 const gb = (b: number) => (b >= 1e9 ? (b / 1e9).toFixed(1).replace('.', ',') + ' GB' : Math.max(0.1, b / 1e6).toFixed(1).replace('.', ',') + ' MB');
-function PhotoBox({ toast }: { toast: (m: string) => void }) {
+export function PhotoBox({ toast }: { toast: (m: string) => void }) {
   const q = useQuery({ queryKey: ['photo-cfg'], queryFn: () => api.get<PhSt>('svc/photo-cfg') }), qc = useQueryClient();
   const [tt, setTt] = useState<number | null>(null), [nn, setNn] = useState<number | null>(null), [xn, setXn] = useState<number | null>(null), [busy, setBusy] = useState(false), d = q.data;
   const save = async () => {
@@ -197,7 +198,7 @@ function DlModal({ x, onClose, toast }: { x: BkFile; onClose: () => void; toast:
       onClose();
     } catch (e) { setErr(e instanceof ApiErr ? e.message + (e.details.left != null ? ` (còn ${e.details.left} lần trước khi khoá 15 phút)` : '') : String(e)); setPin(''); setBusy(false); }
   };
-  return <Modal size="xs" title="Tải bản sao lưu" onClose={onClose}
+  return <Modal ce fit sheet size="xs" title="Tải bản sao lưu" onClose={onClose}
     footer={<><button className="btn" onClick={onClose}>Huỷ</button><button className="btn pri" id="dl-ok" disabled={busy} onClick={go}>{busy ? 'Đang tải…' : 'TẢI VỀ'}</button></>}>
     <div data-testid="dl-pin" className="flex flex-col gap-2 text-[13px]">
       <p className="m-0">File <b className="break-all">{x.f}</b> ({mb(x.size)}) chứa <b>toàn bộ dữ liệu</b>: vốn, công nợ, khách, mã PIN đã mã hoá. Cất ở nơi an toàn.</p>

@@ -54,7 +54,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     /* 2 · Dịch vụ › Phiếu sửa / BH */
     await pg.evaluate((no) => { location.hash = '#/dich-vu?sc=' + no; }, s.no); await w(1500);
     if (W < 1024 && !(await pg.getByTestId('sc-det').isVisible())) { await pg.click(`[data-sc="${s.no}"]`); await w(); }
-    ok(await pg.getByTestId('sc-det').isVisible() && /Phiếu sửa \/ BH/.test(await pg.locator('[data-pg=sc][aria-selected=true]').innerText()), `${W}: menu Dịch vụ mở tab Phiếu sửa / BH đúng phiếu`);
+    ok(await pg.getByTestId('sc-det').isVisible() && /sửa \/ BH/i.test(await pg.locator('[data-pg=sc][aria-selected=true]').innerText()), `${W}: menu Dịch vụ mở tab Phiếu sửa / BH đúng phiếu`);
     const card = (c) => pg.locator(`[data-it="${c}"]`);
     if (W === 1440) {
       await card(C1).locator('[data-go=kiem]').click(); await w(800);
@@ -71,7 +71,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
       await card(C2).locator('[data-go=xong]').click(); await w(900);
       ok(/Đã xong/.test(await card(C1).getByTestId('it-st').innerText()) && /Đã xong/.test(await card(C2).getByTestId('it-st').innerText()), 'cả 2 món Đã xong → hiện TRẢ KHÁCH');
       /* 3 · tem */
-      await pg.getByTestId('sc-tem').click(); await w(500);
+      await pg.getByTestId('sc-in').click(); await pg.getByTestId('sc-tem').click(); await w(500);
       const tn = await pg.getByTestId('tem-prev').innerText();
       ok(new RegExp(C1).test(tn) && /…\d{4}/.test(tn) && !tn.includes(PH) && /PK · /.test(tn), 'tem nội bộ: mã món, 4 số cuối SĐT, tem PK');
       await pg.click('[data-mau=ngoai]'); await w(200);
@@ -104,7 +104,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     const s3 = await call('POST', 'svc/sc', { name: NM, phone: PH, hen: new Date(Date.now() + 864e5).toLocaleDateString('sv'), items: [{ name: 'Máy mài ' + W, kind: 'sc', tt: 'Nứt vỏ' }] });
     await pg.evaluate(() => { location.hash = '#/'; }); await pg.reload(); await w(1500); await esc();
     await kb.press('Alt+J'); await w(1000); await shot('rem');
-    const rr = pg.locator(`[data-rid="sc${s3.no}"]`);
+    const rr = pg.locator(`[data-rid="sc${s3.no}"], [data-rid^="g${s3.no}|"]`);
     ok(/Hẹn ngày mai/.test(await rr.innerText().catch(() => '')), `${W}: Việc cần làm "Sửa chữa" · hẹn trả ngày mai (${s3.no})`);
     await esc();
     /* 6 · chống tràn danh sách + chi tiết */

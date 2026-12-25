@@ -11,7 +11,7 @@ const hd = (await call('POST', 'sales/invoices', { uid: 'bh1-' + T, cid: 'walk',
 const br = await chromium.launch(), errs = [];
 const pg = await (await br.newContext({ viewport: { width: 1440, height: 900 } })).newPage(), kb = pg.keyboard, w = (t = 500) => pg.waitForTimeout(t);
 pg.on('pageerror', (e) => errs.push(e.message)); pg.on('dialog', (d) => d.accept());
-const toast = async () => (await pg.locator('[role=status]').allTextContents()).join(' ');
+const toast = async () => (await pg.locator('[role=status], [data-testid=toast-err]').allTextContents()).join(' ');
 const hist = async () => { await kb.press('Alt+o'); await w(600); await pg.getByLabel('Tìm hoá đơn').fill(hd); await w(500); };
 try {
   await pg.goto(BASE + '#/'); await pg.waitForSelector('[data-testid=login]'); await w(400);
@@ -19,7 +19,7 @@ try {
   await pg.waitForSelector('[data-testid=login]', { state: 'detached' }); await w(1500);
   while (await pg.locator('[data-modal]').count()) { await kb.press('Escape'); await w(200); }
   await hist();
-  await pg.getByTestId('bth-open').click(); await w(400);
+  await pg.getByTestId('h-more').click(); await w(200); await pg.getByTestId('bth-open').click(); await w(400);
   ok(await pg.locator('#bth-ok').isDisabled(), 'BH-1: chưa nhập SL thiếu → nút Lưu tắt');
   await kb.type('1'); await kb.press('Enter'); await w(200);
   ok(await pg.evaluate(() => document.activeElement?.id) === 'bth-note', 'BH-1: Enter ở SL thiếu → sang ô Ghi chú');

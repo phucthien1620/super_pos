@@ -3,6 +3,8 @@ tồn = tổng sổ kho chỉ ghi thêm. Phần lồng nhau ít truy vấn (đơ
 from django.conf import settings
 from django.db import models
 
+from core.gio import gio
+
 MONEY = dict(max_digits=14, decimal_places=2)
 QTY = dict(max_digits=18, decimal_places=4)
 
@@ -22,7 +24,7 @@ class Category(models.Model):
 
 
 class Product(models.Model):
-    ST = [('ban', 'Đang bán'), ('cho', 'Chờ duyệt'), ('ngung', 'Ngừng bán'), ('luu', 'Lưu trữ'), ('tam', 'Mua ngoài (tạm)')]  # BH-4: mã hàng tạm, ẩn khỏi POS
+    ST = [('ban', 'Đang bán'), ('cho', 'Chờ duyệt'), ('ngung', 'Ngừng bán'), ('luu', 'Lưu trữ'), ('tam', 'Mua ngoài (tạm)'), ('ncc', 'Chưa bán (NCC có)')]  # HHD-1 đợt 2: NCC có, cửa hàng chưa kinh doanh (không tồn, không bán, ghi khách hỏi)  # BH-4: mã hàng tạm, ẩn khỏi POS
     id = models.CharField(primary_key=True, max_length=40)
     code = models.CharField(max_length=40, unique=True)
     name = models.CharField(max_length=160)
@@ -55,6 +57,10 @@ class Product(models.Model):
     gp = models.JSONField(default=dict, blank=True)  # giá nhóm ITM-17
     imgs = models.JSONField(default=list, blank=True)  # HH-7 [{k, v}] do catalog/pics.py ghi (lưu hồ sơ không ghi)
     ser = models.BooleanField(default=False)
+    ts = models.JSONField(default=dict, blank=True)  # TS-1 thông số kỹ thuật {khoá thuộc tính dùng chung: số | chữ, '+Nhãn': chữ (dòng ngoài mẫu)}
+    tso = models.JSONField(null=True, blank=True)  # TS-1 thứ tự dòng thông số của hàng [khoá] (jsonb không giữ thứ tự khoá); None = theo mẫu nhóm
+    qc = models.JSONField(null=True, blank=True)  # QC-1 quy cách đóng gói NCC [{q, n}] bậc nhỏ → lớn (chỉ mua hàng); None = không có
+    xe = models.JSONField(null=True, blank=True)  # BH-5: phí xe gửi NCC khi còn hạn BH {d: NCC đổi, s: NCC sửa} (khách chịu); None = theo nhóm
     cut = models.JSONField(null=True, blank=True)
     small = models.JSONField(null=True, blank=True)  # UOM-16 mốc dưới [{at, pct, g?}] riêng hàng; None = theo nhóm, [] = tắt
     pour = models.JSONField(null=True, blank=True)  # VAR-10 đong lẻ {key, size, on}; lít lon đang khui chưa lưu (bước 3b, sổ kho)
@@ -63,6 +69,7 @@ class Product(models.Model):
     sug = models.CharField(max_length=40, blank=True)  # HH-5b dịch vụ gợi ý (POS: nút ＋ Công trên dòng hàng này)
     cb = models.JSONField(null=True, blank=True)  # HH-5a combo {pack, items[{pid, vid, unit, q}]} (catalog/combo.py); None = hàng thường
     ch = models.JSONField(default=dict, blank=True)  # Hồ sơ v3: trường BỎ tick chung {tên: False} (hàng nhiều loại); thiếu = dùng chung
+    prio = models.JSONField(null=True, blank=True)  # UT-1 cờ ưu tiên bán (kín) {vs?: [khoá loại], why, until?: YYYY-MM-DD, by, at}; None = không cờ
     nopos = models.BooleanField(default=False)  # HH-6: không bán ở POS (vật tư đóng gói, hàng chỉ để gộp combo) — vẫn tồn, nhập, combo
     created = models.DateTimeField(auto_now_add=True, null=True)  # HH-6 Xếp Mới tạo
     updated = models.DateTimeField(auto_now=True)
@@ -117,7 +124,7 @@ class StockDoc(models.Model):
     kind = models.CharField(max_length=3, choices=KIND)
     why = models.CharField(max_length=200, blank=True)
     by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
-    at = models.DateTimeField(auto_now_add=True)
+    at = models.DateTimeField(default=gio, editable=False)
     batch = models.CharField(max_length=20, blank=True)  # lô nhập Excel (hoàn tác lô)
 
 
@@ -148,6 +155,10 @@ class CostLog(models.Model):
     by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
     at = models.DateTimeField(auto_now_add=True)
     src = models.CharField(max_length=40, default='Sửa tay')
+
+    def save(self, *a, **k):  # lỗi 2026-12-06: "Phiếu nhập … (rã <tên bộ dài>)" quá 40 ký tự → lỗi 500 khi nhập hàng
+        self.src = (self.src or '')[:40]
+        super().save(*a, **k)
 
 
 class PriceLog(models.Model):

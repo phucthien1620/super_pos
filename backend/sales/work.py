@@ -138,7 +138,11 @@ def rows(user, frm=None, to=None):
     tz = timezone.get_current_timezone()
     lo, hi = timezone.make_aware(datetime.combine(a, time.min), tz), timezone.make_aware(datetime.combine(b + timedelta(days=1), time.min), tz)
     nm, out = _names(), []
+    from svc.models import ScItem
     qs = (Work.objects.filter(at__gte=lo, at__lt=hi) | Work.objects.filter(who='', back=False)).select_related('inv').order_by('at', 'id')
+    # người dùng 2026-12-07 (SC gửi ngoài đã trả khách vẫn "Chưa giao thợ"): dòng không người làm của HĐ trả sửa không phải việc cần giao —
+    # người sửa đã ghi ở phiếu sửa (thợ ngoài: sổ công riêng lúc nhận về; thợ trong tiệm: theo dòng công); phí kiểm tra / BH, tiền xe, LK mua ngoài không phải công
+    qs = qs.exclude(who='', inv__no__in=ScItem.objects.exclude(inv='').values('inv'))
     for w in qs.distinct():
         o = {'id': w.id, 'no': w.inv.no if w.inv_id else w.ref, 'at': timezone.localtime(w.at).strftime('%d/%m'), 'src': w.src, 'name': w.name, 'q': num(w.q),
              'who': w.who, 'whoName': nm.get(w.who, ''), 'thu': num(w.thu), 'wty': num(w.wty), 'back': w.back}

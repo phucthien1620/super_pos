@@ -108,14 +108,14 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     for (const [a, b] of [['kiem'], ['bg', { cong: 1000, lk: [] }], ['dong', { who: '' }]]) await call('POST', `svc/sc/${g.no}/step`, { i: 0, a, ...(b ?? {}) });
     await open(g.no);
     await it(gc, '[data-go=gui]').click(); await w(400);
-    await pg.selectOption('#g-to', 'new'); await pg.fill('#g-new', 'Hãng DV6');
+    await pg.selectOption('#g-to', 'new'); await pg.fill('#g-new', 'Hãng DV6'); await pg.click('[data-c6=cg]'); /* SN-1: mặc định Gửi ngay → chọn Để sau */
     await pg.locator('[data-gt=k80]').click(); await pg.locator('[data-gp=a4]').click(); await w(100);
     ok(await noX('[data-testid=sc-det]'), `${W}: hộp Gửi đi có In khi lưu không tràn`);
     await shot('gui');
     jobs.length = 0; await pg.focus('#g-new'); await kb.press('Control+Enter'); await w(1800);
     const jt = jobs.find((j) => /^tem gửi ngoài/.test(j.title)), jp = jobs.find((j) => /phiếu gửi sửa/.test(j.title));
     ok(jt?.dev === 'k80' && jp?.dev === 'a4', `${W}: in đúng máy đã chọn: tem K80, phiếu gửi A4`);
-    jobs.length = 0; await it(gc, '[data-go=pg]').click(); await w(1000);
+    jobs.length = 0; await it(gc, '[data-testid^=it-more-]').click(); await w(200); await pg.locator('[role=menu] [data-go=pg]').click(); await w(1000); /* DV-16 D2: In lại phiếu gửi trong ⋯ */
     ok(jobs[0]?.dev === 'a4', `${W}: In lại phiếu gửi theo lựa chọn đã nhớ`);
     const g2 = await mkc(['Máy mài 2 DV6']), gc2 = `${g2.no}-1`;
     for (const [a, b] of [['kiem'], ['bg', { cong: 1000, lk: [] }], ['dong', { who: '' }]]) await call('POST', `svc/sc/${g2.no}/step`, { i: 0, a, ...(b ?? {}) });
@@ -123,9 +123,9 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     await it(gc2, '[data-go=gui]').click(); await w(400);
     ok(await pg.locator('[data-gt=k80][aria-checked=true]').count() === 1 && await pg.locator('[data-gp=a4][aria-checked=true]').count() === 1, `${W}: mở lại: máy nhớ lựa chọn`);
     await pg.locator('[data-gt="0"]').click(); await pg.locator('[data-gp="0"]').click(); await w(100);
-    await pg.selectOption('#g-to', 'new'); await pg.fill('#g-new', 'Hãng DV6');
+    await pg.selectOption('#g-to', 'new'); await pg.fill('#g-new', 'Hãng DV6'); await pg.click('[data-c6=cg]');
     jobs.length = 0; await pg.click('#g-ok'); await w(1500);
-    ok(!jobs.length && !(await it(gc2, '[data-go=pg]').count()), `${W}: chọn không in: không gửi lệnh in, tắt In lại`);
+    ok(!jobs.length && !(await it(gc2, '[data-testid^=it-more-]').count()), `${W}: chọn không in: không gửi lệnh in, tắt In lại`);
     await pg.evaluate(() => { for (const k of ['spos.sc.may', 'spos.sc.pg']) localStorage.removeItem(k); });
   } catch (e) { ok(false, `${W}: lỗi ${e.message.split('\n').slice(0, 6).join(' | ')}`); await shot('err'); }
   await ctx.close();

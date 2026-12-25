@@ -15,7 +15,7 @@ const br = await chromium.launch();
 for (const W of [1440, 390]) {
   const pg = await br.newPage({ viewport: { width: W, height: 900 } }), errs = [];
   pg.on('pageerror', (e) => errs.push(e.message)); pg.on('dialog', (d) => d.accept());
-  const kb = pg.keyboard, w = (t = 400) => pg.waitForTimeout(t), toast = async () => (await pg.locator('[role=status]').allTextContents()).join(' ');
+  const kb = pg.keyboard, w = (t = 400) => pg.waitForTimeout(t), toast = async () => (await pg.locator('[role=status], [data-testid=toast-err]').allTextContents()).join(' ');
   const card = async (a) => num(await pg.locator(`[data-testid=sq-cards] [data-acc=${a}] b`).innerText());
   const sum = async () => ({ b0: num(await pg.locator('[data-testid=sq-b0]').innerText()), i: num(await pg.locator('[data-testid=sq-in]').innerText()), o: num(await pg.locator('[data-testid=sq-out]').innerText()), b1: num(await pg.locator('[data-testid=sq-b1]').innerText()) });
   const login = async (who) => { await pg.goto(BASE + '#/so-quy'); await pg.waitForSelector('[data-testid=login]'); await w(); await pg.locator('[role=option]', { hasText: who }).click(); await kb.type('204816', { delay: 20 }); await pg.waitForSelector('[data-testid=login]', { state: 'detached' }); await w(1200); while (await pg.locator('[data-modal]').count()) { await kb.press('Escape'); await w(200); } };
@@ -46,6 +46,7 @@ for (const W of [1440, 390]) {
       s = await sum();
       ok(s.b0 + s.i - s.o === s.b1 && s.b1 === (await card('tm')) + (await card('nh')), W + ' sau phiếu chi / chuyển quỹ / đối soát: sổ vẫn cân ' + JSON.stringify(s));
       /* người dùng 2026-10-31: Nguồn — nút "Tất cả" ⇄ "Bỏ chọn tất cả" */
+      if (W < 640) { ok(!(await pg.getByTestId('sq-flts').isVisible()), W + ' bộ lọc gập sẵn, thấy sổ ngay'); await pg.click('#sq-flt'); }
       const all = pg.getByTestId('sq-all'), on = () => pg.locator('[data-testid=sq-src] [data-src][aria-pressed=true]').count();
       ok((await all.innerText()) === 'Bỏ chọn tất cả', W + ' Nguồn: đang chọn tất cả → nút "Bỏ chọn tất cả"');
       await all.click(); await w(400);

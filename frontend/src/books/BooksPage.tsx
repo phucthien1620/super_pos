@@ -2,9 +2,14 @@
    Lọc ngày: Hôm nay · Tuần · Tháng (mặc định) · Năm · Từ … đến … (ô lịch, được năm trước; đến trống = hôm nay) · chip 9 loại · tìm không dấu.
    Bảng (điện thoại: thẻ) · ↑↓ Enter mở · thanh tổng theo bộ lọc · Xuất Excel. Hộp chứng từ: chi tiết + nút theo loại (In lại · Trả hàng · Mở …).
    Máy chủ chia trang 50 dòng, kiểm quyền (nhân viên ngoài không có phiếu nhập / trả NCC / thu-chi). */
+import { vcReprint } from '../pos/VcBox';
+import { CName } from '../ui/CName';
 import { rcnDoc } from '../lib/recon';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, ArrowRight, Download, Menu, Printer, ShoppingCart, SlidersHorizontal } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Download, Menu, Printer, ShoppingCart, SlidersHorizontal, X } from 'lucide-react';
+import { customers } from '../data/mock';
+import { phonesOf } from '../lib/party';
+import { Combo } from '../ui/Combo';
 import { useEffect, useRef, useState } from 'react';
 import { api, ApiErr, MOCK } from '../lib/api';
 import { BNAME, BTYPES, bqs, collect, search, type BK, type BQ, type BRes, type BRow } from '../lib/books';
@@ -34,18 +39,18 @@ export function BooksPage() {
   const q0 = new URLSearchParams(location.hash.split('?')[1] ?? '').get('q') ?? ''; /* F1 Sổ quỹ: bấm số chứng từ → #/so-chung-tu?q=… (tìm trong năm) */
   const [dk, setDk] = useState<Dk>(q0 ? 'year' : 'month'), [df, setDf] = useState(''), [dt, setDt] = useState(''), [q, setQ] = useState(q0), [page, setPage] = useState(1);
   const [on, setOn] = useState<BK[]>(BTYPES.map((t) => t[0])), [sel, setSel] = useState(0), [open, setOpen] = useState<BRow | null>(null), [flt, setFlt] = useState(false);
-  const [drawer, setDrawer] = useState(false), [prt, setPrt] = useState<PrintDoc | null>(null);
+  const [drawer, setDrawer] = useState(false), [prt, setPrt] = useState<PrintDoc | null>(null), [mh, setMh] = useState(''), [gt, setGt] = useState(''); /* MHH-1 A3 */
   const qRef = useRef<HTMLInputElement>(null);
   usePageKeys([['/', 'Về ô tìm'], ['↑ ↓ · Enter', 'Chọn chứng từ · mở'], ['Alt+P', 'Trong hộp chứng từ: in lại']]);
   const [from, to] = range(dk, df, dt);
-  const bq: BQ = { from, to, types: on, q, page };
+  const bq: BQ = { from, to, types: on, q, page, ...(mh ? { buyer: mh } : {}), ...(gt ? { ref: gt } : {}) };
   const res = useQuery({
     queryKey: ['books', bq, mgr, MOCK && pos.hist.length, MOCK && pos.pur],
     queryFn: () => (MOCK ? Promise.resolve(search(collect({ hist: pos.hist, rets: pos.rets, docs: pos.docs, pur: pos.pur, cash: pos.cash }), bq, mgr)) : api.get<BRes>('books?' + bqs(bq))),
     placeholderData: (p) => p,
   });
   const r = res.data, rows = r?.rows ?? [];
-  useEffect(() => { setSel(0); }, [dk, df, dt, q, on.join(), page]);
+  useEffect(() => { setSel(0); }, [dk, df, dt, q, on.join(), page, mh, gt]);
   useEffect(() => { qRef.current?.focus(); }, []);
   useEffect(() => {
     const k = (e: KeyboardEvent) => { if (e.key === '/' && !(document.activeElement instanceof HTMLInputElement) && !document.querySelector('[data-modal]')) { e.preventDefault(); qRef.current?.focus(); } };
@@ -90,6 +95,14 @@ export function BooksPage() {
             className={`btn sm ${ok && on.includes(k) ? 'pri' : ''} ${ok ? '' : 'line-through'}`} onClick={() => { setOn(on.includes(k) ? on.filter((x) => x !== k) : [...on, k]); setPage(1); }}>{n}</button>; })}
           {(() => { const all = BTYPES.filter((t) => allowed(t[0])).every((t) => on.includes(t[0])); return <button className="btn ghost sm" data-testid="sc-all" onClick={() => { setOn(all ? [] : BTYPES.map((t) => t[0])); setPage(1); }}>{all ? 'Bỏ chọn tất cả' : 'Tất cả'}</button>; })()}
         </div>
+        <div className={`flex flex-wrap items-center gap-1 ${flt || mh || gt ? '' : 'max-sm:hidden'}`} data-testid="sc-who">
+          <span className="text-[12px] text-muted w-12 flex-none">Người</span>
+          {([['mh', 'Người mua hộ', mh, setMh], ['gt', 'Người giới thiệu', gt, setGt]] as const).map(([id, n, v, set]) => <span key={id} className="inline-flex items-center gap-0.5 min-w-0 max-w-full">
+            <Combo id={'sc-' + id} label={n} ph={n + ': gõ tên / SĐT'} wrap="block w-56 max-w-[calc(100vw-6.5rem)]" className="!h-8 w-full" value={v} onPick={(x) => { set(x); setPage(1); }}
+              items={() => customers.filter((c) => c.id !== 'walk').map((c) => ({ v: c.id, t: c.name, s: phonesOf(c).map((p) => p.n).join(' · ') }))} />
+            {v && <button className="btn ghost ib sm flex-none" aria-label={'Bỏ lọc ' + n.toLowerCase()} onClick={() => { set(''); setPage(1); document.getElementById('sc-' + id)?.focus(); }}><X /></button>}</span>)}
+          {(mh || gt) && <span className="text-[11.5px] text-muted">chỉ HĐ bán + phiếu trả</span>}
+        </div>
       </div>
 
       <main className="flex-1 min-h-0 overflow-auto" aria-label="Chứng từ">
@@ -102,7 +115,8 @@ export function BooksPage() {
               <td className="py-1.5 px-2 max-sm:p-0 max-sm:text-[11.5px] max-sm:text-muted whitespace-nowrap c-d">{dmy(x.d)}{x.tm && ' ' + x.tm}</td>
               <td className="py-1.5 px-2 max-sm:p-0 max-sm:col-start-1 font-semibold">{x.no}{x.sub && <span className="block text-[11px] text-muted font-normal">{x.sub}</span>}</td>
               <td className="py-1.5 px-2 max-sm:hidden">{BNAME[x.k]}</td>
-              <td className="py-1.5 px-2 max-sm:p-0 max-sm:col-start-1">{x.who}<span className="sm:hidden text-muted"> · {BNAME[x.k]}</span></td>
+              <td className="py-1.5 px-2 max-sm:p-0 max-sm:col-start-1 [overflow-wrap:anywhere]"><CName name={x.who} nick={x.nk ?? ''} cid={x.cid} /><span className="sm:hidden text-muted"> · {BNAME[x.k]}</span>
+                {(x.mh || x.gt) && <span className="flex flex-wrap gap-1 mt-0.5" data-testid="sc-roles">{x.mh && <span className="tag !whitespace-normal !h-auto">Mua hộ: {x.mh}</span>}{x.gt && <span className="tag !whitespace-normal !h-auto">Giới thiệu: {x.gt}</span>}</span>}</td>
               <td className="py-1.5 px-2 max-sm:p-0 text-right num font-semibold max-sm:col-start-2 max-sm:row-start-1 max-sm:row-span-2 max-sm:self-center">{x.amt == null ? '—' : fmt(x.amt)}</td>
               <td className="py-1.5 px-2 max-sm:p-0 max-sm:col-start-2 max-sm:text-[11.5px] max-sm:text-right">{x.st}</td>
               <td className="py-1.5 px-2 max-sm:hidden">{x.by}</td>
@@ -143,6 +157,7 @@ function DocBox({ x, onClose, onPrint }: { x: BRow; onClose: () => void; onPrint
         const kind = x.ncc ? 'ncc' : 'kh', st = await pos.rcnGet(kind, x.pid), c = st.list.find((y) => y.no === x.no);
         if (c) { onPrint(rcnDoc({ kind, name: x.who, rows: st.rows, last: null }, c.from, c.to, c)); return; }
       }
+      if (x.k === 'pmh') { await vcReprint(x.no, pos.toast); return; }
       if (x.k === 'ban' || x.k === 'tra') { go('#/?hd=' + encodeURIComponent(x.k === 'ban' ? x.no : x.ref ?? '')); return; }
       if (x.k === 'bg' || x.k === 'dd' || x.k === 'gh') { go('#/bao-gia?sel=' + encodeURIComponent(x.ref ?? x.no)); return; }
       pos.toast('Chứng từ này in ở màn của nó (' + BNAME[x.k] + ')');
@@ -154,6 +169,7 @@ function DocBox({ x, onClose, onPrint }: { x: BRow; onClose: () => void; onPrint
       footer={<><button className="btn mr-auto" onClick={onClose}>Đóng</button>
         <button className="btn" data-k="p" onClick={() => void reprint()}><Printer />In lại</button>
         {x.k === 'ban' && <button className="btn" onClick={() => go('#/?hd=' + encodeURIComponent(x.no))}>↩ Trả hàng</button>}
+        {x.k === 'pmh' && x.ref && <button className="btn" onClick={() => go('#/?hd=' + encodeURIComponent(x.ref!))}>Mở HĐ phát</button>}
         {(x.k === 'bg' || x.k === 'dd' || x.k === 'gh') && <button className="btn pri" onClick={() => go('#/bao-gia?sel=' + encodeURIComponent(x.ref ?? x.no))}>Mở {x.k === 'bg' ? 'báo giá' : 'đơn đặt'}</button>}
         {(x.k === 'pn' || x.k === 'tn') && <button className="btn pri" onClick={() => go('#/mua-hang?no=' + encodeURIComponent(x.no))}>Mở ở Mua hàng</button>}
         {x.k === 'kho' && /^GH-\d+$/.test(x.no) && pos.role === 'chu' && <button className="btn" id="gh-undo" onClick={() => setPin(true)}>Hoàn tác gộp</button>}</>}>

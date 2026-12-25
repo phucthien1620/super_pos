@@ -1,8 +1,9 @@
-/* HH-8 (DUYỆT WIREFRAME HH-8, "đồng ý HH-8C1…C6", 2026-11-09): hồ sơ hàng chia lại hai cột.
+/* ĐÃ THAY bằng hhm-real (HHM-1 2026-11-24: hộp một cột 6 khung, bỏ hai cột / thẻ Giá · kho) — không còn trong real.sh.
+   HH-8 (DUYỆT WIREFRAME HH-8, "đồng ý HH-8C1…C6", 2026-11-09): hồ sơ hàng chia lại hai cột.
    Trái = thông tin hàng (ảnh một hàng, cặp ô thẳng đáy, nhãn một dòng) · phải thêm Bán lẻ + Đi kèm (lưu ngay) · bỏ ô "Hàng có nhiều loại" (Alt+A / + Thêm loại, nút Bỏ nhiều loại).
    Điện thoại: Bán lẻ, Đi kèm cuối tab Giá · kho. Chạy qua e2e/real.sh */
 import { chromium } from 'playwright';
-import { asUser, BASE } from './seed.mjs';
+import { asUser, BASE, edPg } from './seed.mjs';
 
 let fail = 0;
 const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fail++; };
@@ -13,7 +14,7 @@ await call('POST', 'catalog/products', P({ id: A, code: 'H8A' + T, name: 'Dao th
 await call('POST', 'catalog/products', P({ id: B, code: 'H8B' + T, name: BN, base: 5000, costFix: 2000 }));
 const br = await chromium.launch(), errs = [];
 for (const [W, H] of [[1440, 900], [390, 844]]) {
-  const ph = W < 760, pg = await br.newPage({ viewport: { width: W, height: H } }), kb = pg.keyboard, w = (t = 400) => pg.waitForTimeout(t);
+  const ph = W < 760, pg = await edPg(br, { viewport: { width: W, height: H } }), kb = pg.keyboard, w = (t = 400) => pg.waitForTimeout(t);
   pg.on('pageerror', (e) => errs.push(e.message));
   const noX = () => pg.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1 && [...document.querySelectorAll('[data-testid=c-left], [data-testid=c-right]')].every((e) => e.scrollWidth <= e.clientWidth + 1));
   const bot = (s) => pg.evaluate((x) => Math.round(document.querySelector(x).getBoundingClientRect().bottom), s);
@@ -35,7 +36,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     }
     ok(await noX(), `${W}: hồ sơ không tràn`);
     /* Đi kèm: ô tìm ở đầu, ↓ Enter / Enter thêm, lưu ngay */
-    if (ph) { await pg.click('#tab-loai'); await w(); }
+    if (ph) { if (await pg.locator('#tab-loai').count()) await pg.click('#tab-loai'); /* HHM-1: bỏ thẻ Hàng / Giá · kho */ await w(); }
     ok(await pg.evaluate(() => { const k = document.querySelector('[data-testid=kem]'); return k.firstElementChild.contains(document.getElementById('lk-q')); }), `${W}: ô tìm Đi kèm ở đầu mục`);
     await pg.fill('#lk-q', BN); await w(); await kb.press('Enter'); await w(1500);
     const lk = (await call('GET', 'catalog')).links.filter((x) => (x.a === A && x.b === B) || (x.a === B && x.b === A));

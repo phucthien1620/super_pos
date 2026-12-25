@@ -16,7 +16,7 @@ export function PinSetModal({ pid, onClose }: { pid: string; onClose: () => void
     onClose(); pos.toast(list.length ? `Đã ghim ${p.name} vào: ${list.join(', ')}` : `Đã bỏ ghim ${p.name}`);
   };
   return (
-    <Modal size="sm" title={'Ghim ' + p.name} onClose={onClose}
+    <Modal ce fit sheet size="sm" title={'Ghim ' + p.name} onClose={onClose}
       footer={<><button className="btn" onClick={onClose}>Huỷ</button><button className="btn pri xl" data-testid="pin-ok" onClick={save}>LƯU GHIM</button></>}>
       <div className="flex flex-col" data-testid="pin-list">
         {pinned.map((s) => (

@@ -7,10 +7,12 @@ import re
 
 from core.errors import ApiError
 
+from . import memo
+
 from .models import Barcode, Product, Setting
 
 CODES = {'noPre': 'HH', 'barPre': '20', 'seq': 0}  # GH-PUB: mặc định 20 (dải mã nội bộ cửa hàng 20–29); tiệm đã cài giữ giá trị đã lưu
-SRC = ('hang', 'auto')  # thứ tự hiện: mã hãng, tự sinh
+SRC = ('hang', 'cu', 'auto')  # thứ tự hiện: mã hãng, mã cũ (MV: mã phần mềm cũ, quét / tìm ra, không in tem), tự sinh
 
 
 def ean(s12):
@@ -25,17 +27,27 @@ def auto_bar(pre, no, vno=0):
 
 
 def cfg():
+    m = memo.get()
+    if m and 'codes' in m:  # IMP-P1: đang nhập, số cuối chưa ghi xuống
+        return {**CODES, **m['codes'][1]}
     s = Setting.objects.filter(key='codes').first()
     return {**CODES, **(s.value if s else {})}
 
 
 def _next_no():
-    s, _ = Setting.objects.select_for_update().get_or_create(key='codes', defaults={'value': dict(CODES)})
-    v = {**CODES, **s.value}
+    m = memo.get()
+    if m is not None and 'codes' in m:  # IMP-P1: đang nhập Excel → tăng trong bộ nhớ (dòng Setting đã khoá), memo.flush() ghi một lần cuối lô
+        s, v = m['codes']
+    else:
+        s, _ = Setting.objects.select_for_update().get_or_create(key='codes', defaults={'value': dict(CODES)})
+        v = {**CODES, **s.value}
     v['seq'] += 1
-    s.value = v
-    s.save(update_fields=['value'])
-    return v['noPre'] + str(v['seq']).zfill(5), v
+    if m is not None:
+        m['codes'] = (s, v)
+    else:
+        s.value = v
+        s.save(update_fields=['value'])
+    return v['noPre'] + str(v['seq']).zfill(5), dict(v)
 
 
 def issue(p: Product, fresh=False):
@@ -90,7 +102,7 @@ def save(p: Product, lst, head, fresh=False):
     cur = {} if fresh else {b.code: b for b in p.bars.exclude(src='auto')}
     units = lambda k: {u['n'] for u in p.units} | {x.get('n') for x in (vs[k].ov.get('us') or [] if k else [])}  # noqa: E731 · đơn vị riêng của loại (Lát V)
     if lst is None:
-        want = {c: (b.variant, b.unit, 'hang') for c, b in cur.items()}
+        want = {c: (b.variant, b.unit, b.src) for c, b in cur.items()}
     else:
         if not isinstance(lst, list):
             raise ApiError('invalid', 'Danh sách mã vạch sai dạng', {'field': 'barcode'})
@@ -106,7 +118,7 @@ def save(p: Product, lst, head, fresh=False):
             if c in want:
                 raise ApiError('duplicate', f'Mã vạch {c} nhập hai lần', {'field': 'barcode'})
             u = str(b.get('u') or '')
-            want[c] = (vs.get(k), u if u in units(k) else p.units[0]['n'], 'hang')
+            want[c] = (vs.get(k), u if u in units(k) else p.units[0]['n'], 'cu' if b.get('src') == 'cu' else 'hang')
     head = str(head or '').strip()
     if head and head != was and head not in want and (fresh or not p.bars.filter(code=head, src='auto').exists()):
         want[head] = (None, p.units[0]['n'], 'hang')

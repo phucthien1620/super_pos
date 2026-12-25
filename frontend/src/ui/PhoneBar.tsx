@@ -15,9 +15,9 @@ export function PhoneBar({ search, tags, onClear, n, unit, filters, tools, info,
   return <>
     <div className="flex items-center gap-1.5 mb-1.5">
       {search}
-      <button className="btn sm whitespace-nowrap" id="b-lo" data-k="l" aria-haspopup="dialog" aria-label={'Lọc' + (tags.length ? ', đang bật ' + tags.length : '') + ' (Alt+L)'} onClick={() => setDlg('lo')}>
+      <button className="btn sm whitespace-nowrap flex-none" id="b-lo" data-k="l" aria-haspopup="dialog" aria-label={'Lọc' + (tags.length ? ', đang bật ' + tags.length : '') + ' (Alt+L)'} onClick={() => setDlg('lo')}>
         Lọc{tags.length > 0 && <span className="ml-1 inline-grid place-items-center min-w-[18px] h-[18px] px-1 rounded-full bg-primary text-primary-fg text-[11px]" data-testid="lo-n">{tags.length}</span>}</button>
-      {tools && <button className="btn sm" id="b-tools" aria-haspopup="dialog" aria-label="Công cụ khác" onClick={() => setDlg('more')}>⋯</button>}
+      {tools && <button className="btn sm flex-none" id="b-tools" aria-haspopup="dialog" aria-label="Công cụ khác" onClick={() => setDlg('more')}>⋯</button>}
     </div>
     {tags.length > 0 && <div className="flex items-center gap-1 mb-1 overflow-x-auto whitespace-nowrap [scrollbar-width:none]" data-testid="lo-tags" aria-label="Lọc đang bật">
       {tags.map(([k, t, rm]) => <span key={k} className="tag inline-flex items-center !pr-0 flex-none">{t}

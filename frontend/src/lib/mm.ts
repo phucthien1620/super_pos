@@ -34,6 +34,7 @@ const subs = new Set<() => void>();
 const emit = () => subs.forEach((f) => f());
 export const useMm = () => useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f); }, () => S);
 export const mmNow = () => S;
+export const onMm = (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; }; /* OFF-1 */
 
 /* bill đang thu tiền trên máy này (máy khác không nhận được) · bill máy cũ đã xoá sau khi bị nhận (báo máy chủ ở lần hỏi kế) */
 export const mm = { paying: null as number | null, ack: [] as number[] };

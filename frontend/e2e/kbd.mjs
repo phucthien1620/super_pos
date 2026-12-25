@@ -25,7 +25,8 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
   /* vai trò mặc định Chủ */
   await pg.click('button[aria-label="Mở menu chức năng"]'); await w(250);
   ok((await pg.locator('aside[aria-label="Menu chức năng"] select').first().inputValue()) === 'chu', 'POS mở lên ở vai trò Chủ');
-  await pg.selectOption('#set-drf', '60'); await w();
+  await kb.press('Escape'); await w(250); await pg.evaluate(() => { location.hash = '#/cai-dat?m=drf'; }); await w(800); /* MNU-1: hạn nháp ở Cài đặt cửa hàng */
+  await pg.selectOption('#set-drf', '60'); await w(); await pg.evaluate(() => { location.hash = '#/'; }); await w(1000);
   ok((await pg.evaluate(() => JSON.parse(localStorage.getItem('spos.draftcfg.v1')).days)) === 60, 'DRF-07: chọn hạn lưu nháp 60 ngày');
   await kb.press('Escape'); await w(250);
 

@@ -29,16 +29,18 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     await pg.locator('[role=option]', { hasText: 'Chủ' }).click(); await kb.type('204816', { delay: 20 });
     await pg.waitForSelector('[data-testid=login]', { state: 'detached' }); await w(1500); await esc();
     await pg.evaluate(() => { location.hash = '#/bao-cao'; }); await w(1800);
-    const chips = await pg.locator('[data-testid=rp-by] button').allInnerTexts();
+    const chips = W < 640 ? await pg.locator('#rp-bys option').allInnerTexts() : await pg.locator('[data-testid=rp-by] button').allInnerTexts(); /* R3: điện thoại = ô chọn */
     ok(chips.indexOf('Thương hiệu') === chips.indexOf('Nhóm hàng') + 1, `${W}: Chia theo có "Thương hiệu" sau "Nhóm hàng"`);
-    await pg.locator('[data-testid=rp-by] [data-v=th]').click(); await w(1200);
+    if (W < 640) await pg.selectOption('#rp-bys', 'th'); else await pg.locator('[data-testid=rp-by] [data-v=th]').click();
+    await w(1200);
     const ks = await pg.locator('[data-testid=rp-tb] tr[data-row]').evaluateAll((xs) => xs.map((x) => x.dataset.row));
     ok(row && ks.includes(BR) && /Doanh thu/.test(await txt('[data-testid=rp-tb] thead')) && /Thương hiệu/.test(await txt('[data-testid=rp-tb] thead')), `${W}: bảng theo thương hiệu, có dòng ${BR}`);
     ok(!ks.includes('Chưa có thương hiệu') || ks.at(-1) === 'Chưa có thương hiệu', `${W}: "Chưa có thương hiệu" ở cuối`);
     ok((await txt(`[data-testid=rp-tb] tr[data-row="${BR}"]`)).includes(f(row.dt)) && (await txt(`[data-testid=rp-tb] tr[data-row="${BR}"]`)).includes(f(row.lai)), `${W}: dòng ${BR} = máy chủ: ${f(row?.dt)} · lãi ${f(row?.lai)}`);
     ok(/Cộng/.test(await txt('[data-testid=rp-sum]')) && (await txt('[data-testid=rp-sum]')).includes(f(sv.cards.dt)), `${W}: dòng Cộng = thẻ ${f(sv.cards.dt)}`);
     ok(await noX(), `${W}: không tràn (bảng cuộn trong khung)`);
-    await pg.locator(`[data-testid=rp-tb] tr[data-row="${BR}"]`).focus(); await kb.press('Enter'); await w(1500);
+    await pg.locator(`[data-testid=rp-tb] tr[data-row="${BR}"]`).focus(); await kb.press('Enter'); await w(1500); /* R3: Enter → Chi tiết, nút sang Bán chạy / chậm */
+    await pg.getByTestId('det-br').click(); await w(1500);
     ok(await pg.locator('[data-tab=hang][aria-selected=true]').count() === 1 && await pg.inputValue('#rp-br') === BR, `${W}: Enter dòng → tab Bán chạy / chậm, lọc ${BR}`);
     const top = await pg.locator('[data-testid=rp-top] tr[data-top]').evaluateAll((xs) => xs.map((x) => x.dataset.top));
     ok(top.length === 1 && top[0] === A, `${W}: bán chạy chỉ hàng của ${BR}`);
@@ -48,7 +50,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     await pg.selectOption('#rp-cat', 'Sơn').catch(() => {}); await w(1000);
     ok(!(await pg.locator('[data-testid=rp-top] tr[data-top]').count()) && await pg.locator('[data-testid=rp-slow] [data-slow]').count() === 1, `${W}: lọc kết hợp Nhóm Sơn + ${BR}: bán chạy trống, bán chậm còn hàng Sơn`);
     const [dl] = await Promise.all([pg.waitForEvent('download'), pg.getByTestId('rp-xls').click()]);
-    ok(/bao-cao-items/.test(dl.suggestedFilename()) && /Đã xuất/.test(await txt('[role=status]')), `${W}: Xuất Excel theo bảng đang lọc`);
+    ok(/bao-cao-items/.test(dl.suggestedFilename()) && /Đã xuất/.test(await txt('[role=status], [data-testid=toast-err]')), `${W}: Xuất Excel theo bảng đang lọc`);
     await pg.selectOption('#rp-cat', ''); await pg.selectOption('#rp-br', ''); await w(800);
     ok(await noX(), `${W}: tab Hàng không tràn`);
     /* Mua hàng */

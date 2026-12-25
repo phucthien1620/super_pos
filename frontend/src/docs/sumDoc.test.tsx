@@ -10,17 +10,17 @@ const heads = (d: Doc, size: 'A5' | 'A4') => [...renderToStaticMarkup(<>{sumDoc(
 
 describe('In tổng hợp đơn đặt (BH-3)', () => {
   it('ít đợt: mỗi đợt một cột', () => {
-    expect(heads(many(3), 'A5').filter((h) => h.startsWith('Đợt'))).toHaveLength(3);
+    expect(heads(many(3), 'A5').filter((h) => h.startsWith('Lần'))).toHaveLength(3);
   });
   it('A5 6 đợt: gộp 3 đợt cũ thành "Các đợt trước", hiện 3 đợt gần nhất (tổng 4 cột đợt)', () => {
     const h = heads(many(6), 'A5');
-    expect(h.some((x) => x.startsWith('Các đợt trước'))).toBe(true);
-    expect(h.filter((x) => x.startsWith('Đợt')).map((x) => x.split(' ')[1])).toEqual(['4', '5', '6']);
+    expect(h.some((x) => x.startsWith('Các lần trước'))).toBe(true);
+    expect(h.filter((x) => x.startsWith('Lần')).map((x) => x.split(' ')[1])).toEqual(['4', '5', '6']);
   });
   it('A4 6 đợt: đủ chỗ, không gộp', () => {
     const h = heads(many(6), 'A4');
-    expect(h.some((x) => x.startsWith('Các đợt trước'))).toBe(false);
-    expect(h.filter((x) => x.startsWith('Đợt'))).toHaveLength(6);
+    expect(h.some((x) => x.startsWith('Các lần trước'))).toBe(false);
+    expect(h.filter((x) => x.startsWith('Lần'))).toHaveLength(6);
   });
   it('còn phải thu / cọc dư / hoàn khách', () => {
     const t = sumDoc(many(1)).totals!.at(-1)!;

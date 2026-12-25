@@ -5,24 +5,25 @@ V3: huỷ / chốt thiếu còn cọc: hoàn cọc hoặc chuyển thành tiền
 V4: giữ hàng không trừ tồn: "giữ chỗ" = phần chưa giao của đơn đang mở có giữ hàng; thiếu tồn → tự vào Cần mua.
 ponytail: phiếu lưu nguyên khối JSON (vài nghìn phiếu); tách bảng dòng khi cần báo cáo theo dòng phiếu."""
 import copy
+from collections import Counter
 from datetime import timedelta
 from decimal import Decimal
 
 from django.db import IntegrityError, transaction
-from django.db.models import Sum
+from django.db.models import Q, Sum
 from django.utils import timezone
 
 from catalog import combo
 from catalog.models import Product
-from catalog.services import KHAC, cat_tree, dec, num, stock_map, to_front, unit_need, unit_of
+from catalog.services import GO, KHAC, cat_tree, dec, num, setting, stock_map, to_front, unit_need, unit_of
 from core.auth import floor_ok, lv_key, use_appr
 from core.errors import ApiError
 from cash.services import acc_of
 from cash.services import post as cash
 from core.models import audit, next_no
 from purchase.services import board, put_board
-from sales.models import Customer, CustMove
-from sales.services import Z, _floor, r0
+from sales.models import Customer, CustMove, Invoice
+from sales.services import Z, _floor, r0, tam_cid
 
 from .models import Dep, Doc
 
@@ -56,7 +57,12 @@ def dep_left(doc):
 def front(doc):
     d = _shift(doc.data, -_today())
     deps = list(doc.deps.all())
-    d.update(no=doc.no, kind=doc.kind, cid=doc.customer_id, staff=d.get('staff') or doc.by.name)
+    d.update(no=doc.no, kind=doc.kind, cid=doc.customer_id or '', staff=d.get('staff') or doc.by.name,
+             mk=timezone.localtime(doc.at).isoformat(timespec='minutes'))  # BDH-1 C3: giờ lập (việc "Chưa gửi" sau 2 giờ)
+    if d.get('tel'):  # BGL-3 (người dùng 2026-12-20): phiếu hiện đủ tên + SĐT khách mua nhanh (trước chỉ 3 số cuối)
+        t = d['tel']
+        d['tel'] = {'ph': t.get('ph') or '', 'name': t.get('name') or '', 'p3': (t.get('ph') or '')[-3:], 'note': t.get('note') or '', 'at': t.get('at') or ''}
+    d.pop('tph', None)
     if doc.kind == 'order':
         d['dep'] = num(sum((x.amt for x in deps if x.kind == 'thu'), Z))
         d['depUsed'] = num(-sum((x.amt for x in deps if x.kind != 'thu'), Z))
@@ -66,10 +72,82 @@ def front(doc):
     return d
 
 
+AUTO_WHY = 'Hết hạn, khách không báo lại'
+
+
+def expire():
+    """BDH-1 C3: báo giá hết hạn quá số ngày nhãn mờ (Cài đặt › Báo giá, mặc định 3) tự đóng "Không chốt"; BG ĐT không khách hết hạn là đóng.
+    Chạy khi tải danh sách phiếu (ponytail: không cần lịch chạy nền; máy quầy tải lại mỗi vài giây)."""
+    t, off = _today(), int((setting('shop').get('bg') or {}).get('off', 3))
+    late = lambda x: x.data.get('expOff') is not None and t - x.data['expOff'] > (0 if not x.customer_id else off)  # noqa: E731
+    for pk in [x.pk for x in Doc.objects.filter(kind='quote', data__status__in=list(OPEN)).only('pk', 'customer', 'data') if late(x)]:
+        doc = Doc.objects.select_for_update().get(pk=pk)  # khoá từng phiếu cần đóng (máy quầy tải danh sách vài giây một lần)
+        if doc.data.get('status') not in OPEN or not late(doc):
+            continue
+        d, e = doc.data, doc.data['expOff']
+        d.update(status='Không chốt', closedOff=t, why=AUTO_WHY)
+        d.setdefault('follow', []).append({'off': t, 't': f'Máy tự đóng: hết hạn quá {t - e} ngày', 'by': 'Máy'})
+        doc.save(update_fields=['data'])
+
+
+@transaction.atomic
 def docs(days=400):
+    expire()
     since = timezone.now() - timedelta(days=days)
-    qs = Doc.objects.select_related('by').prefetch_related('deps').order_by('at')
-    return [front(x) for x in qs if x.at >= since or x.data.get('status') in OPEN]
+    qs = list(Doc.objects.select_related('by').prefetch_related('deps').order_by('at'))
+    n, nb = Counter(), Counter()  # BGL-2 W4: số lần số gọi đến xin báo giá / có mua (hộp hỏi khi khách đến)
+    for x in qs:
+        if x.kind == 'quote' and (ph := _tph(x.data)):
+            n[ph] += 1
+            nb[ph] += x.data.get('status') in BOUGHT
+    out = []
+    for x in qs:
+        if x.at >= since or x.data.get('status') in OPEN:
+            f, ph = front(x), _tph(x.data)
+            if f.get('tel') and ph and n[ph] > 1:
+                f['tel'].update(n=n[ph], nb=nb[ph])
+            out.append(f)
+    return out
+
+
+BOUGHT = ('Chốt toàn phần', 'Chốt một phần')
+
+
+def _tph(d):
+    return (d.get('tel') or {}).get('ph') or d.get('tph') or ''
+
+
+@transaction.atomic
+def tel_hist(ph):
+    """BGL-2: lịch sử báo giá ĐT của đúng số nhân viên gõ (≥ 8 chữ số): đếm mua / không mua / đang chờ + 20 lần gần nhất.
+    BGL-4 ("duyệt BGL-4 code thẳng" 2026-12-20): thêm hoá đơn khách mua nhanh ghi đúng số này (hd) + tên ghi lần gần nhất (name).
+    So 9 số cuối (0… = +84…), số lưu có dấu cách / chấm vẫn khớp. Không giá vốn."""
+    dg = ''.join(ch for ch in str(ph or '') if ch.isdigit())[:15]
+    if len(dg) < 8:
+        raise ApiError('invalid', 'Số điện thoại cần ít nhất 8 chữ số', {'field': 'ph'})
+    expire()
+    t = _today()
+    k = dg[-9:]
+    ds = list(Doc.objects.filter((Q(data__tel__ph__endswith=k) | Q(data__tph__endswith=k)) if len(k) == 9 else (Q(data__tel__ph=dg) | Q(data__tph=dg)), kind='quote').select_related('by').order_by('-at'))
+    st = [x.data.get('status') for x in ds]
+    rows, top = [], ds[:20]
+    pn = dict(Product.objects.filter(pk__in={ln['pid'] for x in top for ln in x.data.get('lines', [])}).values_list('pk', 'name'))
+    for x in top:
+        d = x.data
+        nm = [pn.get(ln['pid'], '?') + (' ' + ln['vid'] if ln.get('vid') else '') for ln in d.get('lines', [])] + [str(y.get('name') or '') for y in d.get('free', [])]
+        rows.append({'no': x.no, 'off': d.get('madeOff', t) - t, 'items': ', '.join(nm[:2]) + (f' +{len(nm) - 2} món' if len(nm) > 2 else ''),
+                     'total': num(total(d)), 'staff': d.get('staff') or x.by.name, 'st': d.get('status'), 'bill': d.get('bill') or ''})
+    # ponytail: quét walk của mọi HĐ khách mua nhanh (chưa chỉ mục); chậm thì thêm cột 9 số cuối có index
+    iv = Invoice.objects.filter(customer=None, walk__phone__regex='[^0-9]*'.join(k) + '[^0-9]*$').order_by('-at') if len(k) == 9 else Invoice.objects.none()
+    hd = []
+    for v in iv.select_related('by').prefetch_related('lines__product', 'returns')[:20]:
+        nm = [ln.product.name for ln in v.lines.all()]
+        hd.append({'no': v.no, 'off': timezone.localtime(v.at).toordinal() - t, 'items': ', '.join(nm[:2]) + (f' +{len(nm) - 2} món' if len(nm) > 2 else ''),
+                   'total': num(v.total), 'staff': v.by.name, 'ret': bool(v.returns.all())})
+    ten = [(x.at, (x.data.get('tel') or {}).get('name')) for x in top] + [(v.at, (v.walk or {}).get('name')) for v in iv[:20]]
+    name = next((str(n).strip() for _, n in sorted(ten, key=lambda z: z[0], reverse=True) if n and str(n).strip()), '')
+    return {'name': name, 'hd': {'n': iv.count(), 'rows': hd}, 'n': len(ds), 'b': sum(s in BOUGHT for s in st), 'w': sum(s in OPEN for s in st),
+            'x': sum(s not in BOUGHT and s not in OPEN for s in st), 'rows': rows}
 
 
 # ---------- tính ----------
@@ -109,6 +187,8 @@ def _nm(ln):
 
 
 def _f(p, unit, key=None):
+    if p.id == GO:  # hàng gõ tay: đơn vị gõ tự do, không quy đổi
+        return Decimal(1)
     return unit_need(p, key or None, unit)  # Lát V: hệ số theo loại
 
 
@@ -135,7 +215,7 @@ def _virt(pid):
 
 def _avail(ln, skip):
     sm, big = stock_map(), Decimal(10 ** 9)  # HH-5b dịch vụ: không giới hạn
-    if Product.objects.filter(pk=ln['pid'], svc=True).exists():
+    if ln['pid'] == GO or Product.objects.filter(pk=ln['pid'], svc=True).exists():  # hàng gõ tay: không kho
         return big
     if _virt(ln['pid']):  # HH-5a: số bộ ghép được từ thành phần còn trống (đơn vị nhỏ nhất của combo)
         ks = combo.kids(Product.objects.get(pk=ln['pid']))
@@ -157,7 +237,7 @@ def _need(d, no, user):
             flat.append(ln)
     for ln in flat:
         p = Product.objects.get(pk=ln['pid'])
-        if p.st == 'tam':  # BH-4: mã hàng tạm đi Chạy hàng (mua ngoài), không vào Cần mua NCC
+        if p.st == 'tam' or p.id == GO:  # BH-4 · hàng gõ tay không kho, không vào Cần mua: mã hàng tạm đi Chạy hàng (mua ngoài), không vào Cần mua NCC
             continue
         short = remain(ln) * _f(p, ln['unit'], ln.get('vid')) - max(Z, _avail(ln, no))
         if short <= 0:
@@ -176,7 +256,7 @@ def _need(d, no, user):
 def _line(i, x, keep_ok=None):
     """Dòng hàng của phiếu: hàng / loại / đơn vị có thật, SL > 0, giá > 0. Trả (dòng, dưới sàn?)."""
     p = Product.objects.filter(pk=x.get('pid')).prefetch_related('vars').first()
-    if not p or p.st == 'luu':
+    if not p or (p.st == 'luu' and p.id != GO):  # hàng gõ tay: món hệ thống ẩn (lưu trữ) nhưng bán / báo giá được
         raise ApiError('invalid', 'Hàng không có hoặc đã lưu trữ', {'row': i, 'field': 'pid'})
     vid = x.get('vid') or None
     var = None
@@ -184,7 +264,12 @@ def _line(i, x, keep_ok=None):
         var = next((v for v in p.vars.all() if v.key == vid), None)
         if not var:
             raise ApiError('invalid', f'{p.name}: không có loại "{vid}"', {'row': i, 'field': 'vid'})
-    unit_need(p, vid, x.get('unit'), i)  # Lát V: loại không dùng đơn vị này → chặn
+    if p.id == GO:
+        if not str(x.get('unit') or '').strip():
+            raise ApiError('invalid', 'Hàng gõ tay: thiếu đơn vị', {'row': i, 'field': 'unit'})
+        x = {**x, 'unit': str(x['unit']).strip()[:20]}
+    else:
+        unit_need(p, vid, x.get('unit'), i)  # Lát V: loại không dùng đơn vị này → chặn
     qty, price = dec(x.get('qty'), 'qty', i), dec(x.get('price'), 'price', i)
     if qty <= 0 or price <= 0:
         raise ApiError('invalid', f'{p.name}: số lượng và giá phải lớn hơn 0', {'row': i, 'field': 'price'})
@@ -193,6 +278,8 @@ def _line(i, x, keep_ok=None):
         ln['as'] = str(x['as']).strip()[:40]
         if x.get('mp'):
             ln['mp'] = True
+    if p.id == GO and str(x.get('note') or '').strip():  # hàng gõ tay: tên gõ (người dùng 2026-11-20: sang báo giá / đơn đặt mất tên)
+        ln['note'] = str(x['note']).strip()[:200]
     if x.get('pk'):  # POS-5: dòng đã bấm áp giá gói (chuyển báo giá → đơn → bill giữ)
         ln['pk'] = True
     low = price / _f(p, x['unit'], vid) < _floor(p, var) - Decimal('0.5')
@@ -384,8 +471,9 @@ def create(b, user, request):
     if old:
         return {'doc': front(old)}
     kind = 'order' if b.get('kind') == 'order' else 'quote'
-    c = Customer.objects.filter(pk=b.get('cid'), arch=False).first()
-    if not c:
+    tel = b.get('tel') if kind == 'quote' and isinstance(b.get('tel'), dict) else None  # BGL-1 báo giá qua điện thoại
+    c = Customer.objects.filter(pk=tam_cid(b.get('cid')), arch=False).first() if b.get('cid') else None
+    if not c and tel is None:
         raise ApiError('invalid', 'Chọn khách (khách mua nhanh: tạo khách mới bằng tên + SĐT)', {'field': 'cid'})
     t = _today()
     q = _get(b['from'], 'quote') if kind == 'order' and b.get('from') else None
@@ -398,9 +486,17 @@ def create(b, user, request):
         free = _free(b.get('free'))
         if not lines and not free:
             raise ApiError('invalid', 'Báo giá chưa có hàng')
-        days = min(90, max(1, int(b.get('days') or VALID_DAYS)))
+        days = min(90, max(0 if tel is not None and not c else 1, int(b['days'] if b.get('days') is not None else VALID_DAYS)))
         d.update(lines=[{**x, 'cq': None} for x in lines], free=[{**_nobuy(x), 'cq': None} for x in free], expOff=t + days, status='Chưa gửi', follow=[])
         d['versions'] = [{'v': 1, 'off': t, 'total': num(total(d)), 'note': 'Bản đầu'}]
+        if tel is not None:  # báo bằng lời = đã gửi khách; không khách thì ghi số gọi đến (chỉ số) + ghi chú nhận ra khách
+            d['status'] = 'Đã gửi'
+            d['follow'].append({'off': t, 't': 'Báo giá qua điện thoại', 'by': user.name})
+            ph = ''.join(ch for ch in str(tel.get('ph') or '') if ch.isdigit())[:15]
+            if not c:
+                d['tel'] = {'ph': ph, 'name': str(tel.get('name') or '').strip()[:80], 'note': str(tel.get('note') or '').strip()[:120], 'at': timezone.localtime().strftime('%H:%M')}
+            elif ph:
+                d['tph'] = ph  # BGL-2: BG ĐT gắn khách vẫn đếm theo số gọi đến (chỉ máy chủ)
         doc = _new('BG', kind, uid=uid, customer=c, data=d, by=user)
         audit(request, 'quote', doc.no, None, {'total': num(total(d))})
         return {'doc': front(doc)}
@@ -421,20 +517,44 @@ def create(b, user, request):
     if dep:
         _dep(doc, 'thu', dep, m, user, 'Lập đơn')
     b1 = b.get('b1')
-    if b1 in ('now', 'later'):  # đợt giao đầu: lấy ngay phần có sẵn, hoặc hẹn ngày
+    if b1 == 'split':  # DH-1 ("đồng ý" 2026-11-28): hộp thanh toán POS — lấy ngay (đợt 1, lập bill liền) + giao sau (đợt 2, hẹn ngày)
+        take = {x.get('i'): _d(x.get('qty')) for x in b.get('take') or [] if isinstance(x, dict)}
+        when = d['recv'].get('when')
+        if not when:
+            raise ApiError('invalid', 'Giao sau: chọn ngày hẹn giao', {'field': 'recv.when'})
+        ls, rest = [], []
+        for i, ln in enumerate(d['lines']):
+            qq = min(max(Z, take.get(i, Z)), _d(ln['qty']))
+            if qq > 0:
+                ls.append({'i': i, 'qty': num(qq)})
+            if _d(ln['qty']) - qq > 0:
+                rest.append({'i': i, 'qty': num(_d(ln['qty']) - qq)})
+        if not rest:
+            raise ApiError('invalid', 'Không có phần giao sau: thanh toán bình thường')
+        if ls:
+            d['batches'].append({'n': 1, 'off': t, 'st': 'Chờ giao', 'lines': ls, 'recv': {'mode': 'pickup'}})
+            _log(d, 'Lần 1: khách lấy ngay ở quầy', user)
+        d['batches'].append({'n': len(d['batches']) + 1, 'off': t, 'st': 'Chờ giao', 'lines': rest, 'due': when})
+        _log(d, f'Lần {len(d["batches"])}: giao sau, hẹn {when[8:10]}/{when[5:7]}', user)
+    elif b1 in ('now', 'later'):  # đợt giao đầu: lấy ngay phần có sẵn, hoặc hẹn ngày
         when = d['recv'].get('when')
         if b1 == 'later' and not when:
-            raise ApiError('invalid', 'Hẹn giao đợt 1: chọn ngày hẹn', {'field': 'recv.when'})
-        ls = []
+            raise ApiError('invalid', 'Hẹn giao lần 1: chọn ngày hẹn', {'field': 'recv.when'})
+        ls, rest = [], []
         for i, ln in enumerate(d['lines']):
             p = Product.objects.get(pk=ln['pid'])
             fl = _f(p, ln['unit'], ln.get('vid'))
             qq = min(_d(ln['qty']), (max(Z, _avail(ln, doc.no)) / fl).to_integral_value('ROUND_FLOOR')) if b1 == 'now' else _d(ln['qty'])
             if qq > 0:
                 ls.append({'i': i, 'qty': num(qq)})
+            if _d(ln['qty']) - qq > 0:
+                rest.append({'i': i, 'qty': num(_d(ln['qty']) - qq)})
         if ls:
             d['batches'].append({'n': 1, 'off': t, 'st': 'Chờ giao', 'lines': ls, **({'due': when} if b1 == 'later' else {})})
-            _log(d, 'Đợt 1: ' + ('giao / lấy ngay phần có sẵn' if b1 == 'now' else f'hẹn {when[8:10]}/{when[5:7]}'), user)
+            _log(d, 'Lần 1: ' + ('giao / lấy ngay phần có sẵn' if b1 == 'now' else f'hẹn {when[8:10]}/{when[5:7]}'), user)
+        if b1 == 'now' and b.get('rest') and when and rest:  # BDH-1 C2: lấy ngay phần có sẵn + hẹn ngày phần còn lại
+            d['batches'].append({'n': len(d['batches']) + 1, 'off': t, 'st': 'Chờ giao', 'lines': rest, 'due': when})
+            _log(d, f'Lần {len(d["batches"])}: phần còn lại hẹn {when[8:10]}/{when[5:7]}', user)
     if q:  # báo giá đang mở → tự ghi chốt; đã có kết quả → chỉ gắn đơn
         qd = q.data
         if is_open(qd):
@@ -446,6 +566,10 @@ def create(b, user, request):
         qd['toOrder'] = doc.no
         qd.setdefault('follow', []).append({'off': t, 't': f'Khách chốt → đơn {doc.no}', 'by': user.name})
         q.save(update_fields=['data'])
+    for ln in d['lines']:  # BDH-1 C3: dòng chờ hàng lúc lập → Việc cần làm "Hàng về · báo khách" khi tồn đủ
+        p = Product.objects.get(pk=ln['pid'])
+        if not (p.st == 'tam' or p.id == GO or p.cb or p.svc) and remain(ln) * _f(p, ln['unit'], ln.get('vid')) > max(Z, _avail(ln, doc.no)):
+            ln['wt'] = 1
     doc.data = d
     doc.save(update_fields=['data'])
     _need(d, doc.no, user)
@@ -510,9 +634,9 @@ def order_edit(no, b, user, request):
             j = oi.index(x['i']) if x['i'] in oi else None
             left = remain(lines[j]) if j is not None else Z
             if j is not None and lines[j]['unit'] != d['lines'][x['i']]['unit']:
-                bad.append(f'Đợt {bt["n"]}: {_nm(d["lines"][x["i"]])} đã hẹn theo {d["lines"][x["i"]]["unit"]}, không đổi đơn vị')
+                bad.append(f'Lần {bt["n"]}: {_nm(d["lines"][x["i"]])} đã hẹn theo {d["lines"][x["i"]]["unit"]}, không đổi đơn vị')
             elif left < _d(x['qty']):
-                bad.append(f'Đợt {bt["n"]}: {_nm(d["lines"][x["i"]])} cần {x["qty"]}, còn {num(left)}')
+                bad.append(f'Lần {bt["n"]}: {_nm(d["lines"][x["i"]])} cần {x["qty"]}, còn {num(left)}')
     if bad:
         raise ApiError('invalid', 'Chưa lưu được: ' + ' · '.join(bad), {'bad': bad})
     old_tot = total(d)
@@ -544,14 +668,17 @@ def act(no, b, user, request):
     d, a, t, q = copy.deepcopy(doc.data), b.get('a'), _today(), doc.kind == 'quote'
     op = is_open(d)
     # A7: đơn giao đủ (Hoàn tất) mà cọc còn dư → vẫn cho 'close' để xử lý phần cọc dư (không đổi trạng thái)
-    left_done = a == 'close' and doc.kind == 'order' and d.get('status') == 'Hoàn tất' and dep_left(doc) > 0
-    if a not in ('sent',) and not op and a != 'follow' and not left_done:
+    left_done = a == 'close' and doc.kind == 'order' and d.get('status') in ('Hoàn tất', 'Đã chốt thiếu') and dep_left(doc) > 0  # DD-1: chốt thiếu sau bill còn cọc dư
+    if a not in ('sent', 'link') and not op and a != 'follow' and not left_done:
         raise ApiError('invalid', 'Phiếu đã đóng')
     extra = {}
     if a == 'follow':
         txt, call = str(b.get('t') or '').strip()[:200], int(b.get('call') or 0)
         if txt:
             d.setdefault('follow', []).append({'off': t, 't': txt, 'by': user.name})
+        if b.get('hv'):  # BDH-1 C3: đã báo khách hàng về → hết nhắc
+            for ln in d['lines']:
+                ln.pop('wt', None)
         if q and op:
             d['callOff'] = t + call if call else None
             if call:
@@ -592,7 +719,7 @@ def act(no, b, user, request):
         if why == 'Không có hàng':  # QUO-10: dòng không chốt vào Cần mua
             need = board('need')
             for x in d['lines']:
-                if _d(x['cq']) < _d(x['qty']):
+                if _d(x['cq']) < _d(x['qty']) and x['pid'] != GO:
                     p = Product.objects.get(pk=x['pid'])
                     short = num((_d(x['qty']) - _d(x['cq'])) * _f(p, x['unit'], x.get('vid')))
                     need.append({'pid': x['pid'], 'vid': x.get('vid'), 'qty': short, 'src': f'Khách hỏi không có · {doc.no}', 'asks': 1, 'by': user.name})
@@ -602,7 +729,7 @@ def act(no, b, user, request):
         if n:
             bt = next((x for x in d.get('batches', []) if x['n'] == n and x['st'] != 'Đã giao'), None)
             if not bt:
-                raise ApiError('invalid', 'Không có đợt chờ giao này')
+                raise ApiError('invalid', 'Không có lần chờ giao này')
             was = bt.get('recv') or d.get('recv') or {'mode': 'pickup'}
             bt['recv'] = r
         else:
@@ -612,7 +739,24 @@ def act(no, b, user, request):
                     bt['recv'] = was
             d['recv'] = r
         if not q:
-            _log(d, f'Đổi cách nhận{" đợt " + str(n) if n else ""}: {RECV[was["mode"]]} → {RECV[r["mode"]]}', user)
+            _log(d, f'Đổi cách nhận{" lần " + str(n) if n else ""}: {RECV[was["mode"]]} → {RECV[r["mode"]]}', user)
+    elif a in ('void', 'price'):  # BGL-1 R12: báo giá ĐT báo nhầm → huỷ / sửa giá (phiên bản mới)
+        if not (q and d.get('tel')):
+            raise ApiError('invalid', 'Chỉ báo giá qua điện thoại')
+        if a == 'void':
+            d.update(status='Đã huỷ', closedOff=t, why=str(b.get('why') or 'Báo nhầm').strip()[:100])
+            d.setdefault('follow', []).append({'off': t, 't': 'Huỷ báo giá ĐT: ' + d['why'], 'by': user.name})
+        else:
+            ps = b.get('p') or []
+            xs = [{**x, 'price': ps[i] if i < len(ps) and ps[i] else x['price'], 'oi': i} for i, x in enumerate(d['lines'])]
+            new = _lines(xs, user, b.get('appr'), 'báo giá', old=d['lines'])
+            ch = [f'{_nm(o)} {_vnd(_d(o["price"]))} → {_vnd(_d(n["price"]))}' for o, n in zip(d['lines'], new, strict=True) if o['price'] != n['price']]
+            if not ch:
+                raise ApiError('invalid', 'Chưa đổi giá dòng nào')
+            d['lines'] = [{**n, 'cq': None} for n in new]
+            d['ver'] = d.get('ver', 1) + 1
+            d.setdefault('versions', []).append({'v': d['ver'], 'off': t, 'total': num(total(d)), 'note': 'Sửa giá'})
+            d.setdefault('follow', []).append({'off': t, 't': f'Sửa giá (v{d["ver"]}): ' + '; '.join(ch), 'by': user.name})
     elif a == 'hold':
         d['hold'] = not d.get('hold')
         _log(d, 'Giữ hàng' if d['hold'] else 'Bỏ giữ hàng', user)
@@ -620,7 +764,7 @@ def act(no, b, user, request):
         d['snooze'] = (t - d['madeOff']) + (d.get('remind') or 7)
     elif a == 'batch':  # Q5 · B3 · D2: đợt giao mới (+ thu thêm cọc); now = lập bill ngay ở POS
         if q:
-            raise ApiError('invalid', 'Chỉ đơn đặt có đợt giao')
+            raise ApiError('invalid', 'Chỉ đơn đặt có lần giao')
         qs = b.get('q') or []
         ls = []
         for i, ln in enumerate(d['lines']):
@@ -637,24 +781,27 @@ def act(no, b, user, request):
             r = recv(b['r'])
             if {k: v for k, v in r.items() if k != 'when'} != {k: v for k, v in (d.get('recv') or {'mode': 'pickup'}).items() if k != 'when'}:
                 bt['recv'] = r
-                _log(d, f'Đợt {n}: khách chọn cách nhận riêng · {RECV[r["mode"]]} · {"lập bill ngay" if b.get("now") else "hẹn giao"}', user)
+                _log(d, f'Lần {n}: khách chọn cách nhận riêng · {RECV[r["mode"]]} · {"lập bill ngay" if b.get("now") else "hẹn giao"}', user)
             if r.get('when'):
                 bt['due'] = r['when']
         dep = dec(b.get('dep') or 0, 'dep')
         if dep:
             m = _pay_m(b.get('depM'))
-            _dep(doc, 'thu', dep, m, user, f'Đợt {n}')
-            _log(d, f'Thu thêm cọc {_vnd(dep)}đ ({m}) {"khi lập bill" if b.get("now") else "khi hẹn giao"} đợt {n} · cọc còn {_vnd(dep_left(doc))}đ', user)
+            _dep(doc, 'thu', dep, m, user, f'Lần {n}')
+            _log(d, f'Thu thêm cọc {_vnd(dep)}đ ({m}) {"khi lập bill" if b.get("now") else "khi hẹn giao"} lần {n} · cọc còn {_vnd(dep_left(doc))}đ', user)
             if b.get('now'):
                 bt['keep'] = num(dep)  # lập bill ngay: cọc mới để dành cho đợt sau
+        if b.get('drop'):  # DD-1 W5: soạn thiếu → bỏ phần thiếu, đơn tự chốt thiếu khi lập bill đợt này
+            bt['drop'] = True
+            _log(d, f'Lần {n}: soạn thiếu · bỏ phần thiếu, chốt đơn sau bill lần này', user)
         d.setdefault('batches', []).append(bt)
         extra['n'] = n
     elif a == 'batchDel':
         n = b.get('n')
         if not any(x['n'] == n and x['st'] != 'Đã giao' for x in d.get('batches', [])):
-            raise ApiError('invalid', 'Không có đợt chờ giao này')
+            raise ApiError('invalid', 'Không có lần chờ giao này')
         d['batches'] = [x for x in d['batches'] if x['n'] != n]
-        _log(d, f'Huỷ đợt {n}', user)
+        _log(d, f'Huỷ lần {n}', user)
     elif a == 'dep':  # ORD-03 thu thêm cọc
         v = dec(b.get('v'), 'v')
         if v <= 0:
@@ -691,6 +838,32 @@ def act(no, b, user, request):
         else:
             d.update(status='Đã chốt thiếu' if short else 'Đã huỷ', hold=False, closedOff=t, why=why[:200])
             _log(d, d['status'] + ': ' + why, user)
+    elif a == 'link':  # BG-2 ("đồng ý" 2026-11-28): báo giá đã bán ở HĐ lập riêng (gõ lại hàng, không bấm Lập bill) → gắn HĐ, hết "chờ lập bill"
+        if not q:
+            raise ApiError('invalid', 'Chỉ gắn HĐ cho báo giá')
+        if d.get('bill'):
+            raise ApiError('invalid', f'{doc.no} đã gắn {d["bill"]}')
+        if d.get('status') in ('Không chốt', 'Đã huỷ'):
+            raise ApiError('invalid', f'{doc.no}: {d["status"]}, không gắn HĐ')
+        from sales.models import Invoice
+        inv = Invoice.objects.filter(no__iexact=str(b.get('inv') or '').strip()).first()
+        if not inv:
+            raise ApiError('invalid', 'Không có hoá đơn này', {'field': 'inv'})
+        if str(d.get('status', '')).startswith('Chốt'):  # đã ghi kết quả: giữ SL chốt, chỉ gắn HĐ
+            d['bill'] = inv.no
+        else:  # còn mở: SL chốt = SL đã bán ở HĐ (cùng hàng / loại) như lập bill từ báo giá
+            mine = []
+            for il in inv.lines.select_related('variant').order_by('id'):
+                vk = il.variant.key if il.variant_id else ''
+                di = next((i for i, x in enumerate(d['lines']) if x['pid'] == il.product_id and (x.get('vid') or '') == vk), None)
+                if di is not None:
+                    mine.append({'di': di, 'pid': il.product_id, 'vid': vk or None, 'unit': il.unit, 'qty': num(il.qty)})
+            if not mine:
+                raise ApiError('invalid', f'{inv.no} không có món nào của {doc.no}', {'field': 'inv'})
+            on_bill(doc, mine, inv.no, Z, None, user)
+            d = copy.deepcopy(doc.data)
+        d.setdefault('follow', []).append({'off': t, 't': f'Đã bán ở {inv.no} (gắn tay)', 'by': user.name})
+        extra['inv'] = inv.no
     else:
         raise ApiError('invalid', 'Thao tác không hợp lệ')
     out = _save(doc, d, request, 'doc_' + a, {k: b.get(k) for k in ('dep', 'v', 'ch', 'n') if b.get(k) is not None})
@@ -752,6 +925,48 @@ def on_bill(doc, lines, inv_no, dep, batch, user):
         d['status'] = order_status(d)
         if d['status'] == 'Hoàn tất':
             d['closedOff'] = t
+        elif bt and bt.get('drop'):  # DD-1: bỏ phần thiếu sau soạn → chốt thiếu như nút Chốt thiếu (cọc dư: nút Xử lý cọc dư)
+            why = f'Bỏ phần thiếu sau soạn (lần {bt["n"]} · {inv_no})'
+            d.update(status='Đã chốt thiếu', hold=False, closedOff=t, why=why)
+            _log(d, 'Đã chốt thiếu: ' + why, user)
     doc.data = d
     doc.save(update_fields=['data'])
     return front(doc)
+
+
+# ---------- BGL-1: dòng bill lấy giá từ báo giá (không nạp cả phiếu) ----------
+def bq_check(lines, skip=None):
+    """Dòng có bq (số BG) + bqi (dòng của BG): BG có thật, đang mở; còn hạn + dòng đã duyệt dưới sàn (ok) cùng hàng / đơn vị
+    → {dòng HĐ: giá đã duyệt} như bill_check. Trả ({số: phiếu}, ok)."""
+    ds, ok, t = {}, {}, _today()
+    for i, x in enumerate(lines):
+        no = x.get('bq')
+        if not no or no == skip:
+            continue
+        if no not in ds:
+            ds[no] = _get(no, 'quote')
+            if not is_open(ds[no].data):
+                raise ApiError('invalid', f'{no} đã đóng (máy khác vừa bán / huỷ). Bỏ giá báo giá ở dòng {i + 1} rồi thử lại', {'row': i})
+        d, j = ds[no].data, x.get('bqi')
+        if not isinstance(j, int) or not 0 <= j < len(d['lines']) or d.get('expOff', 0) < t:
+            continue
+        dl = d['lines'][j]
+        if dl.get('ok') and dl['pid'] == x.get('pid') and dl['unit'] == x.get('unit'):
+            ok[i] = _d(dl['price'])
+    return ds, ok
+
+
+def bq_done(ds, lines, inv_no, user):
+    """Thanh toán xong: BG ghi SL chốt theo dòng đã bán (món không lấy = 0 → chốt một phần) + ghi chú dòng (khách nói giá khác, giá nay thấp hơn)."""
+    out = []
+    for no, doc in ds.items():
+        mine = [{**x, 'di': x['bqi']} for x in lines if x.get('bq') == no and isinstance(x.get('bqi'), int)]
+        f = on_bill(doc, mine, inv_no, Z, None, user)
+        notes = [str(x['bqn']).strip()[:120] for x in mine if str(x.get('bqn') or '').strip()]
+        d = copy.deepcopy(doc.data)
+        d.setdefault('follow', []).append({'off': _today(), 't': f'Bán {inv_no}' + (' · ' + '; '.join(notes) if notes else ''), 'by': user.name})
+        doc.data = d
+        doc.save(update_fields=['data'])
+        out.append(front(doc) if notes else f)
+    return out
+

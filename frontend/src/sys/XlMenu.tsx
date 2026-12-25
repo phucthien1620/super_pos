@@ -15,7 +15,7 @@ import { ImportFlow, KIND, msgOf, type Kind } from './ImportFlow';
 export type XK = Kind | 'pn' | 'po';
 type Sc = 'all' | 'filt' | 'sel' | 'day';
 export interface XlCfg { kind: XK; title: string; unit: string; all: number; filt?: string[] | null; sel?: string[]; dates?: boolean; sups?: [string, string][]; imp?: Kind[]; tpl?: boolean }
-type Pv = { count: string; n: number; sheets: { name: string; cols: string[]; n: number; rows: unknown[][] }[] };
+type Pv = { count: string; n: number; sheets: { name: string; cols: string[]; n: number; rows: unknown[][] }[]; warn?: string[] };
 const PER: [string, string][] = [['d0', 'Hôm nay'], ['d7', '7 ngày'], ['m0', 'Tháng này'], ['m1', 'Tháng trước'], ['tu', 'Từ… đến…']];
 
 export function XlBtn(c: XlCfg) {
@@ -65,14 +65,17 @@ export function XlExport({ cfg: c, sc: sc0, onClose }: { cfg: XlCfg; sc?: Sc; on
   /* phiếu nhập / đơn mua: tên hàng gồm tên loại (nhớ theo máy) */
   const doc = c.kind === 'pn' || c.kind === 'po', [fn, setFn0] = useState(() => { try { return localStorage.getItem('xl-fn') !== '0'; } catch { return true; } });
   const setFn = (v: boolean) => { setFn0(v); try { localStorage.setItem('xl-fn', v ? '1' : '0'); } catch { /* không lưu được thì thôi */ } };
-  const body = () => ({ sc, ids: sc === 'sel' ? c.sel : sc === 'filt' ? c.filt ?? [] : undefined, per, from, to, sup, ...(doc ? { fn } : {}) });
+  /* NX-3: Danh mục hàng — kiểu file: như mẫu nhập (3 trang) / một trang, mỗi loại một dòng (nhớ theo máy) */
+  const dm = c.kind === 'dm', [flat, setFlat0] = useState(() => { try { return localStorage.getItem('xl-flat') === '1'; } catch { return false; } });
+  const setFlat = (v: boolean) => { setFlat0(v); try { localStorage.setItem('xl-flat', v ? '1' : '0'); } catch { /* không lưu được thì thôi */ } };
+  const body = () => ({ sc, ids: sc === 'sel' ? c.sel : sc === 'filt' ? c.filt ?? [] : undefined, per, from, to, sup, ...(doc ? { fn } : {}), ...(dm && flat ? { flat: true } : {}) });
   useEffect(() => {
     if (MOCK) return;
     let live = true;
     setErr('');
     api.post<Pv>('imports/export/' + c.kind, { ...body(), preview: true }).then((r) => { if (live) { setPv(r); setTab((t) => Math.min(t, r.sheets.length - 1)); } }).catch((e) => live && setErr(msgOf(e)));
     return () => { live = false; };
-  }, [sc, per, from, to, sup, fn]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [sc, per, from, to, sup, fn, flat]); // eslint-disable-line react-hooks/exhaustive-deps
   const scs: [Sc, string][] = [...(c.sel?.length ? [['sel', `Đã chọn (${fmt(c.sel.length)})`] as [Sc, string]] : []), ...(c.filt ? [['filt', `Đang lọc (${fmt(c.filt.length)})`] as [Sc, string]] : []),
     ['all', c.all < 0 ? 'Tất cả' : `Tất cả (${fmt(c.all)})`], /* all < 0: nơi gọi không biết số dòng (thẻ ở trang Nhập / xuất) */ ...(c.dates ? [['day', 'Theo ngày'] as [Sc, string]] : [])];
   const go = async (appr?: string) => {
@@ -101,7 +104,15 @@ export function XlExport({ cfg: c, sc: sc0, onClose }: { cfg: XlCfg; sc?: Sc; on
         </div>}
         {doc && <label className="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" id="xl-fn" checked={fn} onChange={(e) => setFn(e.target.checked)} />
           Tên hàng gồm tên loại <span className="text-muted">(VD "Mũi khoan sắt Ø4" · cột Loại vẫn giữ để lọc)</span></label>}
+        {dm && <div><span className="lbl">Kiểu file</span><div className={seg} role="radiogroup" aria-label="Kiểu file">
+          {([[false, 'Như mẫu nhập (3 trang)'], [true, 'Một trang, mỗi loại một dòng']] as const).map(([v, t]) =>
+            <button key={t} role="radio" aria-checked={flat === v} id={'xl-flat-' + (v ? '1' : '0')} className={`btn sm ${flat === v ? 'pri' : ''}`} onClick={() => setFlat(v)}>{t}</button>)}</div>
+          <p className="m-0 mt-1 text-[11.5px] text-muted" data-testid="xl-flatnote">{flat
+            ? 'Mỗi dòng một món bán được (hàng nhiều loại: mỗi loại một dòng, đủ thông tin). Đưa sang phần mềm khác: dùng cột Mã số làm mã hàng. Nhập lại vào Super POS được.'
+            : 'Cơ bản · Loại · Bổ sung: sửa rồi nhập lại vào Super POS.'}</p></div>}
         {pv && <p className="m-0" data-testid="xl-cnt"><b>{pv.count}</b></p>}
+        {!!pv?.warn?.length && <div className="alert warn !block" role="alert" data-testid="xl-warn"><b>{pv.warn.length} Mã SP trùng nhau</b> (Mã số không trùng, vẫn xuất được). Nên sửa trước khi đưa sang phần mềm khác lấy cột Mã SP làm mã hàng:
+          <ul className="m-0 mt-1 pl-4">{pv.warn.slice(0, 5).map((w) => <li key={w} className="[overflow-wrap:anywhere]">{w}</li>)}{pv.warn.length > 5 && <li>… và {pv.warn.length - 5} chỗ khác</li>}</ul></div>}
         <span className="text-[11.5px] text-muted">Xem trước file: bảng phẳng, mỗi ô một giá trị, không gộp ô; số tiền / SL là số, mã là chữ giữ số 0 đầu.</span>
         {pv && pv.sheets.length > 1 && <div className={seg} role="tablist">{pv.sheets.map((s, i) => <button key={s.name} role="tab" aria-selected={i === tab} data-testid="xl-tab" className={`btn sm ${i === tab ? 'pri' : ''}`} onClick={() => setTab(i)}>Trang tính: {s.name} ({fmt(s.n)})</button>)}</div>}
         {sh && <div className="overflow-auto max-h-[300px] border border-line rounded" data-testid="xl-pv"><table className="text-[11.5px] border-collapse whitespace-nowrap">

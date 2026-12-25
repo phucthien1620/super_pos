@@ -17,6 +17,7 @@ Chủ thêm người và chọn thêm quyền cho từng nhân viên ở ☰ men
 ## Bán hàng (POS)
 
 - **F2** hoặc **/** về ô tìm. Gõ tên / mã / quét mã vạch → **Enter** thêm. `5*keo` thêm 5 cái; `2 bịch*ốc` theo đơn vị.
+- **Điện thoại / máy tính bảng:** bấm nút camera cạnh ô tìm để quét mã bằng camera (bíp là đã vào giỏ, quét tiếp món khác luôn; bấm **Xong** khi hết). Có ở POS, Soạn đơn, Nhập hàng, Kiểm kho, Hàng hoá. Cần cài chứng chỉ của tiệm trước (mục Cài chứng chỉ).
 - **F4** chọn khách (gõ tên hoặc SĐT; chưa có thì tạo ngay). **F6** đổi nhóm giá (lẻ / sỉ / thợ…).
 - **F9** thanh toán: tiền mặt / chuyển khoản / thẻ, thiếu thì ghi nợ (khách có hạn mức). **Enter** = In & bill mới, **Esc** = lưu không in.
 - **F7** giữ bill (khách chờ), mở nhiều bill cùng lúc bằng các tab trên cùng. **F8** giao hàng. **F10** thêm công / dịch vụ.
@@ -35,6 +36,7 @@ Từ giỏ POS bấm **Lưu báo giá** hoặc **Đơn đặt**. Khách đồng 
 - Mã số và mã vạch tự cấp (đổi tiền tố ở Hàng hoá › Mã vạch). In tem mã vạch, tem kệ.
 - Sửa tồn tạo phiếu điều chỉnh (có nhật ký). Gộp hàng trùng, Thương hiệu, Thuộc tính ở các tab.
 - Nhiều hàng một lúc: **Hệ thống › Nhập / xuất dữ liệu** (Excel mẫu, kiểm tra trước khi ghi, hoàn tác lô).
+- Đưa danh mục sang phần mềm khác: Hàng hoá › **Excel ▾ › Xuất** › Kiểu file **Một trang, mỗi loại một dòng** (hàng nhiều loại: mỗi loại một dòng đủ thông tin). Dùng cột **Mã số** làm mã hàng. File này nhập lại vào Super POS được.
 
 ## Mua hàng
 

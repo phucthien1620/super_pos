@@ -13,7 +13,7 @@ export function LockGate() {
   const end = (h: Record<string, string> | null) => { a.done(h); setA(null); };
   if (!a.e.details.chu) return <PinModal msg={a.e.message} onOk={(tok) => end(tok ? { 'X-Rcn-Appr': tok } : null)} onClose={() => end(null)} />;
   return (
-    <Modal size="xs" title="Kỳ đã chốt đối chiếu" onClose={() => end(null)}
+    <Modal size="xs" ovl title="Kỳ đã chốt đối chiếu" onClose={() => end(null)}
       footer={<><button className="btn" onClick={() => end(null)}>Huỷ</button><button className="btn pri" data-testid="lock-ok" autoFocus onClick={() => end({ 'X-Rcn-Ok': '1' })}>VẪN GHI</button></>}>
       <p className="mt-0" data-testid="lock-msg">{a.e.message}.</p>
       <p className="text-[12px] text-muted">Biên bản đã chốt giữ nguyên; chứng từ này sẽ hiện ở lần đối chiếu sau với nhãn "ghi sau chốt".</p>

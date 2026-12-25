@@ -3,7 +3,7 @@ import { docs0 } from '../data/docs';
 import { byId } from '../data/mock';
 import { cmOf, HH } from './items';
 import { costOf } from './pricing';
-import { applyEff, approveCounts, assignSup, bought, calc, cheaper, confirm, debtOf, discFromNet, lastBuy, markCounts, needPick, netOf, odSwap, offers, orderNeeds, payDebt, pur0, applySug, sugCalc, returnTo, sendCount, tCalc, type Draft } from './pur';
+import { applyEff, approveCounts, gotAfter, assignSup, bought, calc, cheaper, confirm, debtOf, discFromNet, lastBuy, markCounts, needPick, netOf, odSwap, offers, orderNeeds, payDebt, pur0, applySug, sugCalc, returnTo, sendCount, tCalc, type Draft } from './pur';
 
 const draft = (x: Partial<Draft> = {}): Draft => ({ no: null, from: null, sid: 's1', inv: '', invD: '', ph: 0, note: '', lines: [], dT: '%', dV: 0, fee: 0, feeTo: 'other', feeBy: 'value', pay: 0, payM: 'Tiền mặt', short: 'open', ...x });
 const L = (pid: string, vid: string | null, unit: string, qty: number, price: number, dV = 0) => ({ pid, vid, unit, qty, price, dT: '%' as const, dV, upd: true });
@@ -179,6 +179,23 @@ describe('SRC-11 / INV-15 phiếu báo kho, duyệt tồn', () => {
     expect(byId('khoa').stock).toBe(11);
     expect(r.st.counts[0].st).toBe('duyet');
   });
+  it('2026-12-08: dòng Cần mua có phiếu nhập sau mốc thêm dòng → gợi ý "đã nhập"; phiếu trước mốc → không', () => {
+    const rc = { ...pur0.rc[0], no: 'PN-X', at: '2026-12-08T10:00:00.000+00:00', off: 0, lines: [{ ...pur0.rc[0].lines[0], pid: 'zz', vid: null, unit: 'cái', qty: 3 }] };
+    const s = { ...pur0, rc: [rc, ...pur0.rc] }, x = { pid: 'zz', vid: null, qty: 5, src: '', asks: 0, by: 'Lan' };
+    expect(gotAfter(s, { ...x, at: '2026-12-08T09:00:00.000+00:00' })).toMatchObject({ q: 3, unit: 'cái', r: { no: 'PN-X' } });
+    expect(gotAfter(s, { ...x, at: '2026-12-08T11:00:00.000+00:00' })).toBeNull();
+    expect(gotAfter(s, x)?.r.no).toBe('PN-X'); /* dòng cũ chưa mốc: phiếu 14 ngày gần đây */
+  });
+  it('2026-12-08: nhập bộ rã lẻ → dòng Cần mua của món thành phần có gợi ý "đã nhập rã từ …"', () => {
+    const k = byId('keo'), cb0 = k.cb;
+    k.cb = { pack: false, items: [{ pid: 'ong', vid: '21-1.6', unit: 'cây', q: 4 }] };
+    try {
+      const rc = { ...pur0.rc[0], no: 'PN-R', at: '2026-12-08T10:00:00.000+00:00', off: 0, lines: [{ ...pur0.rc[0].lines[0], pid: 'keo', vid: null, unit: 'lon', qty: 2, ra: true }] };
+      const g = gotAfter({ ...pur0, rc: [rc] }, { pid: 'ong', vid: '21-1.6', qty: 5, src: '', asks: 0, by: 'Lan', at: '2026-12-08T09:00:00.000+00:00' });
+      expect(g).toMatchObject({ q: 2, unit: 'lon', r: { no: 'PN-R' } });
+      expect(g?.ra).toBeTruthy();
+    } finally { k.cb = cb0; }
+  });
   it('yêu cầu đếm lại → danh sách đếm lại cho nhân viên', () => {
     const s = markCounts(pur0, [0], 'lai', 'đếm thùng dưới', 'Chủ');
     expect(s.counts[0]).toMatchObject({ st: 'lai', why: 'đếm thùng dưới' });
@@ -202,5 +219,31 @@ describe('SRC-11 / INV-15 phiếu báo kho, duyệt tồn', () => {
     expect(applySug([{ ...g, st: 'ap', gs: { 'Thợ': 3500 } }], up)).toEqual(['co']); /* 3.500 khác giá tự suy ra (3.400) → ghi giá cố định */
     expect(byId('co')).toMatchObject({ base: 3600, floor: 2600 });
     expect(byId('co').gp?.['Thợ']).toEqual({ p: 3500 });
+  });
+});
+
+describe('NH-1 vốn nhiều dòng cùng món', () => {
+  it('2 dòng cùng món: bình quân gộp; hàng tặng cùng món chia vào vốn; chỉ tặng → giữ', () => {
+    const p = byId('oc'), o = costOf(p, null), st = Math.max(0, p.stock);
+    const c = calc(draft({ lines: [L('oc', null, 'con', 100, 500, 10), L('oc', null, 'con', 100, 500, 20), L('oc', null, 'con', 20, 0)] }));
+    const want = c.rows[0].m === 'fixed' ? 85000 / 220 : (o * st + 85000) / (st + 220);
+    for (const i of [0, 1, 2]) expect(c.rows[i].neu).toBeCloseTo(want, 6);
+    expect(calc(draft({ lines: [L('oc', null, 'con', 20, 0)] })).rows[0].neu).toBe(o);
+  });
+});
+
+describe('NCT-1 hàng tặng (9a, = máy chủ)', () => {
+  it('ô Tặng: tiền HĐ chỉ SL mua, tồn + vốn tính cả phần tặng', () => {
+    const a = calc(draft({ lines: [L('co', null, 'cái', 10, 2200)] })), b = calc(draft({ lines: [{ ...L('co', null, 'cái', 10, 2200), tg: 1 }] }));
+    expect(b.payable).toBe(a.payable);
+    expect(b.rows[0].qb).toBe(11);
+    expect(b.rows[0].neu).toBeCloseTo(22000 / 11); /* vốn cố định: 22.000 / 11 cái */
+  });
+  it('tặng đến sau (phiếu 0đ): vốn bình quân tồn hiện có chia lại; phiếu 0đ thường giữ vốn', () => {
+    const p = byId('oc'), st = Math.max(0, p.stock), old = costOf(p, null), l = { ...L('oc', null, 'bịch', 2, 0) };
+    p.costMode = 'bq'; /* bài trước đổi oc sang vốn cố định */
+    expect(calc(draft({ lines: [l], late: 'x' })).rows[0].m).toBe('avg');
+    expect(calc(draft({ lines: [l] })).rows[0].neu).toBe(old);
+    expect(calc(draft({ lines: [l], late: 'Mua 10 tặng 1' })).rows[0].neu).toBeCloseTo((old * st) / (st + calc(draft({ lines: [l] })).rows[0].qb));
   });
 });

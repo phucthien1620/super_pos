@@ -16,6 +16,9 @@ def test_nhat_ky_gia(shop):  # noqa: F811
     assert PriceLog.objects.filter(product_id='ong').count() == 2  # mỗi loại một mốc
     chu.put(f'{P}/keo', {**KEO, 'spec': 'đổi thông số'}, format='json')
     assert PriceLog.objects.filter(product_id='keo').count() == 1  # không đổi giá → không ghi
+    u0 = {**KEO['units'][0], 'kg': 0.5, 'no': ['HH-X']}  # lỗi 2026-12-05: cân nặng / Mã số đơn vị đổi → không phải đổi giá
+    chu.put(f'{P}/keo', {**KEO, 'units': [u0, *KEO['units'][1:]]}, format='json')
+    assert PriceLog.objects.filter(product_id='keo').count() == 1
     chu.put(f'{P}/keo', {**KEO, 'base': 25000}, format='json')
     chu.put(f'{P}/keo', {**KEO, 'base': 25000, 'gp': {'Thợ': {'p': 23000}}}, format='json')
     h = chu.get(f'{P}/keo/prices').json()
@@ -74,3 +77,18 @@ def test_hang_tam_thanh_hang_ban(shop):  # noqa: F811
     assert j['id'] == 'tmp000004'  # giữ nguyên hàng: sổ kho / HĐ cũ tự về hàng mới
     assert PriceLog.objects.filter(product_id='tmp000004').exists()
     assert user  # noqa: B018
+
+
+def test_da_duyet_gia(shop):  # noqa: F811  HHG-1 W1: không đổi giá, ghi nhật ký, mốc pAt mới, tA[k][2]; nhân viên ngoài bị chặn
+    chu, lan = shop
+    PriceLog.objects.filter(product_id__in=['keo', 'ong']).update(at='2025-01-01T00:00:00Z')
+    assert lan.post(f'{C}/price-ok', {'items': [{'pid': 'keo'}]}, format='json').status_code == 403
+    assert chu.post(f'{C}/price-ok', {'items': []}, format='json').status_code == 400
+    r = chu.post(f'{C}/price-ok', {'items': [{'pid': 'keo'}, {'pid': 'ong', 'key': '21-1.6'}]}, format='json').json()
+    assert r['n'] == 2 and {p['id'] for p in r['products']} == {'keo', 'ong'}
+    k, o = prod(chu, 'keo'), prod(chu, 'ong')
+    assert k['base'] == 24000 and k['pAt'] > '2026' and k['tA'][''][2] > '2026' and k['tA'][''][0] < '2026'
+    assert o['tA']['21-1.6'][2] > '2026' and len(o['tA']['27-1.8']) == 2 and o['pAt'] < '2026'  # loại kia chưa duyệt → mốc cũ nhất vẫn cũ
+    assert chu.get(f'{P}/keo/prices').json()[0]['what'] == 'Đã duyệt giá'
+    chu.post(f'{C}/price-ok', {'items': [{'pid': 'ong'}]}, format='json')
+    assert prod(chu, 'ong')['pAt'] > '2026'  # cả hàng: mọi loại

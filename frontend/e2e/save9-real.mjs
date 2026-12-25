@@ -25,7 +25,7 @@ await kb.press('Control+Enter'); await w(2500);
 ok(await pg.locator('[data-testid=ed]').isVisible() && /Máy chủ chưa lưu: Thử lỗi máy chủ/.test(await pg.textContent('#e-err')), 'máy chủ từ chối: hồ sơ vẫn mở, báo lý do ngay trong hồ sơ');
 ok((await pg.inputValue('#e-name')) === NAME && (await pg.inputValue('#e-base')) === '31.000', 'dữ liệu đã điền còn nguyên (tên, giá lẻ)');
 await kb.press('Control+Enter'); await w(2500);
-ok(!(await pg.locator('[data-testid=ed]').count()) && new RegExp('Đã thêm ' + NAME).test((await pg.locator('[role=status]').allTextContents()).join(' ')), 'lưu lại: máy chủ nhận → hồ sơ đóng, báo đã thêm');
+ok(!(await pg.locator('[data-testid=ed]').count()) && new RegExp('Đã thêm ' + NAME).test((await pg.locator('[role=status], [data-testid=toast-err]').allTextContents()).join(' ')), 'lưu lại: máy chủ nhận → hồ sơ đóng, báo đã thêm');
 ok((await call('GET', 'catalog')).products.some((p) => p.name === NAME && p.base === 31000), 'máy chủ có hàng mới đúng giá 31.000 (một hàng, không trùng)');
 ok((await call('GET', 'catalog')).products.filter((p) => p.name === NAME).length === 1, 'không tạo trùng hàng sau lần lỗi');
 ok(!errs.length, 'không lỗi JS ' + errs.join(' | '));

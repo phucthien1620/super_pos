@@ -40,6 +40,11 @@ await reload();
 await pg.evaluate(() => { location.hash = '#/bao-gia'; }); await pg.waitForSelector('[aria-label="Danh sách phiếu"]');
 await pg.locator('[aria-label="Danh sách phiếu"] > button', { hasText: 'BG000001' }).click(); await w();
 ok((await pg.getByTestId('detail').innerText()).includes('Chị Mai 7c'), 'tải lại trang: trang Báo giá còn BG000001');
+/* TOIUU-1: từ phiếu sang hồ sơ khách rồi về đúng phiếu */
+await pg.getByTestId('detail').getByTestId('go-cust').click(); await pg.getByTestId('go-back').waitFor();
+ok(/doi-tac/.test(pg.url()) && (await pg.locator('body').innerText()).includes('Chị Mai 7c'), 'bấm tên khách → hồ sơ khách, có nút về phiếu');
+await pg.getByTestId('go-back').click(); await pg.locator('#q-zalo').waitFor();
+ok((await pg.getByTestId('detail').innerText()).includes('BG000001'), 'nút về mở lại đúng BG000001');
 await pg.click('#q-zalo'); await w(); await pg.click('#zl-copy'); await w(800);
 const q2 = await doc('BG000001');
 ok(q2.status === 'Đã gửi' && q2.callOff === 2 && q2.follow.some((f) => /Chép Zalo/.test(f.t)), 'máy chủ: Đã gửi khách, hẹn gọi lại sau 2 ngày');

@@ -1,6 +1,7 @@
 /* Lát D · D-2 (DUYỆT WIREFRAME Đối tác · SĐT & điều chỉnh nợ · Lát D; wireframe _shared/party.js adjOpen): popup Điều chỉnh nợ dùng chung NCC / khách.
    Nợ hiện tại (theo sổ) · Đặt nợ thành / Tăng · Giảm · số tiền · lý do bắt buộc · ngày phiếu (lịch, không sau hôm nay; Nợ đầu kỳ = không ngày) · xem trước.
    Người nhà: cần PIN Chủ (mã duyệt gửi kèm, máy chủ kiểm). Ghi thêm một phiếu DC, không sửa chứng từ cũ, không đụng quỹ. */
+import { Check } from 'lucide-react';
 import { useState } from 'react';
 import { fmt } from '../lib/pricing';
 import { offIso } from '../lib/pur';
@@ -9,13 +10,14 @@ import { ApiErr } from '../lib/api';
 import { Modal } from '../ui/Modal';
 import { PinModal } from './Modals';
 
-export function AdjModal({ who, cur, sup, chu, why0, init, onSave, onClose }: {
+export function AdjModal({ who, cur, sup, chu, why0, init, onSave, onClose, onDraft }: {
   who: string; cur: number; sup?: boolean; chu: boolean; why0?: string; init?: Partial<Adj>; /* Lát E: lệch khi đối chiếu → điền sẵn */
   onSave: (amt: number, d: string | null, why: string, appr?: string) => Promise<void>; onClose: () => void;
+  onDraft?: (a: Adj) => void; /* UX-2: hộp mở ra giữ chữ đang gõ → Quay lại rồi vào lại vẫn còn */
 }) {
   const [a, setA] = useState<Adj>({ mode: 'set', dir: 1, v: null, d: offIso(0), why: why0 ?? 'Lệch khi đối chiếu', wx: '', ...init });
   const [appr, setAppr] = useState<string | undefined>(), [pin, setPin] = useState(false), [busy, setBusy] = useState(false), [err, setErr] = useState('');
-  const put = (x: Partial<Adj>) => { setA((y) => ({ ...y, ...x })); setErr(''); };
+  const put = (x: Partial<Adj>) => { const n = { ...a, ...x }; setA(n); onDraft?.(n); setErr(''); };
   const dl = adjDelta(a, cur), c = adjCheck(a, cur, chu, !!appr), dau = a.why === 'Nợ đầu kỳ';
   const ok = async () => {
     if (c === 'pin') { setPin(true); return; }
@@ -30,7 +32,7 @@ export function AdjModal({ who, cur, sup, chu, why0, init, onSave, onClose }: {
     </span>);
   const lbl = 'text-[12px] text-muted block mt-2 mb-0.5';
   return (
-    <Modal size="md" title={<>± Điều chỉnh nợ · {who}</>} onClose={onClose}
+    <Modal ce fit size="md" keep={!!onDraft} title={<>± Điều chỉnh nợ · {who}</>} onClose={onClose}
       footer={<><button className="btn" onClick={onClose}>Huỷ</button><button className="btn pri xl" data-testid="adj-ok" disabled={busy || (!!c && c !== 'pin')} aria-busy={busy} onClick={() => void ok()}>{busy ? 'ĐANG GHI…' : 'GHI PHIẾU ĐIỀU CHỈNH'}</button></>}>
       <div data-testid="adj" className="text-[12.5px]">
         <div className="rounded-lg bg-surface-2 px-3 py-2"><span className="text-[11px] text-muted">NỢ HIỆN TẠI (theo sổ)</span><b className="block num text-[20px]" data-testid="adj-cur">{fmt(cur)}đ</b></div>
@@ -54,7 +56,7 @@ export function AdjModal({ who, cur, sup, chu, why0, init, onSave, onClose }: {
         <div className="rounded-lg border border-line px-3 py-2 mt-2.5" data-testid="adj-pv">
           {dl ? <>Nợ <b className="num">{fmt(cur)}</b> → <b className="num">{fmt(cur + dl)}</b> <span className="text-muted">({dl > 0 ? '+' : '−'}{fmt(Math.abs(dl))})</span></> : <span className="text-muted">Gõ số để xem trước</span>}
         </div>
-        {!chu && <div className="mt-1.5" data-testid="adj-pin">Người nhà điều chỉnh nợ: cần PIN Chủ {appr ? <b>✔ đã duyệt</b> : <button className="btn sm" onClick={() => setPin(true)}>Nhập PIN Chủ</button>}</div>}
+        {!chu && <div className="mt-1.5" data-testid="adj-pin">Người nhà điều chỉnh nợ: cần PIN Chủ {appr ? <b><Check className="inline size-3.5 align-[-2px]" aria-hidden /> đã duyệt</b> : <button className="btn sm" onClick={() => setPin(true)}>Nhập PIN Chủ</button>}</div>}
         <p className="text-[11.5px] text-muted mt-2 mb-0">Không sửa chứng từ cũ: ghi thêm một phiếu điều chỉnh (DC…) vào sổ nợ, Sổ chứng từ, nhật ký. Không đụng tiền quỹ. Giảm nợ trừ vào chứng từ cũ nhất trước.</p>
         {(err || (c && c !== 'pin' && a.v != null)) && <p className="text-danger text-xs mt-1 mb-0" role="alert" data-testid="adj-err">{err || c}</p>}
       </div>

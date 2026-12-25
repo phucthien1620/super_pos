@@ -16,8 +16,8 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
   const ph = W < 800, ctx = await br.newContext({ viewport: { width: W, height: H } }), pg = await ctx.newPage(), kb = pg.keyboard, w = (t = 400) => pg.waitForTimeout(t);
   pg.on('pageerror', (e) => errs.push(e.message));
   const esc = async () => { while (await pg.locator('[data-modal]').count()) { await kb.press('Escape'); await w(200); } };
-  const toast = async () => (await pg.locator('[role=status]').allTextContents()).join(' ');
-  const ln = () => pg.locator('[data-testid=line]').first(), tot = () => ln().getByTestId('ln-tot').innerText(), pk = () => ln().locator('[data-pk]');
+  const toast = async () => (await pg.locator('[role=status], [data-testid=toast-err]').allTextContents()).join(' ');
+  const ln = () => pg.locator('[data-testid=line]').first(), tot = () => ln().getByTestId('ln-tot').inputValue(), pk = () => ln().locator('[data-pk]');
   const cartOpen = async () => { if (ph && !(await ln().isVisible())) { await pg.getByLabel('Xem giỏ').click(); await w(); } };
   const cartClose = async () => { if (ph && await pg.getByRole('button', { name: 'Thu giỏ' }).count()) { await pg.getByRole('button', { name: 'Thu giỏ' }).click(); await w(); } };
   try {
@@ -28,7 +28,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     await cartOpen();
     const q = ln().getByLabel('Số lượng'); await q.fill('12'); await q.press('Enter'); await w();
     ok(await tot() === '120.000', `${W}: 12 cây đủ 1 bó: không tự áp gói, 120.000 · ${await tot()}`);
-    ok(/1 bó \+ 2 cây: áp giá bó · −10\.500đ/.test(await pk().innerText()) && /Alt\+G/.test(await pk().innerText()), `${W}: nút gợi ý ngắn (POS-5b) "1 bó + 2 cây: áp giá bó · −10.500đ · Alt+G"`);
+    ok(/1 bó \+ 2 cây: áp giá bó · −10\.500đ/.test(await pk().innerText()) && /Alt\+G/.test(await pk().innerText()) === (W >= 640) /* TOIUU-1: điện thoại ẩn chữ phím */, `${W}: nút gợi ý ngắn (POS-5b) "1 bó + 2 cây: áp giá bó · −10.500đ · Alt+G"`);
     await pk().click(); await w();
     ok(await tot() === '109.500' && /Giá sỉ theo gói · 1 bó \+ 2 cây/.test(await ln().innerText()) && /Về giá cây/.test(await pk().innerText()), `${W}: bấm áp → 109.500, dòng ghi "Giá sỉ theo gói · 1 bó + 2 cây"`);
     await ln().getByTestId('ln-name').click(); await pg.locator('#cart-lines').focus(); await kb.press('Alt+g'); await w();

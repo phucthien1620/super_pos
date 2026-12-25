@@ -2,7 +2,7 @@
    Tạo hàng mới có thuộc tính kiểu Số ở Hàng hoá → khai nhánh, gõ Khung & giá, áp, sửa tay một giá (● riêng), gõ tồn đầu ở bảng loại → LƯU:
    máy chủ có đủ loại theo khung + đúng giá, giá riêng giữ, tồn vào sổ qua phiếu điều chỉnh "Tồn khi tạo hàng" (V2-3); tải lại trang khung vẫn còn. */
 import { chromium } from 'playwright';
-import { asUser, BASE } from './seed.mjs';
+import { asUser, BASE, edPg } from './seed.mjs';
 
 let fail = 0;
 const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fail++; };
@@ -12,10 +12,10 @@ for (const a of [{ key: 'loai', label: 'Loại', values: ['Trơn', 'Răng'] }, {
   if (!D.some((x) => x.key === a.key)) D.push(a);
 await call('PUT', 'catalog/settings/attrDefs', D);
 const NAME = 'Dây cuaro e2e ' + (Date.now() % 100000);
-const br = await chromium.launch(), pg = await br.newPage({ viewport: { width: 1440, height: 900 } }), errs = [];
+const br = await chromium.launch(), pg = await edPg(br, { viewport: { width: 1440, height: 900 } }), errs = [];
 pg.on('pageerror', (e) => errs.push(e.message));
 const kb = pg.keyboard, w = (t = 300) => pg.waitForTimeout(t);
-const toast = async () => (await pg.locator('[role=status]').allTextContents()).join(' ');
+const toast = async () => (await pg.locator('[role=status], [data-testid=toast-err]').allTextContents()).join(' ');
 const login = async () => {
   await pg.goto(BASE + '#/hang-hoa'); await w(2000);
   if (await pg.locator('[data-testid=login]').count()) {
@@ -46,7 +46,7 @@ try {
   await pg.fill('[data-testid=v-t] tr[data-k="Trơn-A-25"] [data-col=st]', '3'); await w();
   ok(/một phiếu điều chỉnh.*Tồn khi tạo hàng/.test(await pg.textContent('[data-testid=sb-st]')), 'thanh lưu: một phiếu điều chỉnh, lý do Tồn khi tạo hàng');
   await kb.press('Control+Enter');
-  const st = await pg.waitForFunction(() => [...document.querySelectorAll('[role=status]')].map((x) => x.textContent).join(' ').match(/Đã thêm.*/)?.[0], null, { timeout: 8000 }).then((h) => h.jsonValue()).catch(() => '');
+  const st = await pg.waitForFunction(() => [...document.querySelectorAll('[role=status], [data-testid=toast-err]')].map((x) => x.textContent).join(' ').match(/Đã thêm.*/)?.[0], null, { timeout: 8000 }).then((h) => h.jsonValue()).catch(() => '');
   ok(/phiếu điều chỉnh \(1 dòng tồn · Tồn khi tạo hàng\)/.test(st), 'lưu hàng mới + phiếu điều chỉnh: ' + String(st).slice(0, 120)); await w(1500);
   const p = (await call('GET', 'catalog')).products.find((x) => x.name === NAME);
   ok(p && Object.keys(p.variants.price).length === 51, 'máy chủ có 51 loại theo khung');

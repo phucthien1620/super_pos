@@ -33,7 +33,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     const it = pg.locator('[data-rid=sug]');
     ok(await it.count() === 1 && /2 gợi ý giá bán/.test(await it.innerText()), `${W}: Việc cần làm có việc "Giá bán" (2 gợi ý)`);
     await it.locator('[data-testid=rem-go]').click(); await pg.waitForSelector('[data-testid=pn-sug]'); await w(600);
-    ok(/#\/mua-hang/.test(pg.url()) && /Gợi ý giá bán mới · 2 hàng/.test(await pg.locator('[data-modal]').innerText()), `${W}: "Xem giá" → Mua hàng, mở hộp gợi ý 2 hàng`);
+    ok(!/#\/mua-hang/.test(pg.url()) && /Gợi ý giá bán mới · 2 hàng/.test(await pg.locator('[data-modal]').last().innerText()), `${W}: "Xem giá" → VC-2 mở hộp gợi ý 2 hàng ngay trên POS (không rời trang)`);
     if (W > 1000) ok(await pg.locator('[data-gh]').evaluateAll((e) => e.map((x) => x.dataset.gh).join('|')) === 'Thợ|Đại lý', `${W}: C1 cột nhóm = nhóm đang khai (Thợ, Đại lý)`);
     await pg.selectOption('[data-testid=sg-step]', '1000'); await pg.selectOption('[data-testid=sg-up]', 'up'); await pg.check('[data-testid=sg-def]'); await w();
     const nbK = up1000(keo.base * 19900 / 17300);

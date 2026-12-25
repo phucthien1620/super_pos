@@ -21,7 +21,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     await pg.waitForSelector('[data-pid]'); await w(800); await esc();
     await pg.getByRole('button', { name: 'Hàng mới' }).click(); await w();
     await pg.fill('#np-name', NM); await pg.fill('#np-price', '50000'); await pg.fill('#np-cost', '30000');
-    await pg.locator('#np-cat').selectOption({ label: 'Điện nước › Van & phụ kiện' }); await pg.getByLabel('Thêm 1 vào giỏ ngay sau khi tạo').uncheck();
+    await pg.fill('#np-cat', 'van phu kien'); await pg.waitForTimeout(300); await pg.keyboard.press('Enter'); /* 2026-12-02 gõ tìm nhóm */ await pg.getByLabel('Thêm 1 vào giỏ ngay sau khi tạo').uncheck();
     await kb.press('Control+Enter'); await w(2000);
     let p = await P(NM);
     ok(p && p.floor === 0, `${W}: C1 hàng tạo ở POS: giá sàn 0 (không tự đặt 85%) · ${p?.floor}`);

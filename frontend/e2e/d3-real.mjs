@@ -33,7 +33,7 @@ const newPg = async () => { pg = await (await br.newContext({ viewport: { width:
   pg.on('request', (r) => { if (r.method() === 'POST' && /print\/jobs$/.test(r.url())) sent.push(JSON.parse(r.postData() || '{}')); }); };
 await newPg();
 const w = (t = 250) => pg.waitForTimeout(t), kb = { press: (k) => pg.keyboard.press(k), type: (t, o) => pg.keyboard.type(t, o) };
-const toast = async () => (await pg.locator('[role=status]').allTextContents()).join(' ');
+const toast = async () => (await pg.locator('[role=status], [data-testid=toast-err]').allTextContents()).join(' ');
 const tile = (pid) => pg.locator(`[data-pid="${pid}"]`).first();
 const find = async (q) => { await pg.locator('#q').click(); await pg.fill('#q', q); await w(400); };
 const login = async (n) => {
@@ -46,7 +46,8 @@ try {
   await login('Lan');
   await find('khoa tu dot ba');
   ok(/^Hết$|^HẾT HÀNG$/m.test(await tile('d3het').innerText()), 'tồn 0: ô ghi Hết');
-  await tile('d3het').getByTestId('t-rep').click(); await w(1200);
+  const menu = async () => { await tile('d3het').getByTestId('t-more').click(); await w(300); const it = pg.getByRole('menuitem', { name: /Báo hết hàng/ }); const n = await it.count(); return { it, n }; }; /* POS-17: Báo hết trong ⋯ */
+  await (await menu()).it.click(); await w(1200);
   const n1 = await need();
   ok(n1.length === 1 && n1[0].sig === '0' && n1[0].by === 'Lan', 'nhân viên Báo hết → Cần mua ở máy chủ có hàng, kèm dấu tồn: ' + JSON.stringify(n1));
   await newPg(); await login('Chủ'); await find('khoa tu dot ba');
@@ -55,7 +56,7 @@ try {
   await tile('d3het').click(); await w(); await pg.locator('#q').focus(); await kb.press('F9'); await pg.waitForSelector('#py-ok'); await pg.click('#py-ok'); await w(1500);
   while (await pg.locator('[data-modal]').count()) { await kb.press('Escape'); await w(); }
   await find('khoa tu dot ba');
-  ok(await tile('d3het').getByTestId('t-rep').isVisible(), 'tồn thay đổi sau khi bán → nút Báo hết hiện lại');
+  { const m = await menu(); ok(m.n === 1, 'tồn thay đổi sau khi bán → Báo hết hiện lại trong ⋯'); await kb.press('Escape'); await w(200); }
   /* ---------- Đ3-2 bán theo dải (giá do máy chủ tính theo khung) ---------- */
   const cart = () => pg.evaluate(() => [...document.querySelectorAll('[data-testid=line]')].map((x) => x.querySelector('[data-testid=ln-name]').textContent + ' @' + x.querySelector('[aria-label="Đơn giá"]').value + ' × ' + x.querySelector('[aria-label="Số lượng"]').value));
   await pg.locator('#q').click(); await pg.fill('#q', '2*b52'); await w(400); await kb.press('Enter'); await w();

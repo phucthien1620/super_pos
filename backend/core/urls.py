@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import auth, backup, drafts, mm, sd
+from . import auth, backup, drafts, mm, off, sd, tpl
 
 urlpatterns = [
     path('auth/users', auth.Users.as_view()),
@@ -19,6 +19,10 @@ urlpatterns = [
     path('system/backups/download', backup.Download.as_view()),
     path('system/reset', backup.Reset.as_view()),
     path('drafts', drafts.Drafts.as_view()),
+    path('off/cfg', off.Cfg.as_view()),
+    path('off/mays', off.Mays.as_view()),
+    path('off/mays/<int:mid>', off.MayOne.as_view()),
+    path('off/snap', off.Snap.as_view()),
     path('mm/sync', mm.Sync.as_view()),
     path('mm/grab', mm.Grab.as_view()),
     path('mm/send', mm.Send.as_view()),
@@ -30,5 +34,8 @@ urlpatterns = [
     path('sd/draft', sd.DraftMine.as_view()),
     path('mm/req', mm.Req.as_view()),
     path('mm/req/<int:rid>', mm.ReqOne.as_view()),
+    path('pos/tpls', tpl.Tpls.as_view()),
+    path('pos/tpls/<str:tid>', tpl.TplOne.as_view()),
+    path('pos/tpls/<str:tid>/used', tpl.TplUsed.as_view()),
     path('drafts/<str:did>', drafts.DraftOne.as_view()),
 ]

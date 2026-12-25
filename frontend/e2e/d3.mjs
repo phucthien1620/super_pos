@@ -13,7 +13,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
   const pg = await br.newPage({ viewport: { width: W, height: H } }), errs = [];
   pg.on('pageerror', (e) => errs.push(e.message));
   const kb = pg.keyboard, w = (t = 250) => pg.waitForTimeout(t), ev = (f, a) => pg.evaluate(f, a);
-  const toast = async () => (await pg.locator('[role=status]').allTextContents()).join(' ');
+  const toast = async () => (await pg.locator('[role=status], [data-testid=toast-err]').allTextContents()).join(' ');
   const tile = (pid) => pg.locator(`[data-pid="${pid}"]`).first();
   const find = async (q) => { await pg.locator('#q').click(); await pg.fill('#q', q); await w(300); };
   await pg.goto(URL + '?fresh'); await pg.waitForSelector('[data-pid]');

@@ -1,5 +1,5 @@
 /* Dữ liệu giả để dựng UI trước khi có backend. Chuyển từ docs/wireframes/_shared/mock.js. KHÔNG phải dữ liệu thật. */
-import type { Addr, AttrDef, Category, Customer, Invoice, KRow, Link, PinnedSet, Product } from '../lib/types';
+import type { Addr, AttrDef, Category, Customer, Invoice, KRow, Link, PinnedSet, Product, Unit } from '../lib/types';
 import { freeze } from '../lib/codes';
 import { issue } from '../lib/bars';
 import type { Bank } from '../lib/vietqr';
@@ -10,7 +10,7 @@ export const groups = ['Lẻ', 'Thợ', 'Đại lý'];
 /* DV-4 Mẫu in › Dịch vụ (máy chủ catalog.svcPrint): quy định BH chung · phí kiểm tra (món Sửa chữa) · how mien = miễn khi khách đồng ý sửa / them = thu thêm ·
    kh = không sửa được vẫn thu · phí BH (món Bảo hành). 0 = không thu */
 export const svcp = { war: 'Không bảo hành khi rơi vỡ, vào nước, tự tháo. Hàng đã sửa được bảo hành sửa chữa 30 ngày kể từ ngày trả.', ck: 0, how: 'mien' as 'mien' | 'them', kh: false, bh: 0,
-  rule: [30, 90, 15], ask: 7, last: 15, bo: 30 /* DV-10C3 bổ sung: nhắc lấy lần cuối / gợi ý khách bỏ (ngày) ·  DV-C2 quy định giữ hàng [nhắc, thông báo cuối, xử lý sau] + nhắc hỏi hãng (ngày) */ };
+  rule: [30, 90, 15], ask: 7, last: 15, bo: 30, kt: 4 /* SCX-1 hạn kiểm tra (giờ) ·  DV-10C3 bổ sung: nhắc lấy lần cuối / gợi ý khách bỏ (ngày) ·  DV-C2 quy định giữ hàng [nhắc, thông báo cuối, xử lý sau] + nhắc hỏi hãng (ngày) */ };
 export const zones: { n: string; fee: number }[] = [{ n: 'Nội ô', fee: 20000 }, { n: 'Xã lân cận', fee: 35000 }, { n: 'Huyện khác', fee: 60000 }];
 export const settings = { allowNegative: true, roundMode: 'near' as const, roundStep: 1000 };
 export const pointRule = { earnPer: 10000, valuePerPoint: 100 };
@@ -35,23 +35,34 @@ export const pinned: PinnedSet[] = [
 export const shop = {
   cost: 'bq' as 'bq' | 'cd', war: 'Không',
   /* P23 mã chữ giá vốn: 2 bảng 10 chữ ứng 1…9 0 (Chủ đổi được), bảng đang dùng, làm tròn; nv = nhân viên ngoài được xem vốn dạng chữ. Hạn đổi / trả (P22) */
-  cc: { codes: ['UDTQCXSHNO', 'FLKBVREGPZ'], use: 0, round: 'k1' as 'k1' | 'k0' | 'full', nv: false },
+  cc: { codes: ['UDTQCXSHNO', 'FLKBVREGPZ'], use: 0, round: 'k1', nv: false } as { codes: string[]; use: number; round: 'k1' | 'k0' | 'full'; nv: boolean; show?: 'so' /* VON-1 mặc định hiện số */ },
   retDays: 7,
+  /* BGL-1 hạn báo giá mặc định (Chủ đổi): tel = báo giá ĐT (0 hôm nay · 1 hết ngày mai · 3) · le = khách lẻ có tên · quen = quen / thợ / thầu · off = nhãn "hết hạn" còn hiện trên lưới (ngày) */
+  bg: undefined as { tel?: number; le?: number; quen?: number; off?: number } | undefined,
   /* Lát P · P-2: chip Thương hiệu ảo ở hộp chọn loại (Cả dòng hàng); Chủ bật / tắt ở Thiết lập chung (T-1: mặc định bật) */
   brandChips: true as boolean,
   /* L7 (bước 8): đầu / cuối phiếu in — Chủ nhập ở Hệ thống › Mẫu in; trống thì in chữ mẫu */
   store: { name: '', addr: '', phone: '', foot: '', banks: import.meta.env.VITE_MOCK === '1' ? [{ bank: 'Vietcombank', no: '0071 0012 34567', name: 'NGUYEN VAN MINH', def: true }] : [] } as
-    { name?: string; addr?: string; phone?: string; foot?: string; banks?: Bank[]; logo?: string; logoW?: 's' | 'm' | 'l'; fz?: Partial<Record<'K80' | 'A5' | 'A4', number>>; font?: string /* IN-C4 phông phiếu in; chưa chọn = Lexend */ }, /* Mẫu in · cỡ chữ + logo: logo PNG (data URL), cỡ logo, cỡ chữ theo khổ */ /* Thanh toán · QR: tài khoản nhận chuyển khoản (chỉ Chủ sửa; chỉ bản dữ liệu giả có 1 TK mẫu — bản thật không bao giờ có TK mẫu, tránh QR chuyển tiền nhầm) */
+    { name?: string; addr?: string; phone?: string; foot?: string; banks?: Bank[]; logo?: string; logoW?: 's' | 'm' | 'l'; fz?: Partial<Record<'K80' | 'A5' | 'A4', number>>; font?: string /* IN-C4 phông phiếu in; chưa chọn = Lexend */; hi?: Record<string, string> /* BKH-1 dòng chào khách lẻ theo loại phiếu */ }, /* Mẫu in · cỡ chữ + logo: logo PNG (data URL), cỡ logo, cỡ chữ theo khổ */ /* Thanh toán · QR: tài khoản nhận chuyển khoản (chỉ Chủ sửa; chỉ bản dữ liệu giả có 1 TK mẫu — bản thật không bao giờ có TK mẫu, tránh QR chuyển tiền nhầm) */
   hh: 0 as number | undefined, /* KH-1C5 % hoa hồng người giới thiệu (0 = tắt), chỉ Chủ đổi */
+  gopct: undefined as number | undefined, /* LV % vốn hàng gõ tay (theo giá bán), chỉ Chủ đổi; máy chủ không gửi cho nhân viên ngoài · trống = 70 */
+  kgShow: undefined as import('../lib/kg').KgShow | undefined, /* CN-1 hiện tổng cân nặng (Cài đặt, Chủ / Người nhà, chung mọi máy) */
+  prioUp: undefined as boolean | undefined, /* UT-1 tìm: hàng có cờ ưu tiên lên trước khi khớp ngang nhau (thiếu = bật; Cài đặt, chung mọi máy) */
+  lsMay: undefined as 'tem' | 'k80' | undefined, /* LS-1 tem gói khách lấy sau: máy in tem 50×30 (mặc định) / K80 — chung mọi máy (Cài đặt › Máy in) */
   bot: 1000 as number | undefined, /* Bớt lẻ: tự bớt số lẻ dưới mức này (0 / 500 / 1.000) */
 };
 
 /* Lát P · P-3: bộ so giá (Chủ đặt; máy chủ giữ ở cấu hình cmpSets). T-1: chưa có bộ nào */
 export const cmpSets: { n: string; lines: string[] }[] = [];
+export const kmSets: import('../lib/types').KmSet[] = []; /* KM-1 đợt 2 */
+export const udSets: import('../lib/ud').UdSet[] = []; /* UD-1: chỉ Chủ / Người nhà nhận từ máy chủ */
+/* GTH-1: nhóm thương hiệu Chủ / Người nhà đã bấm "Không trùng" (khoá = tên trong nhóm xếp, nối |) */
+export const brNo: string[] = [];
 export const links: Link[] = []; /* HH-7 hàng đi kèm (máy chủ gửi trong catalog) */
 
 /* H2: 'pid|loại' đổi giá lẻ → Cần in lại tem kệ (máy chủ giữ; in tem kệ xong thì bỏ) */
 export const reprint: string[] = [];
+export const rpWhy: Record<string, string> = {}; /* TKM-1: lý do Cần in lại tem kệ do KM ('pid|' → chữ) */
 
 /* INV-14: danh mục thuộc tính dùng chung (khai một lần; hàng chọn từ đây). values tự gom từ hàng + bộ mẫu ở cuối file */
 export const attrDefs: AttrDef[] = [
@@ -209,6 +220,9 @@ export const products: Product[] = raw.map((p) => ({
   cut: p.remnants ? { roll: 100, keep: 1 } : null, gp: { 'Thợ': {}, 'Đại lý': {}, 'Nhân viên': {} },
   ...p, brand: BRAND[p.id], costAt: D[p.id][0], lastAt: D[p.id][1], lastNcc: D[p.id][2],
 }));
+/* HHM-1 B1: dữ liệu mẫu như sau bước chuyển — đơn vị phụ chưa có giá riêng / % giảm / giá nhóm → "= giá chính × hệ số" */
+const markMul = (us?: Unit[]) => us?.forEach((u, i) => { if (i && u.f !== 1 && !u.w && !u.fixed && !u.disc && !Object.values(u.gp ?? {}).some(Boolean)) u.mul = true; });
+for (const p of products) { markMul(p.units); for (const o of Object.values(p.variants?.ov ?? {})) markMul([p.units[0], ...(o.us ?? [])]); }
 /* giá trị dùng chung = giá trị các hàng đang dùng + bộ mẫu */
 for (const a of attrDefs) {
   const used = products.flatMap((p) => p.variants?.attrs.find((x) => x.key === a.key)?.values ?? []), pre = (a.presets ?? []).flatMap((x) => x.vals);
@@ -283,3 +297,12 @@ export const byId = (id: string): Product => {
 
 /* e2e bản dữ liệu giả (gop.mjs): đưa hàng mẫu vào danh mục; chỉ có khi VITE_MOCK=1 */
 if (import.meta.env.VITE_MOCK === '1' && typeof window !== 'undefined') (window as unknown as { __spos: unknown }).__spos = { products, settings };
+
+/* Người dùng 2026-11-28: màn đăng nhập / chép Zalo / phiếu thu nợ hiện "Cửa hàng ngũ kim ABC" (tên mẫu) → tên thật ở Mẫu in › Thông tin cửa hàng.
+   Màn đăng nhập (chưa tải danh mục) dùng tên đã nhớ trên máy này lần trước; bản dữ liệu giả giữ tên mẫu. */
+export const shopName = () => {
+  if (import.meta.env.VITE_MOCK === '1') return store.name;
+  let n = shop.store?.name ?? '';
+  try { if (n) localStorage.setItem('spos.shopname', n); else n = localStorage.getItem('spos.shopname') ?? ''; } catch { /* máy chặn lưu */ }
+  return n;
+};

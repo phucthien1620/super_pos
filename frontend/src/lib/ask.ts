@@ -4,8 +4,8 @@ import { products } from '../data/mock';
 import { MOCK, api } from './api';
 import { norm } from './search';
 
-export interface AskRow { id: number; kind: 'v' | 't'; pid: string | null; vk: string | null; name: string; st: 'mo' | 'them' | 'bo'; why: string; n: number; all: number; last: string; phones: number; done?: string }
-export interface AskIn { kind: 'v' | 't'; pid?: string; vk?: string; name: string; who?: string; phone?: string; qty?: number | null; note?: string }
+export interface AskRow { id: number; kind: 'v' | 't' | 'n' /* HHD-1: hàng Chưa bán (NCC có) */; pid: string | null; vk: string | null; name: string; st: 'mo' | 'them' | 'bo'; why: string; n: number; all: number; last: string; phones: number; done?: string }
+export interface AskIn { kind: 'v' | 't' | 'n'; pid?: string; vk?: string; name: string; who?: string; phone?: string; qty?: number | null; note?: string }
 export interface AskEv { id: number; at: string; by: string; who: string; phone: string; qty: number | null; note: string }
 export interface Remind { id: number; name: string; pid: string; vid: string | null; who: string; phone: string; d: string }
 export const nk = (s: string) => norm(s).replace(/ø/g, 'o').replace(/\s+/g, ' ').trim();
@@ -28,8 +28,8 @@ const mock = {
     keep(s);
     return s.a.map((a) => rowOf(a, days)).sort((x, y) => +(x.st !== 'mo') - +(y.st !== 'mo') || y.n - x.n || y.all - x.all); },
   add(x: AskIn, by: string) {
-    const s = load(), k = x.kind === 'v' ? x.pid + '|' + x.vk : nk(x.name);
-    let a = s.a.find((y) => y.st === 'mo' && y.kind === x.kind && (x.kind === 'v' ? y.pid + '|' + y.vk : nk(y.name)) === k);
+    const s = load(), kf = (y: { kind: string; pid?: string | null; vk?: string | null; name: string }) => (y.kind === 'v' ? y.pid + '|' + y.vk : y.kind === 'n' ? 'n|' + y.pid + '|' + (y.vk ?? '') : nk(y.name)), k = kf(x);
+    let a = s.a.find((y) => y.st === 'mo' && y.kind === x.kind && kf(y) === k);
     if (!a) { a = { id: ++s.seq, kind: x.kind, pid: x.pid ?? null, vk: x.vk ?? null, name: x.name, st: 'mo', why: '', ev: [] }; s.a.push(a); }
     const e: MEv = { id: ++s.seq, t: Date.now(), at: '', by, who: x.who ?? '', phone: x.phone ?? '', qty: x.qty ?? null, note: x.note ?? '' };
     a.ev.push(e); keep(s); return { ev: e.id, row: rowOf(a, 30) };
@@ -52,5 +52,5 @@ export const askApi = {
 };
 
 /* mở hộp ghi / +1 nhanh từ mọi nơi (POS, hộp chọn loại); AskHost ở App nhận */
-export interface AskOpen { kind: 'v' | 't'; pid?: string; vk?: string; name: string; quick?: boolean }
+export interface AskOpen { kind: 'v' | 't' | 'n'; pid?: string; vk?: string; name: string; quick?: boolean }
 export const openAsk = (x: AskOpen) => window.dispatchEvent(new CustomEvent<AskOpen>('spos-ask', { detail: x }));

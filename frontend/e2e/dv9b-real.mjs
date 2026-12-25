@@ -27,8 +27,8 @@ for (const [W, H] of [[1440, 900], [768, 1024], [390, 844]]) {
     await pg.locator('[role=option]', { hasText: 'Chủ' }).click(); await kb.type('204816', { delay: 20 }); await pg.waitForSelector('[data-pid]'); await w(800); await esc();
     await open();
     const card = pg.locator(`[data-it="${s.no}-1"]`);
-    ok((await card.locator('[data-blk]').evaluateAll((es) => es.map((e) => e.dataset.blk).join(','))) === 'nhan,kiem,bg' && /rỉ nước/.test(await card.getByTestId('it-loi').innerText()),
-      `${W}: C7 ba khối Tiếp nhận → Kiểm tra → Báo giá, lỗi khách báo ở khối Tiếp nhận`);
+    ok((await card.locator('[data-blk]').evaluateAll((es) => es.map((e) => e.dataset.blk).join(','))) === 'nhan' && /rỉ nước/.test(await card.getByTestId('it-loi').innerText()),
+      `${W}: C7 · SCX-1 khối Tiếp nhận (bước chưa tới không hiện), lỗi khách báo ở khối Tiếp nhận`);
     /* C7 lỗi kiểm tra được bắt buộc */
     await card.locator('[data-go=bg]').click(); await w();
     ok(await pg.evaluate(() => document.activeElement?.id === 'bg-kt') && await pg.inputValue('#bg-kt') === '', `${W}: C7 báo giá lần đầu: focus "Lỗi kiểm tra được *" trống (không lấy lỗi khách báo)`);

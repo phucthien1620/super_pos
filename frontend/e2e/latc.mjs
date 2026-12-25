@@ -36,11 +36,12 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
   ok((await ev(() => [...document.querySelectorAll('[data-testid=sup-prof] legend')].map((x) => x.textContent).join('|'))) === 'Liên hệ|Thanh toán|Tài khoản ngân hàng|Ghi chú' && await pg.inputValue('#nf-contact') === 'Chị Thảo (kế toán)', 'Hồ sơ 3 nhóm + Ghi chú, có người liên hệ / địa chỉ / MST');
   if (D) ok(await ev(() => { const f = [...document.querySelectorAll('[data-testid=sup-prof] fieldset')].slice(0, 3).map((x) => Math.round(x.getBoundingClientRect().top)); return f[0] === f[1] && f[1] === f[2]; }), 'Hồ sơ: 3 nhóm cùng hàng');
   await pg.fill('#nf-bank3', 'MB · 0912 000 · BINH MINH'); await kb.press('Enter'); await w(400);
-  ok(/Đã lưu tài khoản 3/.test(await ev(() => document.querySelector('[role=status]')?.textContent ?? '')), 'sửa tại ô, Enter lưu');
+  ok(/Đã lưu tài khoản 3/.test(await ev(() => document.querySelector('[role=status], [data-testid=toast-err]')?.textContent ?? '')), 'sửa tại ô, Enter lưu');
   ok(await noH(), 'không cuộn ngang (Nhà cung cấp)');
 
   /* ---------- phiếu nhập: Nợ cũ · Phát sinh · Nợ sau HĐ, C-1 / C-2 ---------- */
   await pg.click('[data-testid=sup-sum] button:has-text("Nhập hàng")'); await w(500);
+  if (await pg.getByTestId('pn-hd-sum').isVisible().catch(() => false)) { await pg.getByTestId('pn-hd-sum').click(); await w(300); } /* NH-3: điện thoại gói đầu phiếu */
   await pg.fill('#pn-invd', iso(-10)); await w(400);
   ok((await txt('[data-testid=pn-old]')) === '12.383.800' && (await pg.getByTestId('pn-late').count()) === 1 && /11\.383\.800/.test(await txt('[data-testid=pn-d1]')), 'Nợ cũ = nợ trước ngày HĐ (không gồm phiếu chi sau đó); báo có chứng từ sau ngày HĐ');
   ok(/30 ngày từ ngày HĐ/.test(await txt('[data-testid=pn-debt]')) || !(await pg.locator('#pn-q').count()), 'C-1: hạn trả từ ngày HĐ');

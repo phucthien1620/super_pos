@@ -16,10 +16,12 @@ from django.utils import timezone
 
 from core.auth import use_appr
 from core.errors import ApiError
+from core.gio import LATE
 from core.models import audit, next_no
 from purchase.models import Supplier, SupMove
 from purchase.services import ledger as sup_ledger
-from sales.models import Customer, CustMove, DebtAdj, Receipt
+from sales.models import Customer, CustMove, DebtAdj, Receipt, Return
+from sales.services import GN, gof, groups
 
 from .models import Recon
 
@@ -94,6 +96,13 @@ def _cust_d(m):
 @receiver(pre_save, sender=CustMove)
 def _cust_lock(sender, instance, **kw):
     if not instance.pk and instance.amt:
+        z, c = LATE.get(), last('kh', instance.customer_id)
+        if z is not None and c and timezone.localdate(instance.at) <= c.to:  # bill gửi bù thuộc kỳ đã chốt: HĐ giữ ngày bán, dòng nợ vào ngày gửi
+            instance.at = timezone.now()
+            nay = timezone.localdate() <= c.to  # chốt đến chính hôm nay: vẫn ghi (nợ có thật), màn đối chiếu báo lệch sau chốt
+            z.flag('ky', f'Ngày bán thuộc kỳ nợ đã chốt {c.no}: khoản nợ ghi vào ngày gửi' + (', biên bản lệch, cần chốt lại' if nay else ''))
+            if nay:
+                return
         guard('kh', instance.customer_id, _cust_d(instance), instance.by)
 
 
@@ -107,7 +116,35 @@ def cust_rows(c):
     whys.update(Receipt.objects.filter(customer=c).values_list('no', 'how'))
     rows = [{'d': (d := _cust_d(m)) and d.isoformat(), 'k': m.kind, 'ref': m.ref, 'inc': num(max(m.amt, Z)), 'dec': num(max(-m.amt, Z)),
              'why': whys.get(m.ref, '')} for m in ms]
+    gm = groups(c)
+    if gm:  # MHH-2: người mua hộ chịu nợ thay khách → mỗi dòng gs {nhóm: tăng − giảm} để lọc / in đối chiếu theo nhóm
+        al = dict(Receipt.objects.filter(customer=c).values_list('no', 'alloc'))
+        al.update(DebtAdj.objects.filter(customer=c, amt__lt=0).values_list('no', 'alloc'))
+        rv = dict(Return.objects.filter(inv__customer=c).values_list('no', 'inv__no'))
+        for r, m in zip(rows, ms, strict=True):
+            r['gs'] = _gs(m, gm, al, rv)
     return sorted(rows, key=lambda r: (r['d'] or '', KRANK.get(r['k'], 9)))
+
+
+def _gs(m, gm, al, rv):
+    """chia một dòng sổ theo nhóm: bán / CK không về theo HĐ; trả hàng theo HĐ gốc;
+    thu nợ / điều chỉnh giảm theo HĐ được gạch, phần dư (trả trước) = Nợ khác."""
+    if m.kind in ('bh', 'ck', 'tr'):
+        return {gof(gm, rv.get(m.ref, m.ref))[0]: num(m.amt)}
+    out, rest = {}, -m.amt
+    for a in al.get(m.ref) or [] if m.amt < 0 else []:
+        k, v = gof(gm, a['no'])[0], Decimal(str(a['amt']))
+        out[k] = out.get(k, Z) - v
+        rest -= v
+    if rest:
+        out['other'] = out.get('other', Z) - rest
+    return {k: num(v) for k, v in out.items() if v}
+
+
+def grp_of(c):
+    """[[nhóm, tên]] cho tab Công nợ: Riêng mình → Mua hộ cho … (theo tên) → Nợ khác; [] khi không chia nhóm."""
+    gm = groups(c)
+    return [['me', GN['me']], *sorted({v for v in gm.values()}, key=lambda x: x[1]), ['other', GN['other']]] if gm else []
 
 
 def rows_of(kind, party, user):
@@ -133,7 +170,10 @@ def state(kind, party, user):
     _mgr(user)
     if kind not in ('ncc', 'kh'):
         raise ApiError('invalid', 'kind: ncc | kh')
-    return {'rows': rows_of(kind, party, user), 'list': [front(r) for r in Recon.objects.filter(kind=kind, party=party).order_by('-to', '-id')]}
+    out = {'rows': rows_of(kind, party, user)}
+    if kind == 'kh' and (grp := grp_of(Customer.objects.get(pk=party))):
+        out['grp'] = grp
+    return {**out, 'list': [front(r) for r in Recon.objects.filter(kind=kind, party=party).order_by('-to', '-id')]}
 
 
 @transaction.atomic

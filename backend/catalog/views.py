@@ -10,12 +10,43 @@ from . import hh6
 from . import merge as mg
 from . import split as spl
 from . import sug
+from . import prio as pri
+from . import ttval
 
 
 class Catalog(APIView):
     """GET toàn bộ danh mục cho POS + Hàng hoá (nhân viên ngoài không nhận trường vốn)."""
     def get(self, request):
         return Response(sv.catalog(request.user))
+
+
+class RlJobs(APIView):
+    """RL-1: GET phiếu ra lẻ đang giao · POST giao việc."""
+    def get(self, request):
+        from .rl import secret  # CB-2: công thức Bí mật → nhân viên không thấy lượng thành phần nguồn
+        js = sv.setting('rlJobs') if request.user.mgr else [{**secret(j, request.user), 'cong': None} for j in sv.setting('rlJobs')]  # nhân viên không thấy tiền công
+        return Response({'jobs': js, 'hold': sv.hold_front()})
+
+    def post(self, request):
+        from .rl import create
+        return Response(create(request.data, request.user, request), status=201)
+
+
+class RlJobOne(APIView):
+    """RL-1: POST …/done nhận kết quả · POST …/cancel huỷ phiếu."""
+    def post(self, request, no, act):
+        from . import rl
+        if act == 'done':
+            return Response(rl.done(no, request.data, request.user, request))
+        if act == 'cancel':
+            return Response(rl.cancel(no, request.user, request))
+        return Response({'code': 'not_found', 'message': 'Không có thao tác này'}, status=404)
+
+
+class KmSets(APIView):
+    """TKM-1 K7: GET bộ KM mới nhất + Cần in lại tem kệ (trước khi in tem)."""
+    def get(self, request):
+        return Response(sv.kmsets_front())
 
 
 class Products(APIView):
@@ -34,8 +65,12 @@ class ProductOne(APIView):
     permission_classes = [Mgr]
 
     def put(self, request, pid):
-        p = sv.save_product({**request.data, 'id': pid}, request.user, request)
-        return Response(sv.products_by_ids([p.id], request.user)[0])
+        why = request.query_params.get('pos')  # GP-1: sửa giá / vốn ở hộp Thông tin hàng POS → nhật ký giá / vốn ghi nguồn "POS: lý do"
+        src = ('POS: ' + ' '.join(why.split()) if why.strip() else 'POS')[:40] if why is not None else 'Sửa tay'
+        cu = ' '.join((request.query_params.get('cu') or '').split())  # VDV-1: vốn gõ theo đơn vị mua / bán ("310.000/thùng")
+        p, lost = sv.put_product(pid, request.data, request.user, request, src=src, cnote=cu)
+        r = sv.products_by_ids([p.id], request.user)[0]
+        return Response({**r, 'lost': lost} if lost else r)  # chống ghi đè: ô trùng đã giữ bản máy khác → máy báo người dùng
 
 
 class Cats(APIView):
@@ -97,9 +132,16 @@ class Split(APIView):
         return Response(spl.split(pid, request.data.get('keys'), request.data.get('news') or {}, request.user, request))
 
 
+class Tron(APIView):
+    """SX-2 W3: GET → {pid: [lần trộn tại chỗ 7 ngày, 30 ngày]} của hàng có tồn riêng (danh sách Cần trộn)."""
+
+    def get(self, request):
+        return Response(cbm.tron_tai_cho())
+
+
 class Pack(APIView):
-    """HH-5a: POST {mode: d | r, n} Đóng / Rã bộ đóng sẵn (Chủ + Người nhà) → số phiếu + hàng mới (combo + thành phần)."""
-    permission_classes = [Mgr]
+    """HH-5a: POST {mode: d | r, n} Đóng / Rã bộ đóng sẵn (Chủ + Người nhà; SX-1: nhân viên có quyền sx đóng / trộn / chia — combo.pack_api kiểm)
+    → số phiếu + hàng mới (combo + thành phần)."""
 
     def post(self, request, pid):
         no = cbm.pack_api(pid, request.data, request.user, request)
@@ -128,6 +170,17 @@ class MergeDo(APIView):
 
     def post(self, request):
         return Response(mg.merge(request.data, request.user, request))
+
+
+class ValMerge(APIView):
+    """TT-1 C4 gộp giá trị thuộc tính: POST {src | srcs (TT-2), to, backup} → máy chủ đổi mã loại mọi chỗ trong một lần (chỉ Chủ)"""
+    permission_classes = [Chu]
+
+    def post(self, request, key):
+        d, bk = request.data, request.data.get('backup', True) is not False
+        if isinstance(d.get('srcs'), list):  # TT-2: nhiều giá trị một lần
+            return Response(ttval.merge_many(key, d['srcs'], d.get('to'), request.user, request, backup=bk))
+        return Response(ttval.merge_val(key, d.get('src'), d.get('to'), request.user, request, backup=bk))
 
 
 class MergeSug(APIView):
@@ -164,6 +217,14 @@ class Prices(APIView):
 
     def get(self, request, pid):
         return Response(hh6.prices(pid))
+
+
+class PriceOk(APIView):
+    """HHG-1: POST {items: [{pid, key?}]} → "Đã duyệt giá" (Chủ + Người nhà)."""
+    permission_classes = [Mgr]
+
+    def post(self, request):
+        return Response(hh6.approve(request.data.get('items'), request.user, request))
 
 
 class Promote(APIView):
@@ -207,6 +268,13 @@ class Imgs(APIView):
         return Response(pics.main(pid, request.data, request.user, request))
 
 
+class PicsTodo(APIView):
+    """ANH-1: GET danh sách Thêm ảnh nhanh (phân trang, mọi vai trò; kỹ thuật bị cổng chặn)."""
+    def get(self, request):
+        from . import pics
+        return Response(pics.todo(request.query_params, request.user))
+
+
 class ImgOne(APIView):
     """HH-7: DELETE xoá ảnh (Chủ / Người nhà)."""
     def delete(self, request, pid, k):
@@ -236,3 +304,29 @@ class LinkOne(APIView):
     def delete(self, request, lid):
         from . import pics
         return Response(pics.link_del(lid, request.user, request))
+
+
+class BrandMerge(APIView):
+    """GTH-1: POST {from: [tên…], to} đổi tên / gộp / xoá thương hiệu một lượt (Chủ + Người nhà)."""
+    permission_classes = [Mgr]
+
+    def post(self, request):
+        from . import brands
+        return Response(brands.merge(request.data, request))
+
+
+class BrandUndo(APIView):
+    """GTH-1: POST {to, items: [[pid, tên cũ]…]} hoàn tác gộp thương hiệu."""
+    permission_classes = [Mgr]
+
+    def post(self, request):
+        from . import brands
+        return Response(brands.undo(request.data, request))
+
+
+class Prio(APIView):
+    """UT-1 cờ ưu tiên bán: POST {ids, on, vs?, why?, until?} (Chủ / Người nhà)"""
+    permission_classes = [Mgr]
+
+    def post(self, request):
+        return Response(pri.set_prio(request.data, request.user, request))

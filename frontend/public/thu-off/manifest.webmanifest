@@ -1,0 +1,2 @@
+{ "name": "Thử mất mạng · Super POS", "short_name": "Thử mất mạng", "start_url": "./index.html", "scope": "./", "display": "standalone", "lang": "vi",
+  "background_color": "#ffffff", "theme_color": "#ffffff", "icons": [{ "src": "icon.png", "sizes": "192x192", "type": "image/png" }, { "src": "icon512.png", "sizes": "512x512", "type": "image/png" }] }

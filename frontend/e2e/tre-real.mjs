@@ -8,14 +8,14 @@ let fail = 0;
 const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fail++; };
 const PY = process.env.PYTHON || 'python3', BE = new URL('../../backend', import.meta.url).pathname;
 const { call: lan } = await asUser('Lan');
-const T = Date.now() % 100000, day = (n) => new Date(Date.now() + n * 864e5).toLocaleDateString('sv');
+const T = Date.now() % 100000, day = (n) => new Date(Date.now() + n * 864e5).toLocaleDateString('sv', { timeZone: 'Asia/Ho_Chi_Minh' }); // ngày theo giờ VN như máy chủ
 const mk = async (nm, hen) => (await lan('POST', 'svc/sc', { name: nm, phone: '0917 ' + String(T).slice(-3) + ' ' + String(Math.random()).slice(2, 5), hen, items: [{ name: 'Máy khoan TRE ' + T, kind: 'sc', tt: 'Cũ', loi: 'kêu' }] })).no;
 const A = await mk('Trễ TRE ' + T, day(3)), C = await mk('Hôm nay TRE ' + T, day(0)), B = await mk('Đề nghị TRE ' + T, day(5));
 execFileSync(PY, ['manage.py', 'shell', '-c', `import datetime; from django.utils import timezone; from svc.models import Sc; Sc.objects.filter(no='${A}').update(hen=timezone.localdate() - datetime.timedelta(days=2))`], { cwd: BE, env: process.env });
 for (const a of ['kiem', 'de']) await lan('POST', `svc/sc/${B}/step`, { i: 0, a, ...(a === 'de' ? { lk: [{ pid: 'keo', unit: 'lon', q: 1 }] } : {}) });
 const br = await chromium.launch(), errs = [];
 for (const [W, H] of [[1440, 900], [390, 844]]) {
-  const ctx = await br.newContext({ viewport: { width: W, height: H } }), pg = await ctx.newPage(), kb = pg.keyboard, w = (t = 400) => pg.waitForTimeout(t);
+  const ctx = await br.newContext({ timezoneId: 'Asia/Ho_Chi_Minh', viewport: { width: W, height: H } }), pg = await ctx.newPage(), kb = pg.keyboard, w = (t = 400) => pg.waitForTimeout(t);
   pg.on('pageerror', (e) => errs.push(e.message));
   try {
     await pg.goto(BASE + '#/'); await pg.reload(); await pg.waitForSelector('[data-testid=login]'); await w();
@@ -25,7 +25,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     const bd = pg.getByTestId('viec-n');
     ok(await bd.getAttribute('data-late') !== null && /\d+ đã trễ/.test(await pg.locator('[data-testid=topbar] [data-k=j]').getAttribute('aria-label')), `${W}: nút Việc: chấm đỏ có viền, đọc màn hình có số việc trễ`);
     await kb.press('Alt+j'); await w(900);
-    const row = (id) => pg.locator(`[data-rid="${id}"]`), vis = (id) => row(id).locator('[data-testid=rem-due]:visible');
+    const row = (id) => pg.locator(`[data-rid="${id}"], [data-rid^="g${id.replace(/^sc/, '')}|"]`).first() /* DV-18: việc Sửa chữa cùng phiếu gộp một dòng (g<số phiếu>|…) */, vis = (id) => row(id).locator('[data-testid=rem-due]:visible');
     ok(await row('sc' + A).getAttribute('data-late') === '1' && await vis('sc' + A).innerText() === 'Trễ hẹn 2 ngày' && /\blate\b/.test(await vis('sc' + A).getAttribute('class')),
       `${W}: Sửa chữa trễ hẹn → nhãn đỏ đặc "Trễ hẹn 2 ngày"`);
     ok(await vis('sc' + A).evaluate((e) => getComputedStyle(e).backgroundColor !== getComputedStyle(e.closest('[data-modal]')).backgroundColor), `${W}: nhãn đỏ có nền (không chỉ màu chữ)`);

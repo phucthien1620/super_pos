@@ -46,7 +46,7 @@ ok(/Phí giao \(Xã lân cận\)\s*35\.000/.test(await pg.getByTestId('e-sum').i
 await pg.click('#qe-s-none'); await w();
 await pg.screenshot({ path: join(shots, 'docs-qe.png') });
 await pg.click('#qe-save'); await w(400);
-ok(await lines() === 0 && /Đã lưu BG-0008/.test(await pg.locator('[role=status]').innerText()), 'C3 lưu BG-0008: giỏ dọn để bán khách khác');
+ok(await lines() === 0 && /Đã lưu BG-0008/.test(await pg.locator('[role=status], [data-testid=toast-err]').innerText()), 'C3 lưu BG-0008: giỏ dọn để bán khách khác');
 await pg.getByTestId('toast-act').click(); await w();
 ok(await lines() === 2, 'C3 "Mở lại giỏ": giỏ trở lại, phiếu vẫn giữ');
 
@@ -64,7 +64,7 @@ await kb.press('Alt+z'); await w(); await pg.click('#zl-copy'); await w(300);
 ok(/đã chép 2 lần/.test(await pg.getByTestId('q-fu').innerText()), 'C5 chép lại (Alt+Z) chỉ đếm thêm lần');
 
 /* 3 · E1 sửa trong giỏ → phiên bản mới (Chưa gửi) */
-await pg.click('#q-edit'); await pg.waitForSelector('[data-testid=c-mk]');
+await pg.getByTestId('q-more').click(); await pg.click('#q-edit'); await pg.waitForSelector('[data-testid=c-mk]');
 ok((await pg.getByTestId('c-mk').innerText()).includes('Đang sửa BG-0008') && (await pg.locator('#b-conv').innerText()).includes('Lưu phiên bản'), 'E1: nạp vào giỏ POS, nhãn Đang sửa, nút Lưu phiên bản');
 await pg.locator('[data-pid=keo]').click(); await w();
 await (async () => { if (await pg.locator('#b-conv').count()) return pg.click('#b-conv'); await pg.getByTestId('b-more').click(); await pg.getByTestId('b-conv').click(); })(); await w(300); /* Lưu báo giá: ngoài giỏ khi đang lập / sửa phiếu, còn lại trong ⋯ Thêm */
@@ -89,7 +89,7 @@ ok(await pg.locator('#b-later').evaluate((e) => e.classList.contains('pri')), 'B
 await pg.locator('#b-dep').fill('100.000'); await kb.press('Tab'); await w();
 ok(/Cọc sau khi thu: 300\.000đ/.test(await pg.getByTestId('ship-dep-note').innerText()), 'thu thêm cọc ở hộp Giao hàng: cọc sau khi thu 300.000');
 await pg.click('#b-later'); await w(300);
-ok((await pg.getByTestId('o-chips').innerText()).includes('Đợt 1') && /Thu thêm cọc 100\.000đ/.test(await pg.getByTestId('log').innerText()), 'đợt 1 chờ giao + lịch sử thu cọc');
+ok((await pg.getByTestId('o-chips').innerText()).includes('Lần 1') && /Thu thêm cọc 100\.000đ/.test(await pg.getByTestId('log').innerText()), 'đợt 1 chờ giao + lịch sử thu cọc');
 
 /* 6 · ORD-12 khách sửa đơn trong giỏ: không giảm dưới SL đã giao → chặn lưu */
 await pick('DH-0003'); await w(); await pg.click('#o-edit'); await pg.waitForSelector('[data-testid=c-mk]');

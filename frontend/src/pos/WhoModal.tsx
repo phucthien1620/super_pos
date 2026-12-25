@@ -6,7 +6,7 @@ import { drivers } from '../data/mock';
 import { fmt } from '../lib/pricing';
 import { match } from '../lib/search';
 import type { Who } from '../lib/types';
-import { Modal } from '../ui/Modal';
+import { K, Modal } from '../ui/Modal';
 import { NumInput } from '../ui/NumInput';
 import { usePos } from './usePos';
 
@@ -49,12 +49,12 @@ export function WhoModal({ title, unit, cur, pay0, tm0, onPick, onClose }: { tit
     }
   };
   return (
-    <Modal size="sm" title={<span className="inline-flex items-center gap-2 min-w-0"><HardHat className="size-4 flex-none" /><span className="truncate">Người làm · {title}</span></span>} onClose={onClose}
-      footer={<><button className="btn" data-testid="who-later" onClick={() => onPick(null)}>Để sau</button><button className="btn pri flex-1" id="who-ok" onClick={() => ok()}>GIAO · Enter</button></>}>
+    <Modal ce size="sm" title={<span className="inline-flex items-center gap-2 min-w-0"><HardHat className="size-4 flex-none" /><span className="truncate">Người làm · {title}</span></span>} onClose={onClose}
+      footer={<><button className="btn" data-testid="who-later" onClick={() => onPick(null)}>Để sau</button><button className="btn pri flex-1" id="who-ok" onClick={() => ok()}>GIAO<K>Enter</K></button></>}>
       <div ref={box} data-testid="who" onKeyDown={keys}>
         <div className="flex gap-1.5 mb-2" role="tablist">
-          <button role="tab" aria-selected={tab === 'u'} data-k="n" className={`btn sm flex-1 ${tab === 'u' ? 'pri' : ''}`} onClick={() => setTab('u')}>Nhân viên · Alt+N</button>
-          <button role="tab" aria-selected={tab === 'x'} data-k="t" className={`btn sm flex-1 ${tab === 'x' ? 'pri' : ''}`} onClick={() => setTab('x')}>Đối tác ngoài · Alt+T</button>
+          <button role="tab" aria-selected={tab === 'u'} data-k="n" className={`btn sm flex-1 ${tab === 'u' ? 'pri' : ''}`} onClick={() => setTab('u')}>Nhân viên<K>Alt+N</K></button>
+          <button role="tab" aria-selected={tab === 'x'} data-k="t" className={`btn sm flex-1 ${tab === 'x' ? 'pri' : ''}`} onClick={() => setTab('x')}>Đối tác ngoài<K>Alt+T</K></button>
         </div>
         {tab === 'u' ? <>
           <div className="flex flex-wrap gap-1.5">{(d?.users ?? []).map((u, i) => <button key={u.id} data-nv={u.id}

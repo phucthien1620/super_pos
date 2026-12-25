@@ -8,7 +8,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fail++;
 const { call } = await asUser('Chủ');
 const T = Date.now() % 100000, PID = 'cu' + T, NM = 'Ống cắt đoạn ' + T;
 await call('POST', 'catalog/products', { id: PID, code: 'CU' + T, name: NM, alias: '', spec: '', brand: '', cat: 'dn-ong', base: 8000, floor: 0, costFix: 5000, gp: {}, warranty: 'Không',
-  units: [{ n: 'm', f: 1 }, { n: 'đoạn', f: 5 }], saleUnit: 'm', buyUnit: 'm', cut: { roll: 50, keep: 1 } });
+  units: [{ n: 'm', f: 1 }, { n: 'đoạn', f: 5, mul: true }], saleUnit: 'm', buyUnit: 'm', cut: { roll: 50, keep: 1 } });
 await call('POST', 'inventory/adjust', { why: 'Kiểm kê', lines: [{ pid: PID, v: 120 }] });
 const cutOf = async () => (await call('GET', 'catalog')).products.find((p) => p.id === PID);
 const br = await chromium.launch(), errs = [];

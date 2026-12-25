@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { GRA } from '../lib/items';
 import { groupOf } from '../lib/pricing';
 import type { Addr, Customer } from '../lib/types';
-import { Modal } from '../ui/Modal';
+import { K, Modal } from '../ui/Modal';
 import { PinModal } from './Modals';
 import { usePos } from './usePos';
 
@@ -24,8 +24,8 @@ export function AddrEdit({ c, onClose }: { c: Customer; onClose: () => void }) {
     try { await pos.custSave(c.id, { addrs: out }); pos.toast('Đã lưu địa chỉ ' + c.name); onClose(); } catch (e) { setBusy(false); setErr('Chưa lưu được: ' + msg(e)); }
   };
   return (
-    <Modal size="sm" title={'Sửa địa chỉ · ' + c.name} onClose={onClose}
-      footer={<><button className="btn" onClick={onClose}>Huỷ · Esc</button><button className="btn pri flex-1" id="ae-ok" disabled={busy} onClick={() => void save()}>Lưu · Ctrl+Enter</button></>}>
+    <Modal ce fit sheet size="sm" title={'Sửa địa chỉ · ' + c.name} onClose={onClose}
+      footer={<><button className="btn" onClick={onClose}>Huỷ<K>Esc</K></button><button className="btn pri flex-1" id="ae-ok" disabled={busy} onClick={() => void save()}>Lưu<K>Ctrl+Enter</K></button></>}>
       <div className="flex flex-col gap-1.5" data-testid="ae" onKeyDown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); void save(); } }}>
         {ls.map((a, i) => (
           <div key={i} className="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-1.5 items-center">
@@ -60,8 +60,8 @@ export function GroupEdit({ c, onClose }: { c: Customer; onClose: () => void }) 
     if (nv) setPin(true); else void save();
   };
   return (
-    <Modal size="sm" title={'Đổi nhóm giá · ' + c.name} onClose={onClose}
-      footer={<><button className="btn" onClick={onClose}>Huỷ · Esc</button><button className="btn pri flex-1" id="ge-ok" disabled={busy} onClick={ok}>Áp dụng · Enter</button></>}>
+    <Modal ce fit sheet size="sm" title={'Đổi nhóm giá · ' + c.name} onClose={onClose}
+      footer={<><button className="btn" onClick={onClose}>Huỷ<K>Esc</K></button><button className="btn pri flex-1" id="ge-ok" disabled={busy} onClick={ok}>Áp dụng<K>Enter</K></button></>}>
       <div className="flex flex-col gap-2 text-[13px]" data-testid="ge" onKeyDown={(e) => { if (e.key === 'Enter' && (e.target as HTMLElement).tagName !== 'BUTTON') { e.preventDefault(); ok(); } }}>
         <label className="grid gap-0.5 text-[12.5px] font-semibold">Nhóm giá
           <select className="fld" id="ge-g" autoFocus value={g} onChange={(e) => { setG(e.target.value); setErr(''); }}>{GRA().map((x) => <option key={x}>{x}</option>)}</select></label>

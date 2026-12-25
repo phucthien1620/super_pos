@@ -15,7 +15,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
   const kb = pg.keyboard, w = (t = 250) => pg.waitForTimeout(t), ev = (f, a) => pg.evaluate(f, a);
   const txt = (s) => pg.locator(s).first().textContent().then((x) => (x ?? '').replace(/\s+/g, ' '));
   const noH = () => ev(() => document.documentElement.scrollWidth <= innerWidth + 1 && [...document.querySelectorAll('[data-modal]')].every((m) => m.getBoundingClientRect().right <= innerWidth + 1));
-  const modal = () => pg.locator('[data-modal]').last(), toast = async () => (await pg.locator('[role=status]').allTextContents()).join(' ');
+  const modal = () => pg.locator('[data-modal]').last(), toast = async () => (await pg.locator('[role=status], [data-testid=toast-err]').allTextContents()).join(' ');
   const role = async (r) => { const ov = pg.locator('div.fixed.inset-0.z-30'); if (await ov.count() && await ov.first().isVisible()) { await ov.first().click({ position: { x: 5, y: 5 } }); await w(); } /* điện thoại: đóng ngăn giỏ */
     await pg.getByRole('button', { name: 'Mở menu chức năng' }).click(); await pg.locator('label:has-text("Vai trò") select').selectOption(r); await pg.getByRole('button', { name: 'Đóng menu' }).click(); await w(400); };
   const debt = async () => Number((await txt('[data-testid=sup-debt]')).replace(/\D/g, ''));
@@ -55,7 +55,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
   ok(/Điều chỉnh · DC-0001/.test(await txt('[data-testid=led] tr[data-lt=dc]')) && /Lệch khi đối chiếu/.test(await txt('[data-testid=led] tr[data-lt=dc]')), 'Sổ nợ có dòng Điều chỉnh + lý do');
   await pg.click('[data-nt=no]'); await w();
   await role('nha');
-  await pg.getByTestId('sup-adj').click(); await w();
+  await pg.getByTestId('sup-more').click(); await w(200); await pg.getByTestId('sup-adj').click(); await w();
   await modal().locator('[data-am=delta]').click(); await modal().locator('[data-am="1"]').click(); await pg.fill('#adj-v', '100000'); await w();
   ok((await pg.getByTestId('adj-pin').count()) === 1, 'Người nhà: cần PIN Chủ');
   await kb.press('Control+Enter'); await w(300);
@@ -64,7 +64,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
   await kb.press('Control+Enter'); await w(400);
   ok((await debt()) === d0 - 150000, 'Tăng 100.000 (Ctrl+Enter) → nợ tăng');
   await role('nv');
-  ok(!(await pg.getByTestId('sup-adj').count()), 'Nhân viên ngoài không thấy nút Điều chỉnh nợ');
+  ok(!(await pg.getByTestId('sup-adj').count()) && !(await pg.getByTestId('sup-more').count()), 'Nhân viên ngoài không thấy nút Điều chỉnh nợ');
   await role('chu');
   ok(await noH(), 'không cuộn ngang (Nhà cung cấp)');
 

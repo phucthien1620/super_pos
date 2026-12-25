@@ -37,7 +37,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     await pg.getByRole('button', { name: 'Mở menu chức năng' }).first().click(); await w();
     await pg.locator('aside[aria-label="Menu chức năng"]').getByRole('button', { name: 'Báo cáo', exact: true }).click(); await w(1800);
     const s = await call('GET', `reports/sales?from=${iso(t0)}&to=${iso(t0)}&by=ngay`);
-    ok(await pg.locator('[data-tab=dt][aria-selected=true]').count() === 1 && await pg.locator('[data-testid=rp-ky] [data-v=hn][aria-checked=true]').count() === 1, `${W}: ☰ › Báo cáo: tab Doanh thu · lãi, kỳ Hôm nay`);
+    ok(await pg.locator('[data-tab=dt][aria-selected=true]').count() === 1 && (W < 640 ? await pg.inputValue('#rp-kys') === 'hn' : await pg.locator('[data-testid=rp-ky] [data-v=hn][aria-checked=true]').count() === 1), `${W}: ☰ › Báo cáo: tab Doanh thu · lãi, kỳ Hôm nay`);
     ok((await card('dt')) === f(s.cards.dt) && (await card('lai')) === f(s.cards.lai) && (await card('hd')) === f(s.cards.hd), `${W}: thẻ số = máy chủ (doanh thu ${f(s.cards.dt)})`);
     ok((await txt('[data-testid=rp-sum]')).includes(f(s.cards.dt)), `${W}: dòng Cộng = thẻ doanh thu`);
     ok(/chưa có vốn/.test(await txt('[data-testid=rp-miss]')), `${W}: nhắc dòng HĐ chưa có vốn`);
@@ -45,16 +45,16 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     ok(new RegExp('Hàng chưa vốn ' + T).test(await txt('[data-testid=rp-missl]')), `${W}: danh sách dòng chưa có vốn có hàng mới`);
     ok(await noX() && await oneLine(), `${W}: tab Doanh thu không tràn, số không ngắt dòng`);
     await shot('dt');
-    await pg.click('[data-testid=rp-ky] [data-v="7n"]'); await w(1500);
+    await (W < 640 ? pg.selectOption('#rp-kys', '7n') : pg.click('[data-testid=rp-ky] [data-v=\"7n\"]')); await w(1500);
     ok(await pg.locator('[data-bar]').count() === 7, `${W}: 7 ngày → 7 cột`);
     await pg.locator('[data-bar]').nth(6).click(); await w(300);
     ok(/doanh thu [\d.]+ · lãi/.test(await txt('[data-testid=rp-tip]')) && await pg.locator('[data-row][aria-selected=true]').count() === 1, `${W}: chạm cột → số + chọn dòng bảng`);
-    await pg.click('[data-testid=rp-ky] [data-v=tt]'); await w(1500);
+    await (W < 640 ? pg.selectOption('#rp-kys', 'tt') : pg.click('[data-testid=rp-ky] [data-v=\"tt\"]')); await w(1500);
     const pm = new Date(t0.getFullYear(), t0.getMonth(), 0).getDate();
     ok(await pg.locator('[data-bar]').count() === pm, `${W}: Tháng trước → ${pm} cột`);
-    await pg.click('[data-testid=rp-ky] [data-v=hn]'); await w(1200);
+    await (W < 640 ? pg.selectOption('#rp-kys', 'hn') : pg.click('[data-testid=rp-ky] [data-v=\"hn\"]')); await w(1200);
     for (const [b, k] of [['nhom', 'Nhóm hàng'], ['tt', 'Hình thức thanh toán']]) {
-      await pg.click(`[data-testid=rp-by] [data-v=${b}]`); await w(1200);
+      await (W < 640 ? pg.selectOption('#rp-bys', b) : pg.click(`[data-testid=rp-by] [data-v=${b}]`)); await w(1200);
       ok((await txt('[data-testid=rp-tb] th')) === k && (await txt('[data-testid=rp-sum]')).includes(f(s.cards.dt)) && await noX(), `${W}: chia theo ${k}, Cộng = thẻ, không tràn`);
     }
     await shot('by');

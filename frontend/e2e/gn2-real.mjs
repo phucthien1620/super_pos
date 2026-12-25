@@ -25,7 +25,7 @@ const login = async (pg, who, hash) => {
   await pg.waitForSelector('[data-testid=login]', { state: 'detached' }); await pg.waitForTimeout(1200);
   while (await pg.locator('[data-modal]').count()) { await kb.press('Escape'); await pg.waitForTimeout(200); }
 };
-const toast = async (pg) => (await pg.locator('[role=status]').allTextContents()).join(' ');
+const toast = async (pg) => (await pg.locator('[role=status], [data-testid=toast-err]').allTextContents()).join(' ');
 const chu = await mk(1440, 900), kc = chu.keyboard, w = (t = 500) => chu.waitForTimeout(t);
 try {
   /* GN2-3 */
@@ -41,7 +41,7 @@ try {
   ok(new RegExp(`HĐ ${b0.no}`).test(await chu.locator('[data-modal]').last().innerText()) && (await chu.locator('[data-modal]').count()) === 2, 'GN2-5: Alt+H Xem HĐ đè lên phiếu, đúng HĐ');
   await kc.press('Escape'); await w(300);
   ok((await chu.locator('[data-modal]').count()) === 1, 'Esc đóng HĐ, phiếu vẫn mở');
-  await chu.click('#pg-edit'); await w(1500);
+  await chu.getByTestId('pg-more').click(); await w(200); await chu.click('#pg-edit'); await w(1500);
   ok(/Sửa đơn PG/.test(await chu.locator('[data-modal]').last().innerText()), 'Sửa đơn → POS mở hộp sửa đơn của HĐ');
   await chu.fill('#rq-0', '1'); await w(200); await chu.click('#rt-sua'); await w(600);
   await kc.press('F9'); await w(800);
@@ -55,13 +55,28 @@ try {
   await chu.fill('#q', 'keo'); await w(400); await kc.press('Enter'); await w(400);
   await kc.press('F9'); await w(800);
   ok(/Thu khi giao \(COD\)/.test(await chu.locator('[data-modal]').last().innerText()), 'thêm hàng: Thanh toán mở sẵn Thu khi giao (COD)');
-  ok(/LƯU · không in/.test(await chu.locator('#py-save').innerText()), 'GN2-6: Thanh toán có nút LƯU · không in');
+  ok(!await chu.locator('#py-save').count(), 'Thanh toán: bỏ nút LƯU · không in (2026-11-20), Ctrl+Enter vẫn lưu không in');
   const add = +(await chu.getByTestId('pay-need').innerText()).replace(/\D/g, ''); /* giá keo hiện tại (bộ khác có thể đã đổi giá) */
   await kc.press('Control+Enter'); await w(1500);
   ok(/Đã cập nhật phiếu giao/.test(await toast(chu)), 'Ctrl+Enter lưu không in · thông báo "Đã cập nhật phiếu giao"');
   s = await ship(b0.ship);
   const C = 48000 + add, fm = (n) => n.toLocaleString('vi-VN');
   ok(s.cod === C && s.more.length === 2 && s.lines.reduce((a, l) => a + l.qty, 0) === 3, `cùng phiếu ${b0.ship}: 3 lon, cần thu ${fm(C)} (${s.cod}), 2 HĐ sửa`);
+  /* PG-S1 (hen-pg.html W3): phiếu đã sửa đơn → Xem HĐ = "Đơn PG… sau sửa" (dòng ghi HĐ nguồn, còn thu = COD, nút từng HĐ) · 390 / 320 không tràn */
+  while (await chu.locator('[data-modal]').count()) { await kc.press('Escape'); await w(200); }
+  await chu.evaluate(() => { location.hash = '#/giao-nhan'; }); await chu.reload(); await w(1500);
+  await chu.click(`[data-pg="${b0.ship}"]`); await w(500); await kc.press('Alt+h'); await w(700);
+  const sm = await chu.getByTestId('pg-sum').innerText().catch(() => '');
+  ok(new RegExp(`Đơn ${b0.ship} sau sửa`).test(await chu.locator('[data-modal]').last().innerText()) && /bớt 1/.test(sm) && /thêm · /.test(sm) && sm.includes('CÒN THU KHI GIAO') && sm.includes(fm(C)),
+    `PG-S1: Alt+H mở "Đơn ${b0.ship} sau sửa": dòng gốc bớt 1, dòng thêm, còn thu ${fm(C)}`);
+  const vp = chu.viewportSize();
+  for (const vw of [390, 320]) {
+    await chu.setViewportSize({ width: vw, height: 760 }); await w(400);
+    ok(await chu.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1 && [...document.querySelectorAll('[data-testid=pg-sum] *')].every((e) => e.getBoundingClientRect().right <= innerWidth + 1)), `PG-S1 ${vw}: hộp không tràn ngang`);
+  }
+  await chu.setViewportSize(vp); await w(300);
+  await chu.locator(`[data-testid=pg-sum] [data-hd="${b0.no}"]`).click(); await w(700);
+  ok((await chu.locator('[data-modal]').count()) === 3 && new RegExp(`HĐ ${b0.no}`).test(await chu.locator('[data-modal]').last().innerText()), `PG-S1: bấm "${b0.no} · gốc" mở HĐ gốc đè lên`);
   while (await chu.locator('[data-modal]').count()) { await kc.press('Escape'); await w(200); }
   if (await chu.getByRole('button', { name: /BILL MỚI/ }).count()) await chu.getByRole('button', { name: /BILL MỚI/ }).click();
   await call('POST', 'sales/ships', { no: b0.ship, do: 'start', drv: 'u:' + lan.id });
@@ -71,6 +86,7 @@ try {
   await ph.click('[data-tab=dang]'); await wp(300);
   ok(/Lan · 0907 555 102/.test(await ph.locator(`[data-pg="${b0.ship}"] [data-testid=c-drv]`).innerText()), 'GN2-3: thẻ phiếu "Người giao: Lan · 0907 555 102"');
   await ph.click(`[data-pg="${b0.ship}"]`); await wp(500);
+  if (!(await ph.locator('#pg-ckb').isVisible())) { await ph.locator('[data-testid=pg-khac] > summary').click(); await wp(200); } /* GN-10 C2 */
   await ph.click('#pg-ckb'); await wp(300); await ph.fill('#pg-cka', '30.000'); await ph.locator('#pg-cka').press('Tab'); await ph.click('#pg-cksend'); await wp(1200);
   ok(await ph.getByTestId('ck-wait').isVisible() && await ph.getByTestId('ck-poll').isVisible() && !(await ph.locator('#pg-ckok').count()), 'GN2-1: Lan thấy QR + "đang chờ cửa hàng xác nhận", không có nút Đã nhận tiền');
   await ph.click('#pg-ok'); await wp(500);
@@ -98,7 +114,7 @@ try {
   ok(s.st === 'nop' && s.debt === 8000 && s.got === N - 38000 && Object.values(s.ret).reduce((a, b) => a + b, 0) === 1, 'máy chủ: chờ nộp, tiền mặt đúng số gõ, khách nợ 8.000, trả lại 1 lon');
   /* Nộp tiền */
   await chu.goto(BASE + '#/giao-nhan'); await w(1500);
-  const row = chu.locator(`[data-testid=gn-owe] tr[data-drv="u:${lan.id}"]`);
+  const row = chu.locator(`[data-testid=gn-owe] [data-drv="u:${lan.id}"]`);
   ok((await row.innerText()).includes(fm(N - 38000) + 'đ') && /1 món/.test(await row.innerText()), `Tiền đang ở người giao: tiền mặt ${fm(N - 38000)} (không gồm CK), hàng mang về 1 món`);
   await row.locator('[data-nop]').click(); await w(500);
   ok(/không nộp/.test(await chu.locator('[data-modal]').last().innerText()) && await chu.getByTestId('nop-ret').isVisible(), 'Nộp tiền: CK đã nhận không nộp · hàng mang về → phiếu trả hàng');

@@ -84,6 +84,7 @@ await pg.waitForTimeout(100); /* chờ PIN xong ô giá mới nhận giá mới 
 ok((await keoPrice.inputValue()) === '14.000', 'PIN đúng: áp giá 14.000');
 
 /* ô tiền giữ con trỏ */
+await pg.click('[data-testid=c-disc]'); /* GIO-1: ô Giảm giá trong chip */
 const disc = pg.locator('[aria-label="Giảm giá"]');
 await disc.click();
 await pg.keyboard.type('12345');
@@ -145,6 +146,7 @@ await pg.close();
 
 /* GRD-07: tìm nhóm hàng; thương lượng (NEG-06/07) */
 pg = await open(1440, 900);
+if (await pg.getByTestId('cat-slim').isVisible().catch(() => false)) { await pg.getByTestId('cat-slim').click(); await pg.waitForTimeout(200); } /* PSX-1 đợt 2: màn < 1366 cột nhóm thu gọn → mở */ 
 await pg.getByLabel('Tìm nhóm hàng').fill('nhua ong');
 const catBtns = await pg.locator('aside[aria-label="Nhóm hàng"] button[aria-pressed]').allInnerTexts();
 ok(catBtns.join('|') === 'Điện nước|Ống nhựa', 'tìm nhóm "nhua ong": còn Ống nhựa + nhóm cha (' + catBtns.join('|') + ')');

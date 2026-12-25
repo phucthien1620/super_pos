@@ -27,7 +27,7 @@ ok(/#\/du-lieu$/.test(pg.url()) && /Chưa sao lưu 26 giờ/.test(await txt('[da
 ok(await pg.locator('[data-testid=bk-list] [data-f="dem-20261019-020001.sql.gz"]').count() === 1, 'danh sách đọc từ thư mục sao lưu của máy chủ');
 await kb.press('Alt+s'); await w(1500);
 const made = await pg.locator('[data-testid=bk-list] [data-f]').first().getAttribute('data-f');
-ok(/^tay-\d{8}-\d{6}\.sql\.gz$/.test(made) && /✔ Đã sao lưu/.test(await txt('[data-testid=bk-st]')), 'Alt+S → máy chủ sao lưu, bản Bấm tay lên đầu, thẻ xanh: ' + made);
+ok(/^tay-\d{8}-\d{6}\.sql\.gz$/.test(made) && /Đã sao lưu/.test(await txt('[data-testid=bk-st]')), 'Alt+S → máy chủ sao lưu, bản Bấm tay lên đầu, thẻ xanh: ' + made);
 await pg.goto(BASE + '#/'); await pg.waitForSelector('[data-pid]'); await w(800);
 ok(!(await pg.locator('[data-testid=bk-chip]').count()), 'sao lưu xong → hết chip trên POS');
 /* tải về */

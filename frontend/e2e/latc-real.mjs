@@ -35,6 +35,7 @@ ok((await pg.locator('[data-testid=led] tbody tr[data-ref]').evaluateAll((r) => 
 await pg.click('[data-lk=c]'); await w(); await pg.fill('#lk-f', iso(-10)); await w(600);
 ok(/480\.000/.test(await txt('[data-testid=led-head]')) && (await pg.locator('[data-testid=led] tbody tr[data-ref]').count()) === 1, 'kỳ từ (lịch), đến trống = hôm nay: nợ đầu kỳ 480.000, 1 phiếu trong kỳ');
 await pg.click('[data-nt=hs]'); await w();
+if (await pg.getByTestId('sup-ed').count()) { await pg.getByTestId('sup-ed').click(); await w(); } /* hồ sơ chỉ xem · bấm Sửa */
 await pg.fill('#nf-mst', '0309999999'); await kb.press('Enter'); await w(600);
 ok((await call('GET', 'purchase')).sup.find((x) => x.id === sid).mst === '0309999999', 'hồ sơ NCC sửa tại ô → lưu máy chủ');
 /* phiếu nhập: Nợ cũ theo sổ máy chủ */

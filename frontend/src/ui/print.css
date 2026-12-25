@@ -15,6 +15,7 @@
 .prt-kv { display: grid; grid-template-columns: max-content 1fr; gap: 1px 8px; margin-bottom: 6px; }
 .prt-kv > div { display: contents; }
 .prt-kv .k { color: #555; }
+.prt-kv .prt-hi { grid-column: 1 / -1; overflow-wrap: anywhere; } /* BKH-1 dòng chào khách lẻ: cả dòng, không nhãn */
 .prt-K80 .prt-kv { gap: 0 4px; } /* IN-1: K80 nhãn + nội dung cùng dòng, nội dung dài thụt thẳng hàng */
 .prt-big { font-weight: 800; font-size: 1.25em; } /* IN-2: SĐT người nhận trên phiếu giao */
 .prt-K80 .prt-kv .k::after { content: ":"; }
@@ -47,3 +48,18 @@
 .prt .prt-cut { padding-left: 24px; text-indent: -12px; font-size: 11.5px; overflow-wrap: anywhere; } /* thụt treo: dòng xuống hàng thẳng chữ sau ô tick */
 .prt .prt-cut.nt { font-style: italic; font-size: 11px; padding-left: 12px; text-indent: 0; }
 .prt .prt-cut.bad { font-weight: 700; text-decoration: underline; }
+
+/* DC-2 bảng con món dưới chứng từ (biên bản đối chiếu A4) */
+.prt-kt { width: 100%; border-collapse: collapse; margin-top: 2px; font-size: .92em; color: #333; }
+.prt-kt td { border: 0 !important; border-top: 1px dashed #bbb !important; padding: 1px 4px 1px 0 !important; }
+.prt-kt td:first-child { padding-left: 10px !important; overflow-wrap: anywhere; }
+.prt-kt { width: 78%; table-layout: fixed; } /* người dùng 2026-11-28: SL · đơn giá · thành tiền tách cột, hẹp hơn bảng chính (không lẫn cột tiền chứng từ) */
+.prt-kt .nr { text-align: right; white-space: nowrap; width: 17%; padding-left: 8px !important; }
+.prt-kt thead td { border-top: 0 !important; font-size: .88em; color: #555; }
+/* DC-2 bảng kê hàng */
+.prt-bk tr.h td { background: #eee; font-weight: 700; }
+.prt-bk tr.x td { font-style: italic; }
+.prt-bk tr.s td { border-bottom: 2px solid #111; }
+.prt-bk tr.c td { font-size: .92em; color: #444; }
+.prt-bk tr.c td.off { padding-right: 18px; }
+.prt-bk tr.c td:nth-child(2) { padding-left: 14px; }

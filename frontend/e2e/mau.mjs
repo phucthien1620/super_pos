@@ -52,8 +52,8 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
       await pg.click('#b-more'); await w(150);
       const tab = await ev(() => { const b = [...document.querySelectorAll('[data-testid=sp-st] button[aria-pressed=true]')][0]; return b && [getComputedStyle(b).borderBottomColor, getComputedStyle(b).color]; });
       ok(tab && tab[0] === (mode === 'light' ? 'rgb(37, 99, 235)' : 'rgb(96, 165, 250)'), `${mode} · lọc trạng thái đang chọn gạch xanh · ${tab}`);
-      await scr('Hàng hoá · Gợi ý sắp xếp', async () => { await pg.click('#b-sug'); });
-      await pg.click('#b-sug'); await w(200);
+      await scr('Hàng hoá · Gợi ý sắp xếp', async () => { await (async () => { if (!(await pg.locator('#b-sug').isVisible())) await pg.click('#b-more'); await pg.click('#b-sug'); })(); });
+      await (async () => { if (!(await pg.locator('#b-sug').isVisible())) await pg.click('#b-more'); await pg.click('#b-sug'); })(); await w(200);
       await scr('Hàng hoá · hồ sơ', async () => { await ev(() => document.activeElement?.blur()); await kb.press('Alt+a'); });
       await kb.press('Escape'); await w(400); await esc();
       await scr('Nhập hàng', async () => { await ev(() => { location.hash = '#/mua-hang'; }); await w(600); await ev(() => document.activeElement?.blur()); await kb.press('n'); });

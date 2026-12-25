@@ -60,3 +60,14 @@ describe('rank (SCH-03)', () => {
     expect(byRank('keo', l, (x) => x.n, (x) => x.n).map((x) => x.n)).toEqual(['Keo dán ống PVC', 'Băng keo non']);
   });
 });
+
+describe('UT-1 C3: byRank đẩy hàng có cờ', () => {
+  const L = ['Ống PVC hãng A', 'Ống PVC hãng B', 'Co Ống PVC hãng C', 'Ống PPR hãng D'];
+  it('cùng mức khớp: hàng có cờ lên trước; khớp tốt hơn vẫn đứng đầu', () => {
+    const up = (x: string) => x.endsWith('B') || x.endsWith('C');
+    const r = byRank('ong pvc', L, (x) => x, (x) => x, up);
+    expect(r[0]).toBe('Ống PVC hãng B'); /* khớp 0 + cờ */
+    expect(r.indexOf('Ống PVC hãng A')).toBeLessThan(r.indexOf('Co Ống PVC hãng C')); /* khớp 0 không cờ vẫn trước khớp kém có cờ */
+    expect(byRank('ong pvc', L, (x) => x, (x) => x)[0]).toBe('Ống PVC hãng A'); /* không truyền up = như cũ */
+  });
+});

@@ -2,13 +2,13 @@
    Chủ tạo hàng nhiều loại vốn BQ có tồn + vốn đầu ở hồ sơ → máy chủ: vốn loại = vốn đầu, phiếu "Tồn khi tạo hàng" ghi vốn đầu kỳ từng dòng; loại không gõ vốn → trống. */
 import { execFileSync } from 'node:child_process';
 import { chromium } from 'playwright';
-import { asUser, BASE } from './seed.mjs';
+import { asUser, BASE, edPg } from './seed.mjs';
 
 let fail = 0;
 const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fail++; };
 const PY = process.env.PYTHON || 'python3', BE = new URL('../../backend', import.meta.url).pathname, NAME = 'Ống thử vốn đầu';
 const { call } = await asUser('Chủ');
-const br = await chromium.launch(), pg = await br.newPage({ viewport: { width: 1440, height: 900 } }), errs = [];
+const br = await chromium.launch(), pg = await edPg(br, { viewport: { width: 1440, height: 900 } }), errs = [];
 pg.on('pageerror', (e) => errs.push(e.message));
 const kb = pg.keyboard, w = (t = 250) => pg.waitForTimeout(t);
 const attr = async (t) => { await pg.click('#a-new'); await w(80); await kb.type(t); await w(); await kb.press('Enter'); await w(); };
@@ -22,13 +22,14 @@ try {
   await pg.evaluate(() => document.getElementById('e-addv').click()); await w();
   await attr('Đường kính (Ø)');
   await pg.fill('#v1-add', '40 50'); await pg.press('#v1-add', 'Enter'); await w(); await kb.press('Escape'); await w();
-  ok((await pg.getByTestId('vd-h').count()) === 1, 'hàng mới vốn BQ: cột Vốn đầu');
-  await pg.fill('#vp-0', '60000'); await pg.fill('#vp-1', '80000');
+  await pg.click('#vt-k'); await w(); /* HHV-1: cột Vốn đầu ở thẻ Kho */
+  ok((await pg.getByTestId('vd-h').count()) === 1, 'hàng mới vốn BQ: cột Vốn đầu (thẻ Kho)');
+  await pg.click('#vt-g'); await w(); await pg.fill('#vp-0', '60000'); await pg.fill('#vp-1', '80000');
   await pg.fill('#vs-0', '5'); await pg.press('#vs-0', 'Tab'); await pg.fill('#vs-1', '3'); await pg.press('#vs-1', 'Tab');
-  await pg.fill('#vc-0', '42000'); await pg.press('#vc-0', 'Tab'); await w();
+  await pg.click('#vt-k'); await w(); await pg.fill('#vc-0', '42000'); await pg.press('#vc-0', 'Tab'); await w();
   ok(/1 loại có tồn chưa có vốn đầu/.test(await pg.getByTestId('sb-vd').innerText().catch(() => '')), 'thanh lưu nhắc 1 loại có tồn chưa có vốn đầu');
   await kb.press('Control+Enter');
-  const t = await pg.waitForFunction(() => [...document.querySelectorAll('[role=status]')].map((x) => x.textContent).join(' ').match(/Đã thêm.*/)?.[0], null, { timeout: 8000 }).then((h) => h.jsonValue()).catch(() => '');
+  const t = await pg.waitForFunction(() => [...document.querySelectorAll('[role=status], [data-testid=toast-err]')].map((x) => x.textContent).join(' ').match(/Đã thêm.*/)?.[0], null, { timeout: 8000 }).then((h) => h.jsonValue()).catch(() => '');
   ok(/vốn đầu 1 loại/.test(t), 'lưu: báo vốn đầu 1 loại · ' + String(t).slice(0, 140)); await w(2000);
   const p = (await call('GET', 'catalog')).products.find((x) => x.name === NAME);
   ok(p && p.variants.cost?.['40'] === 42000 && p.variants.cost?.['50'] == null && p.variants.stock['40'] === 5 && p.variants.stock['50'] === 3, 'máy chủ: vốn loại Ø40 = 42.000 (vốn đầu), Ø50 chưa có vốn; tồn 5 / 3 ' + JSON.stringify([p?.variants.cost, p?.variants.stock]));

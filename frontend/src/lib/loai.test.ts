@@ -13,7 +13,7 @@ const mk = P({ id: 'mk-t', name: 'Mũi khoan', units: [{ n: 'cái', f: 1 }, { n:
   variants: { attrs: [{ label: 'Cỡ', values: ['1mm', '8mm', '14mm'] }], price: { '1mm': 5000, '8mm': 18000, '14mm': 45000 }, stock: { '1mm': 100, '8mm': 100, '14mm': 100 },
     ov: { '1mm': { u: { 'hộp': 20 } }, '14mm': { u: { 'hộp': 0 } }, '8mm': { gp: { 'Thợ': 17000 }, tiers: { 'Lẻ': { 'cái': [{ min: 5, v: 17500, t: 'đ' }] } } } } } });
 /* dây xích mạ: mua kg bán mét, hệ số chung 0 = mỗi loại tự đặt */
-const xm = P({ id: 'xm-t', name: 'Dây xích mạ', units: [{ n: 'mét', f: 1 }, { n: 'kg', f: 0 }], saleUnit: 'mét', buyUnit: 'kg',
+const xm = P({ id: 'xm-t', name: 'Dây xích mạ', units: [{ n: 'mét', f: 1 }, { n: 'kg', f: 0, mul: true }], saleUnit: 'mét', buyUnit: 'kg',
   variants: { attrs: [{ label: 'Cỡ', values: ['3mm', '8mm'] }], price: { '3mm': 12000, '8mm': 70000 }, stock: { '3mm': 48, '8mm': 6 }, ov: { '3mm': { u: { kg: 4.8 } }, '8mm': { u: { kg: 0.6 } } } } });
 products.push(mk, xm);
 const L = (pid: string, vid: string, unit: string, qty: number) => ({ pid, vid, unit, qty, override: null });
@@ -79,7 +79,7 @@ describe('Hồ sơ v3 · giá', () => {
     expect(calc(L('v3-t', '21', 'bó', 1), 'Lẻ').unitPrice).toBe(342000);
   });
   it('bỏ tick chung: đơn vị (mỗi loại tự hệ số), giá nhóm (chỉ giá riêng), bậc thang (không bậc)', () => {
-    const q = P({ ...v3, id: 'v3-ch', ch: { u: false, gp: false, tier: false }, variants: { ...v3.variants!, ov: { '21': { us: [{ n: 'bó', f: 12 }], gp: { 'Thợ': 35000 } } } } });
+    const q = P({ ...v3, id: 'v3-ch', ch: { u: false, gp: false, tier: false }, variants: { ...v3.variants!, ov: { '21': { us: [{ n: 'bó', f: 12, mul: true }], gp: { 'Thợ': 35000 } } } } });
     products.push(q);
     expect(unitsOf(q, '21').map((u) => `${u.n}=${u.f}`)).toEqual(['cây=1', 'bó=12']);
     expect(unitsOf(q, '90').map((u) => u.n)).toEqual(['cây']);
@@ -93,7 +93,7 @@ describe('Hồ sơ v3 · giá', () => {
 describe('Hồ sơ v3 · đơn vị riêng từng loại', () => {
   const xr = P({ id: 'xr-t', name: 'Dây xích riêng', units: [{ n: 'mét', f: 1 }], saleUnit: 'mét', buyUnit: 'mét', ch: { u: false },
     variants: { attrs: [{ label: 'Cỡ', values: ['3mm', '8mm'] }], price: { '3mm': 12000, '8mm': 70000 }, stock: { '3mm': 100, '8mm': 100 },
-      ov: { '3mm': { us: [{ n: 'kg', f: 4.8 }, { n: 'cuộn', f: 50, disc: 5 }], bu: 'kg', su: 'cuộn' }, '8mm': { us: [{ n: 'bao', f: 25 }], bu: 'bao' } } } });
+      ov: { '3mm': { us: [{ n: 'kg', f: 4.8, mul: true }, { n: 'cuộn', f: 50, disc: 5 }], bu: 'kg', su: 'cuộn' }, '8mm': { us: [{ n: 'bao', f: 25, mul: true }], bu: 'bao' } } } });
   products.push(xr);
   it('đơn vị của loại = đơn vị chính chung + đơn vị riêng; loại khác không thấy', () => {
     expect(unitsOf(xr, '3mm').map((u) => `${u.n}=${u.f}`)).toEqual(['mét=1', 'kg=4.8', 'cuộn=50']);

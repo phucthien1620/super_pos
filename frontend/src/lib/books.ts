@@ -1,5 +1,5 @@
 /* Lát C · B8 Sổ chứng từ (DUYỆT WIREFRAME Mua hàng · Sổ chứng từ · Lát C, 2026-10-19; wireframe so-chung-tu.html).
-   Bản thật: máy chủ gộp + lọc + chia trang (GET books, books.xlsx). Bản dữ liệu giả: gom từ trạng thái trong máy (HĐ, phiếu trả, báo giá / đơn đặt / đợt giao,
+   Bản thật: máy chủ gộp + lọc + chia trang (GET books, books.xlsx). Bản dữ liệu giả: gom từ trạng thái trong máy (HĐ, phiếu trả, báo giá / đơn đặt / lần giao,
    mua hàng, phiếu thu / chi) rồi lọc giống máy chủ. Nhân viên ngoài không thấy phiếu nhập, trả NCC, thu / chi. */
 import { customers } from '../data/mock';
 import type { Doc } from './docs';
@@ -9,15 +9,15 @@ import { dmy, offIso, supName, type PurState } from './pur';
 import { norm } from './search';
 import type { CashDoc, Invoice } from './types';
 
-export type BK = 'ban' | 'tra' | 'bg' | 'dd' | 'gh' | 'pn' | 'tn' | 'tc' | 'dc' | 'bb' | 'kho';
-export const BTYPES: [BK, string][] = [['ban', 'HĐ bán'], ['tra', 'Trả hàng'], ['bg', 'Báo giá'], ['dd', 'Đơn đặt'], ['gh', 'Đợt giao'], ['pn', 'Phiếu nhập'], ['tn', 'Trả NCC'], ['tc', 'Thu/Chi'], ['dc', 'Điều chỉnh nợ'], ['bb', 'Biên bản đối chiếu'], ['kho', 'Phiếu kho']];
+export type BK = 'ban' | 'tra' | 'bg' | 'dd' | 'gh' | 'pn' | 'tn' | 'tc' | 'dc' | 'bb' | 'kho' | 'pmh';
+export const BTYPES: [BK, string][] = [['ban', 'HĐ bán'], ['tra', 'Trả hàng'], ['bg', 'Báo giá'], ['dd', 'Đơn đặt'], ['gh', 'Lần giao'], ['pn', 'Phiếu nhập'], ['tn', 'Trả NCC'], ['tc', 'Thu/Chi'], ['dc', 'Điều chỉnh nợ'], ['bb', 'Biên bản đối chiếu'], ['kho', 'Phiếu kho'], ['pmh', 'Phiếu mua hàng']];
 export const BNAME = Object.fromEntries(BTYPES) as Record<BK, string>;
 export const MGR_ONLY: BK[] = ['pn', 'tn', 'tc', 'dc', 'bb']; /* dc (Lát D): phiếu điều chỉnh nợ NCC / khách · bb (Lát E): biên bản chốt đối chiếu */
 export const PAGE = 50;
 export type BLine = { name: string; qty: number; unit: string; total: number | null; now?: string }; /* now: hàng đã gộp → hàng / loại đích hiện nay */
-export type BRow = { k: BK; no: string; d: string; tm: string; who: string; amt: number | null; st: string; by: string; sub?: string; ref?: string; lines?: BLine[]; ncc?: number; pid?: string };
+export type BRow = { k: BK; no: string; d: string; tm: string; who: string; amt: number | null; st: string; by: string; sub?: string; ref?: string; lines?: BLine[]; ncc?: number; pid?: string; mh?: string; gt?: string /* MHH-1 A3 người mua hộ / giới thiệu */; cid?: string; nk?: string /* KHG-1 tên gợi nhớ (màn hình) */ };
 export type BRes = { rows: BRow[]; n: number; page: number; pages: number; sum: { ban: number; nhap?: number; thu?: number; chi?: number }; types: BK[]; from: string | null; to: string };
-export type BQ = { from?: string | null; to?: string | null; types: BK[]; q: string; page: number };
+export type BQ = { from?: string | null; to?: string | null; types: BK[]; q: string; page: number; buyer?: string; ref?: string };
 
 const cname = (id: string) => customers.find((c) => c.id === id)?.name ?? id;
 const vnd = (n: number) => n.toLocaleString('vi-VN');
@@ -28,7 +28,7 @@ export function collect(x: Src): BRow[] {
   const out: BRow[] = [];
   for (const h of x.hist) {
     const t = h.lines.reduce((a, l) => a + l.total, 0), owe = /Ghi nợ ([\d.]+)/.exec(h.pay)?.[1];
-    out.push({ k: 'ban', no: h.no, d: offIso(-h.day), tm: h.time, who: h.name, amt: t, st: owe ? 'Còn nợ ' + owe : 'Đã thu', by: h.by, lines: h.lines.map((l) => ({ name: fullName(l), qty: l.qty, unit: l.unit, total: l.total, now: nowTxt(l.pid, l.vid) })) });
+    out.push({ k: 'ban', no: h.no, d: offIso(-h.day), tm: h.time, who: h.name, amt: t, st: owe ? 'Còn nợ ' + owe : 'Đã thu', by: h.by, lines: h.lines.map((l) => ({ name: fullName(l) + (l.as ? ` (${l.as})` : ''), qty: l.qty, unit: l.unit, total: l.total, now: nowTxt(l.pid, l.vid) })) });
   }
   for (const r of x.rets) out.push({ k: 'tra', no: r.no, d: offIso(0), tm: '', who: x.hist.find((h) => h.no === r.hd)?.name ?? '', amt: -r.refund, st: r.how, by: '', ref: r.hd, sub: r.reason });
   for (const d of x.docs) {
@@ -60,4 +60,5 @@ export function search(all: BRow[], q: BQ, mgr: boolean): BRes {
   return { rows: rows.slice((page - 1) * PAGE, page * PAGE), n: rows.length, page, pages, sum: { ban: s('ban') + s('tra'), ...(mgr ? { nhap: s('pn') + s('tn'), thu: s('tc', 1), chi: -s('tc', -1) } : {}) },
     types: BTYPES.map((t) => t[0]).filter((k) => mgr || !MGR_ONLY.includes(k)), from: q.from || null, to };
 }
-export const bqs = (q: BQ) => new URLSearchParams({ ...(q.from ? { from: q.from } : {}), ...(q.to ? { to: q.to } : {}), types: q.types.join(','), q: q.q, page: String(q.page) });
+export const bqs = (q: BQ) => new URLSearchParams({ ...(q.from ? { from: q.from } : {}), ...(q.to ? { to: q.to } : {}), types: q.types.join(','), q: q.q, page: String(q.page),
+  ...(q.buyer ? { buyer: q.buyer } : {}), ...(q.ref ? { ref: q.ref } : {}) });

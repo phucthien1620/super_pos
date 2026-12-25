@@ -9,6 +9,8 @@ from . import services as sv
 
 class Jobs(APIView):
     """POST lệnh in (mọi vai trò) · GET trạng thái máy in + lệnh gần nhất (Chủ / Người nhà)."""
+    kt_ok = True  # NV-5: nhân viên kỹ thuật in tem phiếu sửa
+
     def get_permissions(self):
         return [Mgr()] if self.request.method == 'GET' else super().get_permissions()
 
@@ -21,6 +23,8 @@ class Jobs(APIView):
 
 class JobOne(APIView):
     """GET trạng thái một lệnh (máy quầy theo dõi) · POST In lại lệnh lỗi (Chủ / Người nhà, Mẫu in › Máy in)."""
+    kt_ok = True  # NV-5: nhân viên kỹ thuật in tem phiếu sửa
+
     def get_permissions(self):
         return [Mgr()] if self.request.method == 'POST' else super().get_permissions()
 

@@ -38,13 +38,19 @@ for (const [W, H] of [[1440, 900], [390, 844], [320, 700]]) {
     await pg.locator('#q').focus(); await kb.press('F4'); await w(400); await kb.type('đang gõ dở');
     await sell('b' + W);
     const s3 = await until(() => pg.getByTestId('live-wait').isVisible());
-    ok(s3 > 0 && /Hoá đơn.*vừa được Lan cập nhật · Tải lại \(Alt\+R\)/.test(await pg.getByTestId('live-wait').innerText()), `${W}: C3 đang mở hộp → không tải đè, hiện "… vừa được Lan cập nhật · Tải lại (Alt+R)"`);
+    ok(s3 > 0 && /Hoá đơn.*vừa được Lan cập nhật · Tải lại \(Alt\+R\)/.test(await pg.getByTestId('live-wait').getAttribute('aria-label')), `${W}: C3 đang mở hộp → không tải đè, hiện "… vừa được Lan cập nhật · Tải lại (Alt+R)"`);
     { /* LB-1: chip không che nút của hộp; điện thoại: nằm trên thanh tiêu đề (cao 48px), một dòng, không tràn */
-      const r = await pg.getByTestId('live-wait').boundingBox(), btns = await pg.locator('[data-modal] button:visible').evaluateAll((bs) => bs.map((b) => b.getBoundingClientRect().toJSON()));
+      const r = await pg.getByTestId('live-wait').boundingBox(), btns = await pg.locator('[data-modal] button:visible:not([data-testid=live-wait])').evaluateAll((bs) => bs.map((b) => b.getBoundingClientRect().toJSON())) /* UX-1: chip ở trong hộp: không tính chính nó */;
       const hit = btns.filter((b) => !(b.right <= r.x || b.left >= r.x + r.width || b.bottom <= r.y || b.top >= r.y + r.height) && !(b.width <= 44 && b.top < 48)).length; /* nút Đóng X ở tiêu đề: chip đặt bên trái nó */
       ok(!hit && (W >= 1024 || (r.y + r.height <= 48 && r.height < 34)) && r.x + r.width <= W, `${W}: LB-1 chip "Tải lại" không che nút trong hộp${W < 1024 ? ', nằm trên thanh tiêu đề, một dòng' : ''} (y ${Math.round(r.y)}, cao ${Math.round(r.height)})`);
+      /* UX-1: chip nằm trong thanh tiêu đề của hộp, không đè chữ tiêu đề */
+      const ux = await pg.getByTestId('live-wait').evaluate((b) => { const m = b.closest('[data-modal]'), t = m?.querySelector('b'); const x = b.getBoundingClientRect(), y = t?.getBoundingClientRect();
+        return { inHead: !!b.closest('[data-live-slot]'), clear: !!y && (y.right <= x.left + 1 || y.left >= x.right - 1 || y.bottom <= x.top || y.top >= x.bottom) }; });
+      ok(ux.inHead && ux.clear, `${W}: UX-1 chip ở trong thanh tiêu đề hộp, không đè tiêu đề`);
       await pg.screenshot({ path: (process.env.SHOT || '/tmp') + `/lb1-${W}.png` }).catch(() => {}); }
-    { const n = await pg.getByTestId('walk-note').boundingBox(); /* LB-2: dòng mô tả khách mua nhanh không bị bóp (≤ 2 dòng, rộng ≥ 200px) */
+    { const nt = pg.getByTestId('walk-note'), fi = pg.locator('[data-modal] input[aria-label="Tìm khách"]'); /* LB-2: dòng mô tả khách mua nhanh không bị bóp (≤ 2 dòng, rộng ≥ 200px) */
+      if (W < 640) { ok(!(await nt.isVisible()), `${W}: đang gõ tìm khách → khung Khách mua nhanh nhường chỗ cho kết quả`); await fi.fill(''); await nt.waitFor(); }
+      const n = await nt.boundingBox(); if (W < 640) await fi.fill('đang gõ dở');
       ok(n && n.height <= 36 && n.width >= 200, `${W}: LB-2 "không lưu hồ sơ · không nợ · không điểm" không bị bóp (rộng ${Math.round(n?.width)}, cao ${Math.round(n?.height)})`); }
     await kb.press('Alt+r'); await w(800);
     ok(!(await pg.getByTestId('live-wait').count()) && await pg.inputValue('[aria-label="Tìm khách"]') === 'đang gõ dở', `${W}: C3 Alt+R tải lại, chữ đang gõ giữ nguyên`);

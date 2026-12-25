@@ -65,6 +65,9 @@ def sync(user):
     for a in Ask.objects.select_for_update().filter(st='mo', kind='v'):
         if Variant.objects.filter(product_id=a.product_id, key=a.vk, gone=False).exists():
             _done(a, user)
+    for a in Ask.objects.select_for_update(of=('self',)).filter(st='mo', kind='n', product__st='ban').select_related('product'):  # HHD-1: hàng NCC có → Bắt đầu bán
+        if not a.vk or not (Variant.objects.filter(product_id=a.product_id, key=a.vk, gone=False).values_list('ov', flat=True).first() or {}).get('st'):
+            _done(a, user)  # HHG-1: loại Chưa bán → chỉ "đã thêm" khi loại đó thành Đang bán
 
 
 def rows(prm, user):
@@ -93,7 +96,7 @@ def _ev(e, d):
 
 @transaction.atomic
 def add(d, user):
-    """ghi +1 lần hỏi: kind v {pid, vk, name} · kind t {name}; khách / SĐT / SL / ghi chú tuỳ chọn"""
+    """ghi +1 lần hỏi: kind v {pid, vk, name} · kind t {name} · kind n {pid} (hàng Chưa bán, NCC có); khách / SĐT / SL / ghi chú tuỳ chọn"""
     kind = d.get('kind')
     if kind == 'v':
         p = Product.objects.filter(pk=d.get('pid')).first()
@@ -105,6 +108,14 @@ def add(d, user):
         name = str(d.get('name') or f'{p.name} {vk}').strip()[:160]
         a = (Ask.objects.select_for_update().filter(st='mo', kind='v', product=p, vk=vk).first()
              or Ask.objects.create(kind='v', product=p, vk=vk, name=name, nk=nk(name)))
+    elif kind == 'n':  # HHD-1 đợt 2: hàng "Chưa bán (NCC có)" — khoá = hàng · HHG-1 W3: loại Chưa bán — khoá = hàng + loại (vk)
+        p, vk = Product.objects.filter(pk=d.get('pid')).first(), str(d.get('vk') or '')
+        v = Variant.objects.filter(product=p, key=vk, gone=False).first() if p and vk else None
+        if not p or (p.st != 'ncc' if not vk else not v or (v.ov or {}).get('st') != 'ncc'):
+            raise ApiError('invalid', 'Hàng / loại này không ở trạng thái Chưa bán (NCC có)', {'field': 'pid'})
+        name = f'{p.name} {d.get("name") or vk}'.strip()[:160] if vk else p.name[:160]
+        a = (Ask.objects.select_for_update().filter(st='mo', kind='n', product=p, vk=vk).first()
+             or Ask.objects.create(kind='n', product=p, vk=vk, name=name, nk=nk(name)))
     elif kind == 't':
         name = re.sub(r'\s+', ' ', str(d.get('name') or '')).strip()[:160]
         if not name:

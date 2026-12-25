@@ -16,7 +16,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
   const txt = (s) => pg.locator(s).first().textContent().then((x) => (x ?? '').replace(/\s+/g, ' '));
   const num = async (s) => Number((await txt(s)).replace(/\D/g, ''));
   const noH = () => ev(() => document.documentElement.scrollWidth <= innerWidth + 1 && [...document.querySelectorAll('[data-modal]')].every((m) => m.getBoundingClientRect().right <= innerWidth + 1));
-  const toast = async () => (await pg.locator('[role=status]').allTextContents()).join(' ');
+  const toast = async () => (await pg.locator('[role=status], [data-testid=toast-err]').allTextContents()).join(' ');
   const modal = () => pg.locator('[data-modal]').last();
   await pg.goto(URL); await ev(() => localStorage.clear()); await pg.goto(URL + '#/mua-hang'); await w(600);
   await pg.getByRole('tab', { name: /Nhà cung cấp/ }).click(); await w();

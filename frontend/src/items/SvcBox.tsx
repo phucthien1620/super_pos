@@ -6,7 +6,7 @@ import { cats, products } from '../data/mock';
 import { autoCode } from '../lib/items';
 import { saved } from '../lib/sync';
 import type { Category, Product, Sv } from '../lib/types';
-import { Modal } from '../ui/Modal';
+import { Modal, K } from '../ui/Modal';
 import { NumInput } from '../ui/NumInput';
 import { blank } from './ItemEditor';
 
@@ -43,8 +43,8 @@ export function SvcBox({ id, mgr, onClose, onSaved }: { id?: string; mgr: boolea
   }
   const e = (f: string) => (err?.[0] === f ? <span className="text-[11.5px] text-danger" role="alert">{err[1]}</span> : null);
   return (
-    <Modal size="md" title={p0 ? 'Sửa dịch vụ · ' + p0.name : 'Dịch vụ mới'} onClose={onClose}
-      footer={<><button className="btn" onClick={onClose}>Huỷ</button><button className="btn pri flex-1" data-testid="sv-save" disabled={busy} onClick={() => void save()}>{busy ? 'ĐANG LƯU…' : mgr && p0?.st === 'cho' ? 'DUYỆT + LƯU · Ctrl+Enter' : 'LƯU · Ctrl+Enter'}</button></>}>
+    <Modal fit size="md" title={p0 ? 'Sửa dịch vụ · ' + p0.name : 'Dịch vụ mới'} onClose={onClose}
+      footer={<><button className="btn" onClick={onClose}>Huỷ</button><button className="btn pri flex-1" data-testid="sv-save" disabled={busy} onClick={() => void save()}>{busy ? 'ĐANG LƯU…' : mgr && p0?.st === 'cho' ? <>DUYỆT + LƯU<K>Ctrl+Enter</K></> : <>LƯU<K>Ctrl+Enter</K></>}</button></>}>
       <div className="grid gap-2 sm:grid-cols-2 text-[13px]" data-testid="sv-ed"
         onKeyDown={(ev) => { const tg = ev.target as HTMLInputElement; if (ev.key === 'Enter' && (ev.ctrlKey || (tg.tagName === 'INPUT' && tg.type !== 'radio'))) { ev.preventDefault(); void save(); } }}>
         <label className="min-w-0 sm:col-span-2"><span className="lbl">Tên dịch vụ *</span><input id="sv-n" className="fld" autoFocus maxLength={160} placeholder="VD: Công lắp đặt" value={name} onChange={(x) => setName(x.target.value)} />{e('sv-n')}</label>

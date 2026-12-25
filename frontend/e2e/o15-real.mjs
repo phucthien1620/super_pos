@@ -2,7 +2,7 @@
    Hàng có Khung & giá (tạo qua API): Tìm loại "a 2" khớp đầu số → sửa giá + vốn dải → LƯU chọn "chỉ lưu khung" (máy chủ giữ giá, khung "chưa áp")
    → mở lại thấy thanh nhắc → áp + LƯU: máy chủ đổi giá, điền vốn loại chưa có vốn; nhân viên ngoài không nhận vốn khung; bộ so giá trùng tập dòng bị máy chủ chặn. */
 import { chromium } from 'playwright';
-import { asUser, BASE } from './seed.mjs';
+import { asUser, BASE, edPg } from './seed.mjs';
 
 let fail = 0;
 const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fail++; };
@@ -18,7 +18,7 @@ await call('POST', 'catalog/products', { id: ID, code: 'O15-CR', name: NAME, cat
 const prod = async (c = call) => (await c('GET', 'catalog')).products.find((p) => p.id === ID);
 ok(Object.keys((await prod()).variants.price).length === 21, 'tạo hàng qua API: máy chủ sinh 21 loại theo khung');
 
-const br = await chromium.launch(), pg = await br.newPage({ viewport: { width: 1440, height: 900 } }), errs = [];
+const br = await chromium.launch(), pg = await edPg(br, { viewport: { width: 1440, height: 900 } }), errs = [];
 pg.on('pageerror', (e) => errs.push(e.message));
 let dlgOk = false; pg.on('dialog', (d) => (dlgOk ? d.accept() : d.dismiss()));
 const kb = pg.keyboard, w = (t = 300) => pg.waitForTimeout(t);
@@ -37,7 +37,7 @@ try {
   ok(!(await pg.getByTestId('kh-off').count()), 'O-2 mở hồ sơ: khung khớp, không thanh nhắc');
   await pg.fill('#kh-a-0', '27.000'); await pg.fill('#kh-c-0', '15.000'); await w(300);
   ok((await pg.getByTestId('kh-off').count()) === 1, 'O-2 sửa giá / vốn dải: thanh "● … chưa áp"');
-  dlgOk = false; await pg.click('#e-save'); await w(2500);
+  await pg.click('#e-save'); await pg.getByTestId('sure-n').click(); /* HHO-2 B: Chỉ lưu khung */ await w(2500);
   let p = await prod();
   const kh = p.variants.attrs[2].kh;
   ok(kh.pend === true && kh.rows[0].amt === 27000 && kh.rows[0].cv === 15000 && p.variants.price['Trơn-A-25'] === 25000, 'O-2 "chỉ lưu khung": máy chủ lưu khung (giá 27.000, vốn 15.000, chưa áp), giá loại giữ 25.000');

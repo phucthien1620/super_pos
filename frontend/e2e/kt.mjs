@@ -13,7 +13,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
   const pg = await br.newPage({ viewport: { width: W, height: H } }), errs = [];
   pg.on('pageerror', (e) => errs.push(e.message)); pg.on('dialog', (d) => d.accept());
   const w = (t = 250) => pg.waitForTimeout(t), kb = pg.keyboard, ev = (f, a) => pg.evaluate(f, a), txt = (s) => pg.locator(s).first().innerText();
-  const toast = async () => (await pg.locator('[role=status]').allTextContents()).join(' ');
+  const toast = async () => (await pg.locator('[role=status], [data-testid=toast-err]').allTextContents()).join(' ');
   const tiles = () => ev(() => [...document.querySelectorAll('[data-testid=grid] > [data-pid], [data-testid=grid] [data-testid=kid]')].map((t) => t.dataset.pid + (t.dataset.vid ? '|' + t.dataset.vid : '')));
   const q = async (s) => { await pg.fill('#q', s); await w(400); return tiles(); };
   const hh = async () => { await ev(() => { location.hash = '#/hang-hoa'; }); await w(800); };
@@ -47,7 +47,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     ok(/kích thước: Hai dấu x/.test(await toast()), 'gõ sai "10xx5" → không lưu, báo lỗi');
     await cell('bang').fill('9x20'); await w(200); await save();
     /* sắp xếp */
-    const srt = async () => { if (W < 640) { if (!(await pg.locator('#szf-sort').count())) await pg.click('#b-szf'); await pg.click('#szf-sort'); } else await pg.click('#sort-sz'); await w(300); };
+    const srt = async () => { if (W < 640) { if (!(await pg.locator('#szf-sort').count())) await (async () => { if (!(await pg.locator('#b-szf').isVisible())) await pg.getByTestId('b-filter').click(); await pg.click('#b-szf'); })(); await pg.click('#szf-sort'); } else await pg.click('#sort-sz'); await w(300); };
     await srt();
     const ord = await ev(() => [...document.querySelectorAll('#sp-t tr[data-id]:not([data-vid]) input[data-f=sz]')].map((x) => x.value));
     const nz = ord.filter(Boolean);
@@ -56,7 +56,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     const o2 = await ev(() => [...document.querySelectorAll('#sp-t tr[data-id]:not([data-vid]) input[data-f=sz]')].map((x) => x.value));
     ok(o2[0] === '30 × 62 × 17' && o2[o2.length - 1] === '', 'sắp xếp ↓: lớn trước, chưa có vẫn cuối');
     /* Lọc kích thước */
-    if (await pg.locator('#szf-sort').count()) { await pg.click('#b-szf'); await w(200); } /* điện thoại: đóng ô lọc đã mở để sắp xếp */
+    if (await pg.locator('#szf-sort').count()) { await (async () => { if (!(await pg.locator('#b-szf').isVisible())) await pg.getByTestId('b-filter').click(); await pg.click('#b-szf'); })(); await w(200); } /* điện thoại: đóng ô lọc đã mở để sắp xếp */
     await ev(() => document.activeElement?.blur()); await kb.press('Alt+k'); await w(300);
     ok(await pg.getByTestId('sz-f').isVisible() && /Chưa chọn nhóm/.test(await txt('[data-testid=sz-f]')), 'Alt+K mở Lọc kích thước (chưa chọn nhóm: Số 1, Số 2…)');
     await pg.selectOption('#szf-o0', '>='); await pg.fill('#szf-v0', '9'); await w(300);
@@ -68,7 +68,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     await pg.check('#szf-no'); await w(300);
     ids = await ev(() => [...new Set([...document.querySelectorAll('#sp-t tr[data-id]')].map((r) => r.dataset.id))]);
     ok(!ids.includes('keo') && !ids.includes('oc') && ids.length > 3, 'Chỉ hàng chưa có kích thước: không còn Keo, Ốc');
-    await pg.click('#b-szf'); await w(300);
+    await (async () => { if (!(await pg.locator('#b-szf').isVisible())) await pg.getByTestId('b-filter').click(); await pg.click('#b-szf'); })(); await w(300);
     /* loại riêng: bảng ▸ Bu lông, loại M8-20-IN */
     await pg.fill('#q', 'bu long luc giac'); await w(400);
     await pg.click('#xp_bl'); await w(300);
@@ -100,11 +100,11 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     await pg.fill('#kh-k', 'M, dài, x'); await pg.fill('#kh-n', '3'); await pg.click('#kh-ok'); await w(400);
     ok(/cần xem lại/.test(await toast()), 'đổi khuôn M, dài, x (3 số bắt buộc) → báo hàng cần xem lại, số giữ nguyên');
     await ev(() => document.activeElement?.blur()); await kb.press('Alt+1'); await w(500);
-    await pg.click('#b-szf'); await w(200); await pg.check('#szf-rv'); await w(300);
+    await (async () => { if (!(await pg.locator('#b-szf').isVisible())) await pg.getByTestId('b-filter').click(); await pg.click('#b-szf'); })(); await w(200); await pg.check('#szf-rv'); await w(300);
     ids = await ev(() => [...new Set([...document.querySelectorAll('#sp-t tr[data-id]')].map((r) => r.dataset.id))]);
     ok(ids.includes('oc') && ids.includes('bl') && !ids.includes('keo'), 'Cần xem lại: Ốc (2 số), Bu lông (loại 8 × 20) · không Keo (nhóm khác) ' + ids.join(','));
     ok(/thiếu x/.test(await txt('#sp-t tr[data-id=oc] [data-testid=sz-flag]')), 'dòng Ốc: ⚠ thiếu x');
-    await pg.click('#b-szf'); await w(200);
+    await (async () => { if (!(await pg.locator('#b-szf').isVisible())) await pg.getByTestId('b-filter').click(); await pg.click('#b-szf'); })(); await w(200);
     /* POS: loại con, hộp thông tin, in tạm */
     await pos();
     ok((await q('8x20')).includes('bl|' + vk), 'POS gõ 8x20 → ô loại con Bu lông ' + vk);

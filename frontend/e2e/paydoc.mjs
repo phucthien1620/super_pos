@@ -11,7 +11,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
   const pg = await br.newPage({ viewport: { width: W, height: H } }), errs = [];
   pg.on('pageerror', (e) => errs.push(e.message));
   const kb = pg.keyboard, w = (t = 250) => pg.waitForTimeout(t), ev = (f, a) => pg.evaluate(f, a);
-  const toast = async () => (await pg.locator('[role=status]').allTextContents()).join(' ');
+  const toast = async () => (await pg.locator('[role=status], [data-testid=toast-err]').allTextContents()).join(' ');
   const txt = async (s) => ((await pg.locator(s).first().textContent()) ?? '').replace(/\s+/g, ' ');
   const money = (s) => Number(String(s).replace(/\D/g, ''));
   const rowsSel = D ? '[data-testid=pd-t] [data-testid=pd-row]' : '[data-testid=pd-cards] [data-testid=pd-row]';

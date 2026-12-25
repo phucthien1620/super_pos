@@ -28,7 +28,7 @@ export function NegModal({ pid, onClose, onApply }: { pid: string; onClose: () =
   const pct = (x: number) => (x ? Math.round(((x - costU) * 100) / x) : 0);
 
   return (
-    <Modal size="md" title={<span className="inline-flex items-center gap-2"><Scale className="size-4" />Thương lượng giá</span>} onClose={onClose}
+    <Modal ce size="md" title={<span className="inline-flex items-center gap-2"><Scale className="size-4" />Thương lượng giá</span>} onClose={onClose}
       footer={<>
         {pk && <button className="btn" title="NEG-04: ép đơn giá lẻ về mức chia đều từ giá gói" onClick={() => setV(Math.round(pk.fixed! / pk.f))}>Ép đơn giá lẻ = {fmt(Math.round(pk.fixed! / pk.f))}</button>}
         <button className="btn" onClick={onClose}>Huỷ</button>

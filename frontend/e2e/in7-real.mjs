@@ -1,6 +1,6 @@
 /* IN-7 · IN-8 · KN-1 · ND-1 trên MÁY CHỦ THẬT ("đồng ý IN-7C1…C4, IN-8C1…C2, KN-1C1…C3, ND-1C1…C3"; wireframe in-7.html · t134, kn-1.html · t135):
    HOÀN TẤT chỉ lưu, hộp Hoàn tất hiện đúng bản sẽ in, Enter = in & bill mới, Esc = không in · Sổ HĐ "In bill" bản đầu rồi "BẢN IN LẠI" ·
-   "Tiền mặt (đưa …)" + Thối lại, bản in lại không còn "Thanh toán" · khách mua nhanh "Khách mua nhanh: Tên" + dòng SĐT riêng, Sổ HĐ tìm 4 số cuối ·
+   "Tiền mặt (đưa …)" + Thối lại, bản in lại không còn "Thanh toán" · khách lẻ "Kính gửi Quý Khách" + "Khách: Tên" + dòng SĐT riêng (BKH-1), Sổ HĐ tìm 4 số cuối ·
    tắt "Xem trước khi in" → in ngay · Chủ sửa tên người dùng (trùng báo lỗi, Esc trả lại). Đọc lệnh in gửi máy chủ. Tên / SĐT là ví dụ. 1440 + 390. Chạy qua e2e/real.sh */
 import { chromium } from 'playwright';
 import { asUser, BASE } from './seed.mjs';
@@ -49,7 +49,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     const hd1 = (await lastInv()).no;
     ok(jobs.length === n0 && /chưa in/.test(await pg.locator('[data-modal]').innerText()), `${W}: IN-7C1 HOÀN TẤT chỉ lưu HĐ ${hd1}, chưa gửi lệnh in`);
     let rc = (await pg.getByTestId('receipt').innerText()).replace(/[\s\u00a0]+/g, ' '); /* nbx: số giữ liền bằng khoảng trắng không ngắt */
-    ok(/HOÁ ĐƠN BÁN HÀNG/.test(rc) && new RegExp(`Khách mua nhanh\\s+${NM}`).test(rc) && !/Khách:?\s+Khách mua nhanh/.test(rc), `${W}: KN-1C1 bản xem "Khách mua nhanh: ${NM}" (không lặp "Khách")`);
+    ok(/HOÁ ĐƠN BÁN HÀNG/.test(rc) && /Kính gửi Quý Khách/.test(rc) && new RegExp(`Khách:?\\s+${NM}`).test(rc) && !/Khách mua nhanh/.test(rc), `${W}: BKH-1 bản xem "Kính gửi Quý Khách" + "Khách: ${NM}" (không in chữ nội bộ "Khách mua nhanh")`);
     ok(new RegExp(`SĐT:?\\s+${PH}`).test(rc), `${W}: KN-1C1 SĐT dòng riêng`);
     ok(/Tiền mặt \(đưa 500\.000\)/.test(rc) && /Thối lại/.test(rc) && !/Khách đưa/.test(rc), `${W}: IN-8C1 "Tiền mặt (đưa 500.000)" + "Thối lại", không còn dòng "Khách đưa"`);
     ok(await fit(), `${W}: hộp Hoàn tất không tràn`);
@@ -72,7 +72,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     await pg.locator('#py-ok').click(); await pg.waitForSelector('[data-testid=rcp-saved]'); await w(800);
     const hd2 = (await lastInv()).no; n0 = jobs.length;
     await kb.press('Escape'); await w(1200);
-    ok(jobs.length === n0 && !(await pg.locator('[data-modal]').count()) && /chưa in/.test((await pg.locator('[role=status]').allTextContents()).join(' ')), `${W}: Esc = bill mới, không in, báo "HĐ ${hd2} chưa in"`);
+    ok(jobs.length === n0 && !(await pg.locator('[data-modal]').count()) && /chưa in/.test((await pg.locator('[role=status], [data-testid=toast-err]').allTextContents()).join(' ')), `${W}: Esc = bill mới, không in, báo "HĐ ${hd2} chưa in"`);
     /* 3 · Sổ HĐ: SĐT + tìm 4 số cuối · In bill (bản đầu) rồi In lại */
     await kb.press('Alt+o'); await pg.waitForSelector('[data-testid=h-list]'); await w(400);
     await pg.locator('[aria-label="Tìm hoá đơn"]').fill(L4); await w(400);
@@ -81,14 +81,16 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     ok(await pg.getByTestId('h-ph').first().evaluate((e) => e.getBoundingClientRect().right <= e.closest('button').getBoundingClientRect().right + 1 && e.scrollWidth <= e.clientWidth + 1), `${W}: SĐT không bị cắt`);
     await pg.getByTestId('h-list').getByText('HĐ ' + hd1).click(); await w(300);
     ok((await pg.getByTestId('h-dph').innerText()).includes(PH), `${W}: KN-1C3 xem lại HĐ có SĐT`);
-    n0 = jobs.length; await pg.getByTestId('h-reprint').click(); await settle(n0);
+    n0 = jobs.length; await pg.getByTestId('h-reprint').click(); await pg.getByTestId('rp-go').click(); /* BHI-1 hộp In lại… */ await settle(n0);
     let t = strip(jobs.at(-1)?.html);
     ok(/BẢN IN LẠI/.test(t) && /Tiền mặt \(đưa 500\.000\)/.test(t) && !/Thanh toán/.test(t) && t.includes(PH), `${W}: IN-8C2 bản in lại như bill gốc (không dòng "Thanh toán"), có SĐT` + (/BẢN IN LẠI/.test(t) && !/Thanh toán/.test(t) && t.includes(PH) ? '' : ' · ' + t.slice(0, 600)));
+    if (await pg.getByTestId('h-back').isVisible().catch(() => false)) { await pg.getByTestId('h-back').click(); await w(300); } /* HDX-1 điện thoại: về danh sách */
     await pg.locator('[aria-label="Tìm hoá đơn"]').fill(hd2); await w(400);
+    if (!(await pg.getByTestId('h-reprint').isVisible().catch(() => false))) { await pg.locator('[data-testid=h-list] button').first().click(); await w(400); }
     ok(/In bill/.test(await pg.getByTestId('h-reprint').innerText()), `${W}: IN-7C4 HĐ chưa in → nút "In bill"`);
-    n0 = jobs.length; await pg.getByTestId('h-reprint').click(); await settle(n0);
+    n0 = jobs.length; await pg.getByTestId('h-reprint').click(); await pg.getByTestId('rp-go').click(); /* BHI-1 hộp In lại… */ await settle(n0);
     ok(!/BẢN IN LẠI/.test(strip(jobs.at(-1)?.html)) && jobs.at(-1)?.ref === hd2, `${W}: In bill lần đầu không ghi "BẢN IN LẠI"`);
-    n0 = jobs.length; await pg.getByTestId('h-reprint').click(); await settle(n0);
+    n0 = jobs.length; await pg.getByTestId('h-reprint').click(); await pg.getByTestId('rp-go').click(); /* BHI-1 hộp In lại… */ await settle(n0);
     ok(/BẢN IN LẠI/.test(strip(jobs.at(-1)?.html)), `${W}: in lần nữa → "BẢN IN LẠI"`);
     await esc();
     /* 4 · tắt "Xem trước khi in" → in ngay khi hoàn tất */

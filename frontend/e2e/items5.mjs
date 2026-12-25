@@ -17,7 +17,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
   const pg = await br.newPage({ viewport: { width: W, height: H } });
   const errs = []; pg.on('pageerror', (e) => errs.push(e.message));
   const kb = pg.keyboard, w = (t = 120) => pg.waitForTimeout(t);
-  const toast = async () => (await pg.locator('[role=status]').allTextContents()).join(' ');
+  const toast = async () => (await pg.locator('[role=status], [data-testid=toast-err]').allTextContents()).join(' ');
   const txt = (s) => pg.locator(s).first().textContent();
   const noH = () => pg.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1);
   await pg.goto(URL + '?fresh'); await pg.waitForSelector('[data-pid]');
@@ -40,17 +40,17 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
   await pg.fill('#sp-t tr.vc[data-vid="11-1.8"] input[data-f=min]', ''); await w(); await kb.press('Control+Enter'); await w(200);
   ok(/6 sắp hết/.test(await txt('#sp-t tr[data-id="ong"] [data-testid=vsum]')) && await pg.getAttribute('#sp-t tr.vc[data-vid="11-1.8"] input[data-f=min]', 'placeholder') === 'chung 10', 'xoá ô = về mức chung → 6 sắp hết');
   await pg.click('#sp-t tr[data-id="ong"] [data-testid=vsum]'); await w();
-  await pg.click('[data-testid=sp-st] >> text=Sắp hết'); await w();
+  await pg.getByTestId('tk-low').click(); await w();
   ok(await pg.locator('#sp-t tr[data-id="ong"]').count() === 1, 'lọc "Sắp hết" có hàng nhiều loại có loại sắp hết');
   await pg.click('[data-testid=sp-st] >> text=Đang bán'); await w();
 
   /* ---- P23 mã chữ ---- */
   const v0 = (await txt('#sp-t tr[data-id="keo"] td[data-l="Vốn"]')).trim(), l0 = (await txt('#sp-t tr[data-id="keo"] td[data-l="Lãi %"]')).trim();
-  ok(/^[A-Z.]+\s*BQ$/.test(v0) && /^[A-Z]+%$/.test(l0), `P23: vốn, lãi % hiện mã chữ (${v0} · ${l0})`);
+  ok(/^[A-Z.]+\s*BQ(\s*—|\s*\d|$)/.test(v0) && /^[A-Z]+%$/.test(l0), `P23: vốn, lãi % hiện mã chữ (${v0} · ${l0})`);
   await kb.press('Alt+v'); await w();
-  ok(/^\d{1,3}(\.\d{3})*\s*BQ$/.test((await txt('#sp-t tr[data-id="keo"] td[data-l="Vốn"]')).trim()) && /SỐ/.test(await txt('#b-cc')), 'Alt+V: hiện số, nút ghi "Vốn: SỐ"');
+  ok(/^\d{1,3}(\.\d{3})*\s*BQ(\s*—|\s*\d|$)/.test((await txt('#sp-t tr[data-id="keo"] td[data-l="Vốn"]')).trim()) && /SỐ/.test(await txt('#b-cc')), 'Alt+V: hiện số, nút ghi "Vốn: SỐ"');
   await pg.click('#b-cc'); await w();
-  ok(/^[A-Z.]+\s*BQ$/.test((await txt('#sp-t tr[data-id="keo"] td[data-l="Vốn"]')).trim()), 'bấm nút Vốn: về mã chữ');
+  ok(/^[A-Z.]+\s*BQ(\s*—|\s*\d|$)/.test((await txt('#sp-t tr[data-id="keo"] td[data-l="Vốn"]')).trim()), 'bấm nút Vốn: về mã chữ');
 
   /* ---- H3 thanh chọn + Tồn tối thiểu… ---- */
   await pg.check('#sp-t tr[data-id="keo"] input[type=checkbox]'); await pg.check('#sp-t tr[data-id="bang"] input[type=checkbox]'); await w();

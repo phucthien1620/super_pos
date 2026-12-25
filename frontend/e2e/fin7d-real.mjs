@@ -31,11 +31,12 @@ async function open(who) {
 const lan = await open('Lan'), chu = await open('Chủ');
 /* lưới hàng có thể đang lọc / ẩn (bộ chạy trước đổi thiết lập): tìm tên rồi chọn */
 const day = async () => { await lan.fill('#q', 'Dây điện 2.5'); await lan.w(300); await lan.locator('[data-pid=day]').first().click(); await lan.w(); };
-const toast = (pg) => pg.locator('[role=status]').last().innerText();
+const toast = (pg) => pg.locator('[role=status], [data-testid=toast-err]').last().innerText();
 
 /* 1 · G7: bill đang mở lưu máy chủ (~1 giây sau khi sửa) → tải lại trang: máy này tự khôi phục */
 await lan.locator('[data-pid=keo]').click(); await lan.w(1800);
-const drs = await call('GET', 'drafts');
+let drs = await call('GET', 'drafts'); /* nháp lưu ~1 giây sau lần sửa cuối; máy chạy nặng thì chờ thêm (tối đa 6 giây) */
+for (let i = 0; i < 6 && !drs.some((d) => d.kind === 'pos'); i++) { await lan.w(1000); drs = await call('GET', 'drafts'); }
 ok(drs.some((d) => d.kind === 'pos' && d.title === '1 bill đang mở'), 'máy chủ có nháp bill đang mở của máy Lan');
 await lan.reload2(); await lan.w(400);
 ok((await lan.locator('[data-testid=line]').count()) === 1, 'tải lại trang: giỏ Lan còn dòng Keo (khôi phục từ máy chủ)');
@@ -103,6 +104,7 @@ await lan.evaluate(() => { location.hash = '#/mua-hang'; }); await lan.waitForSe
 await lan.keyboard.press('Alt+b'); await lan.w();
 await lan.click('#bk-f'); await lan.keyboard.type('bang keo non'); await lan.w(); await lan.keyboard.press('Enter'); await lan.w();
 await lan.keyboard.type('45'); await lan.w(60);
+await lan.fill('#bk-n-0', '10'); await lan.w(60); /* cần mua → có dòng ở Cần mua (kiểm khoá ô Tồn sau duyệt) */
 await lan.click('#bk-send'); await lan.w(600);
 ok(/Đã gửi BK\d{6}: 1 món lệch chờ duyệt/.test(await toast(lan)), 'Lan gửi phiếu báo kho BK…, máy chủ đánh số · ' + await toast(lan));
 await chu.reload2(); await chu.esc();
@@ -110,7 +112,28 @@ await chu.evaluate(() => { location.hash = '#/mua-hang'; }); await chu.waitForSe
 await chu.click('#nv-ton'); await chu.w();
 await chu.locator('[data-testid=ton-t] tr[data-ti]', { hasText: 'Băng keo non' }).last().locator('input[type=checkbox]').check(); await chu.click('#t-ok'); await chu.w(600);
 ok(/Đã cập nhật tồn 1 món · phiếu điều chỉnh/.test(await toast(chu)) && (await stock('bang')) === 45, 'Chủ duyệt ở máy khác: tồn Băng keo non = 45');
+await chu.click('#nv-need'); await chu.w(600); /* người dùng 2026-12-01: đã duyệt tồn → ô Tồn ở Cần mua khoá */
+{ const r = chu.locator('tr', { hasText: 'Băng keo non' }).first(); ok(await r.count() > 0 && await r.locator('[data-testid^=n-lk-]').count() === 1 && /45/.test(await r.locator('[data-testid^=n-lk-]').innerText()), 'Cần mua: Băng keo non ô Tồn khoá 45 sau khi duyệt'); }
 
+{ /* người dùng 2026-12-01: Cần mua lọc theo nhóm (cả nhóm con) */
+  const cg = await call('GET', 'catalog'), bc = cg.products.find((p) => p.id === 'bang').cat, cn = (function f(cs) { for (const c of cs) { if (c.id === bc) return c.name; const r = f(c.children ?? []); if (r) return r; } return ''; })(cg.cats ?? cg.categories ?? []);
+  const nOther = () => chu.locator('tr[data-ni], tbody tr').filter({ hasNotText: 'Băng keo non' }).count();
+  await chu.fill('#nf-cat', cn.split(' ')[0]); await chu.w(500);
+  ok(/\d+ dòng/.test(await chu.locator('[role=listbox][aria-label="Lọc theo nhóm"] [role=option]').first().innerText()), `lọc nhóm: gợi ý ghi số dòng cần mua (${cn})`);
+  await chu.keyboard.press('Enter'); await chu.w(500);
+  const names = await chu.locator('tbody tr').allInnerTexts();
+  ok(names.some((t) => t.includes('Băng keo non')) && names.filter((t) => t.trim()).every((t) => !/Dây điện 2.5/.test(t)), `lọc nhóm "${cn}": còn Băng keo non, không còn hàng nhóm khác`);
+  await chu.fill('#nf-cat', 'Sơn'); await chu.w(500); await chu.keyboard.press('Enter'); await chu.w(500);
+  ok(!(await chu.locator('tbody tr', { hasText: 'Băng keo non' }).count()), 'lọc nhóm "Sơn": không còn Băng keo non (nhóm Van & phụ kiện)');
+  await chu.click('#nf-cat-x'); await chu.w(400); /* người dùng 2026-12-01: nút × về tất cả */
+  ok(await chu.locator('#nf-cat').inputValue() === '' && await chu.locator('tbody tr', { hasText: 'Băng keo non' }).count() > 0 && !(await chu.locator('#nf-cat-x').count()), 'bấm × ở ô lọc nhóm → về mọi nhóm, ô trống');
+  await chu.fill('#nf-cat', 'Sơn'); await chu.w(400); await chu.keyboard.press('Enter'); await chu.w(300); await chu.fill('#n-q', 'xyz'); await chu.w(300);
+  await chu.click('#n-clr'); await chu.w(400);
+  ok(await chu.locator('#nf-cat').inputValue() === '' && await chu.locator('#n-q').inputValue() === '' && !(await chu.locator('#n-clr').count()) && await chu.locator('tbody tr', { hasText: 'Băng keo non' }).count() > 0, 'nút "Bỏ lọc" xoá mọi lọc một lần, nút tự ẩn');
+  await chu.setViewportSize({ width: 360, height: 800 }); await chu.w(400);
+  ok(await chu.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'Cần mua 360: thanh lọc không tràn');
+  await chu.setViewportSize({ width: 1440, height: 900 });
+}
 ok(!errs.length, 'không lỗi JS ' + errs.join(' | '));
 await br.close();
 console.log(fail ? `FAILS: ${fail}` : 'ALL PASS');

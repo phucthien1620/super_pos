@@ -109,7 +109,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
   await kb.press('Escape'); await w();
   ok(Number((await pg.locator('[data-testid=sup-debt]').textContent()).replace(/\D/g, '')) === d0 - 1000000, 'nợ NCC giảm đúng 1.000.000');
   await pg.getByRole('tab', { name: /Phiếu nhập/ }).first().click(); await row('PN-0010'); await w();
-  await pg.getByRole('button', { name: 'Trả hàng NCC' }).click(); await w();
+  await pg.getByTestId('pn-more').click(); await pg.waitForTimeout(250); await pg.getByTestId('pn-ret').click(); await w();
   await pg.getByLabel('SL trả Co nối PVC Ø21').fill('3'); await pg.getByLabel('SL trả Co nối PVC Ø21').press('Tab');
   await pg.getByRole('button', { name: 'LẬP PHIẾU TRẢ NCC' }).click(); await w();
   ok(/Theo phiếu nhậpPN-0010/.test(await pg.locator('[data-testid=pur-detail]').textContent()) && /Hoàn tất/.test(await pg.getByTestId('tn-st').first().textContent()), 'lập phiếu trả NCC từ PN-0010 (trừ nợ theo giá nhập thực) · MH-2: trả ngay = Hoàn tất');

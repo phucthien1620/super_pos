@@ -38,21 +38,22 @@ try {
   ok(/@font-face\{font-family:'Lexend'[^}]*data:font\/woff2;base64,/.test(html) && /font-family:\s*'Lexend'/.test(html), `chưa chọn phông → lệnh in gửi kèm phông Lexend (${Math.round(html.length / 1024)}KB)`);
   ok(!!a, 'Print Agent in xong lệnh có phông kèm');
   await pg.locator('[data-t=shop]').click(); await w();
+  if (!(await pg.inputValue('#s-name'))) { await pg.fill('#s-name', 'Ngũ kim Minh Phát'); await pg.click('#shop-save'); await w(800); } /* tên bắt buộc */
+  await pg.locator('[data-t=look]').click(); await w(); /* HT-2: phông ở trang Giao diện phiếu */
   ok(await pg.locator('[data-testid=shop-font] [aria-checked=true]').getAttribute('data-font') === 'Lexend' && await pg.locator('[data-testid=shop-font] [role=radio]').count() === 5, 'Thông tin cửa hàng: 5 phông, đang chọn Lexend');
-  if (!(await pg.inputValue('#s-name'))) await pg.fill('#s-name', 'Ngũ kim Minh Phát'); /* tên bắt buộc */
   await pg.locator('[data-testid=shop-font] [data-font=""]').click(); await pg.click('#shop-save'); await w(800);
   const b = await testK80();
   ok(!!a && !!b && !a.equals(b) && !/@font-face/.test(posts.at(-1) ?? ''), 'phông "Như cũ": không gửi kèm phông, bản in khác Lexend');
-  await pg.locator('[data-t=shop]').click(); await w(); await pg.locator('[data-testid=shop-font] [data-font=Arial]').click(); await pg.click('#shop-save'); await w(800);
+  await pg.locator('[data-t=look]').click(); await w(); await pg.locator('[data-testid=shop-font] [data-font=Arial]').click(); await pg.click('#shop-save'); await w(800);
   const c = await testK80();
   ok(!!c && !a.equals(c), 'Agent in Lexend khác Arial: phông gửi kèm được dùng thật (không rơi về Arial)');
   await pg.locator('[data-t=shop]').click(); await w();
-  await pg.fill('#s-phone', '0900 000 000, 0918 333 444 - 028 3812 3456'); await pg.locator('[data-font=Tahoma]').click();
+  await pg.fill('#s-phone', '0900 000 000, 0918 333 444 - 028 3812 3456'); await pg.click('#shop-save'); await w(800); await pg.locator('[data-t=look]').click(); await w(); await pg.locator('[data-font=Tahoma]').click();
   ok(/ĐT: 0900 000 000 · 0918 333 444 · 028 3812 3456/.test((await pg.locator('[data-pv=K80] [data-testid=prt-tel]').innerText()).replace(/ /g, ' ')) && /Tahoma/.test(await pg.locator('[data-pv=K80] .prt').evaluate((e) => getComputedStyle(e).fontFamily)), 'xem trước: "ĐT:" tách số bằng " · ", phông Tahoma');
   await pg.click('#shop-save'); await w(800);
   const st = (await call('GET', 'catalog')).shop.store;
   ok(st.font === 'Tahoma' && st.phone === '0900 000 000, 0918 333 444 - 028 3812 3456', 'máy chủ lưu phông Tahoma + 3 SĐT (43 ký tự)');
-  await pg.reload(); await w(500); await login(); await pg.locator('[data-t=shop]').click(); await w();
+  await pg.reload(); await w(500); await login(); await pg.locator('[data-t=look]').click(); await w();
   ok(await pg.locator('[data-testid=shop-font] [aria-checked=true]').getAttribute('data-font') === 'Tahoma', 'tải lại: còn Tahoma');
   ok(!errs.length, 'không lỗi JS ' + errs.join(' | '));
 } catch (e) { ok(false, 'lỗi: ' + e.message); }

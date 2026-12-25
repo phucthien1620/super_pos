@@ -6,6 +6,7 @@ from datetime import date, timedelta
 from django.utils import timezone
 
 from catalog.models import Product
+from catalog.services import setting
 from purchase.models import Pn, Po
 from purchase.services import _paid, _pn_front, _rets, _sup_name
 
@@ -57,9 +58,14 @@ def _pick(qs, sc):
     return list(qs)
 
 
+def names_of(dd, a):
+    return (dd.get(a.get('key')) or {}).get('names') or {}
+
+
 def _names(pids, fn=False):
     """→ nm(pid, vid) = (mã, tên, loại); fn: tên gồm cả loại ("Mũi khoan sắt Ø4"), cột Loại vẫn giữ để lọc."""
     ps = {p.id: p for p in Product.objects.filter(pk__in=pids)}
+    dd = {d['key']: d for d in setting('attrDefs')}
 
     def nm(pid, vid):
         p = ps.get(pid)
@@ -67,7 +73,7 @@ def _names(pids, fn=False):
             return '', '', ''
         vs = str(vid).split('-') if vid else []
         a = p.attrs or []
-        vn = '/'.join(((a[i].get('pre') or '') if i < len(a) else '') + v for i, v in enumerate(vs))
+        vn = '/'.join((names_of(dd, a[i]).get(v) or (a[i].get('pre') or '') + v) if i < len(a) else v for i, v in enumerate(vs))  # TT-1: tên hiển thị
         return p.code, f'{p.name} {vn}' if fn and vn else p.name, vn
     return nm
 
@@ -80,7 +86,7 @@ def rows(kind, sc):
         for o in os:
             for x in o.lines:
                 code, name, vn = nm(x['pid'], x.get('vid'))
-                left = max(0, x['qty'] - (x.get('rec') or 0))
+                left = max(0, x['qty'] - (x.get('rec') or 0) - (x.get('x') or 0))  # MH-11: trừ phần đã xử lý
                 out.append({'no': o.no, 'd': _fmt(_d(o.at)), 'sup': o.supplier.name, 'exp': _fmt(o.exp), 'st': o.st, 'for': o.for_doc,
                             'code': code, 'name': name, 'vn': vn, 'unit': x['unit'], 'qty': x['qty'], 'rec': x.get('rec') or 0, 'left': left,
                             'price': x.get('price'), 'ltot': left * (x.get('price') or 0)})

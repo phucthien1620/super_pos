@@ -3,12 +3,41 @@
    Ô giá: gõ số = tiền, thêm % = % giảm so với Lẻ cùng đơn vị, - = chưa có / không áp; nút /bó ⇄ /cây cạnh ô đơn vị phụ (G-1…G-3); "Hiện" đ | %.
    Bỏ tick chung đơn vị: dòng đơn vị là đơn vị riêng của loại (U-1…U-4) — tên, hệ số, % giảm, bán / mua sửa ngay trên dòng.
    Giá hiển thị tính bằng đúng hàm của POS (lib/pricing) trên bản đang sửa. */
-import { useState } from 'react';
+import { ChevronRight } from 'lucide-react';
+import { Fragment, useState, useEffect, useRef } from 'react';
 import { GR, grK, money, unitItems, vkeys } from '../lib/items';
-import { baseOf, fmt, gpOf, isNa, r100, tiersOf, tierN, unitFixed, unitsOf } from '../lib/pricing';
+import { baseOf, costOf, fmt, gpOf, isNa, r100, tiersOf, tierN, unitFixed, unitsOf } from '../lib/pricing';
 import type { InputHTMLAttributes, ReactNode } from 'react';
 import type { Product, Tiers, Unit, VOv } from '../lib/types';
 import { Combo } from '../ui/Combo';
+import { rvTxt } from '../lib/small';
+
+/* người dùng 2026-11-28 (lỗi): bỏ đơn vị chung → dọn mọi chỗ còn trỏ tên đó (hệ số / giá ĐV × nhóm / bậc thang / bán-mua mặc định của từng loại,
+   bậc thang chung, bán-mua mặc định của hàng); trước chỉ xoá hệ số → loại có "mua mặc định = thùng" chặn lưu "chưa có hệ số đơn vị mua" */
+/* đổi tên đơn vị chung: mọi chỗ trỏ tên cũ theo tên mới */
+export function renUnit(E: Product, i: number, v: string) {
+  const o = E.units[i].n;
+  const mv = <T,>(r?: Record<string, T>) => { if (r && r[o] !== undefined) { r[v] = r[o]; delete r[o]; } }, tz = (t?: Tiers) => { for (const g of Object.values(t ?? {})) mv(g); };
+  E.units[i].n = v;
+  for (const x of Object.values(E.variants?.ov ?? {})) { mv(x.u); mv(x.ugp); tz(x.tiers); if (x.su === o) x.su = v; if (x.bu === o) x.bu = v; }
+  tz(E.tiers);
+  for (const b of E.bars ?? []) if (b.u === o) b.u = v;
+  if (E.saleUnit === o) E.saleUnit = v;
+  if (E.buyUnit === o) E.buyUnit = v;
+}
+export function dropUnit(E: Product, j: number) {
+  const n = E.units[j].n, mu = E.units[0].n, tz = (t?: Tiers) => { for (const g of Object.values(t ?? {})) delete g[n]; };
+  E.units.splice(j, 1);
+  for (const x of Object.values(E.variants?.ov ?? {})) {
+    delete x.u?.[n]; delete x.ugp?.[n]; tz(x.tiers);
+    if (x.su === n) delete x.su;
+    if (x.bu === n) delete x.bu;
+  }
+  tz(E.tiers);
+  for (const b of E.bars ?? []) if (b.u === n) b.u = mu; /* như máy chủ: mã vạch của đơn vị đã bỏ → đơn vị chính */
+  if (!E.units.some((y) => y.n === E.saleUnit)) E.saleUnit = mu;
+  if (!E.units.some((y) => y.n === E.buyUnit)) E.buyUnit = mu;
+}
 
 export const n2 = (v: number) => String(v).replace('.', ',');
 export const numv = (s: string) => { const t = s.trim().replace(',', '.'); return t === '' ? null : +t; };
@@ -59,7 +88,7 @@ export const Row = ({ lb, tid, children }: { lb: string; tid?: string; children:
   <span className="text-[12px] font-bold pt-1.5 max-sm:pt-0" data-lb>{lb}</span><div className="min-w-0">{children}</div></div>;
 export const Items = ({ children }: { children: ReactNode }) => <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 max-sm:flex-col max-sm:items-stretch">{children}</div>;
 export const Item = ({ k, tid, children }: { k: ReactNode; tid?: string; children: ReactNode }) => <span className="inline-flex items-center gap-1.5 text-[12.5px] max-sm:grid max-sm:grid-cols-[72px_minmax(0,1fr)]" data-testid={tid} data-it>
-  <span className="text-[11.5px] text-muted whitespace-nowrap">{k}</span><span className="inline-flex flex-wrap items-center gap-1 min-w-0">{children}</span></span>;
+  <span className="text-[11.5px] text-muted whitespace-nowrap max-sm:whitespace-normal">{k}</span><span className="inline-flex flex-wrap items-center gap-1 min-w-0">{children}</span></span>;
 export const tierTxt = (t: Tiers | undefined) => {
   const n = tierN(t);
   return !n ? 'không bậc' : ['Lẻ', ...GR()].filter((g) => tierN(t, g)).map((g) => `${g} ${tierN(t, g)}`).join(' · ') + ' bậc';
@@ -73,9 +102,12 @@ export function cellPx(E: Product, k: string | null, j: number, g: string): numb
   if (!ownU(E, k) && isNa(E, j, g)) return null;
   const fx = unitFixed(E, u, g, k);
   if (fx) return fx;
+  if (!u.w) return null; /* HHM-1 B1: đơn vị phụ chưa có giá riêng / % giảm / "= giá × hệ số" → chưa có giá (POS hỏi giá) */
   const gm = g === 'Lẻ' ? b : gpOf(E, k, g);
   return gm == null ? null : r100(gm * u.f);
 }
+/* HHD-1 C3: đơn vị đầu tiên có giá Lẻ (đơn vị chính không bắt buộc có giá, chỉ cần ≥ 1 đơn vị) */
+export const pricedJ = (E: Product, k: string | null = null) => UL(E, k).findIndex((_, j) => (cellPx(E, k, j, 'Lẻ') ?? 0) > 0);
 /* giá tự tính (bỏ phần riêng của ô) để so: gõ đúng bằng giá tự tính = vẫn tự tính */
 function autoPx(E: Product, k: string | null, j: number, g: string) {
   if (k == null) { const u = E.units[j], c = structuredClone(u); if (g === 'Lẻ') { delete c.fixed; delete c.disc; } else if (c.gp) delete c.gp[g]; const E2 = { ...E, units: E.units.map((x, i) => (i === j ? c : x)) }; return cellPx(E2, k, j, g); }
@@ -153,19 +185,26 @@ export function PCell({ E, k, j, g, id, sh, up, toast, col }: { E: Product; k: s
   if (v != null && !na && !off && !noU) { if (sh === 'd' && pc) sub.push((pc > 0 ? '−' : '+') + n2(Math.abs(pc)) + '%'); if (sh === 'p' && pc != null && !main) sub.push(fmt(v)); if (j) sub.push(um === 'main' ? `= ${fmt(v)}/${u.n}` : `= ${fmt(r100(v / f))}/${mu}`); }
   const [txt, setTxt] = useState<string | null>(null);
   const commit = (s: string) => { setTxt(null); const m = setCell(E, k, j, g, s); up(); if (m) toast(m); };
+  /* HHM-1 B1: ô Lẻ đơn vị phụ trống = chưa có giá · nút "= giá chính × hệ số" (dấu mul) · ↺ bỏ dấu về chưa có giá */
+  const lu = UL(E, k)[j], nop = j > 0 && g === 'Lẻ' && v == null && !na && !off && !noU && !lu?.w, mulOn = j > 0 && g === 'Lẻ' && !!lu?.mul && !own;
+  const setMul = (on: boolean) => { if (on) lu.mul = true; else delete lu.mul; up(); toast(on ? `${u.n} = giá ${mu} × ${n2(f)}` : `${u.n}: chưa có giá (POS hỏi giá)`); };
   const resetBtn = (own || off || noU || (N && na)) && !main && !(N && !j && !na);
   return <span className="inline-flex flex-col items-end">
     <span className="inline-flex items-center">
-      <input className={`fld !h-7 !w-[92px] text-right ${own || (N && !j && !main) ? 'font-bold' : ''} ${own && !N ? 'ov' : ''} ${main && !v ? 'need' : ''}`} id={id} data-col={col} inputMode="text" autoComplete="off"
+      <input className={`fld !h-7 !w-[92px] text-right ${own || (N && !j && !main) ? 'font-bold' : ''} ${own && !N ? 'ov' : ''} ${main && !v && !(N && pricedJ(E) > 0) ? 'need' : ''}`} id={id} data-col={col} inputMode="text" autoComplete="off"
         aria-label={`Giá ${g} 1 ${u.n}${N ? '' : ' (' + (own ? 'riêng' : 'theo chung') + ')'}`} title="Gõ số = tiền · thêm % = % giảm so với Lẻ · - = chưa có / không áp · xoá trống = tự tính"
-        placeholder={faded ? show : main ? 'bắt buộc' : ''} value={txt ?? (faded ? '' : show)}
+        placeholder={nop ? 'chưa có giá' : faded ? show : main ? (N && pricedJ(E) > 0 ? 'chưa có giá' : 'bắt buộc') : ''} value={txt ?? (faded ? '' : show)}
         onFocus={(e) => e.target.select()} onChange={(e) => setTxt(e.target.value)} onBlur={() => { if (txt != null) commit(txt); }}
         onKeyDown={(e) => { if (e.key === 'Enter') { if (!e.ctrlKey && !e.metaKey) e.preventDefault(); if (txt != null) commit(txt); } else if (e.key === 'Escape' && txt != null) { e.stopPropagation(); setTxt(null); } }} />
       {j > 0 && <button type="button" className={`btn sm !h-6 !px-1 !text-[11px] ml-0.5 ${um === 'main' ? 'pri' : ''}`} id={id + '-m'} aria-pressed={um === 'main'}
         aria-label={`Ô ${g} ${u.n}: đang gõ theo ${um === 'main' ? `giá 1 ${mu} × ${n2(f)}` : `giá 1 ${u.n}`} · bấm để đổi`} title={`Bấm (Space / Enter) đổi: gõ giá 1 ${u.n} ⇄ gõ giá 1 ${mu} rồi nhân hệ số · hoặc gõ kèm /${mu} hay /${u.n} sau số`}
         onClick={() => { cmSet(key, um === 'main' ? 'row' : 'main'); up(); }}>/{um === 'main' ? mu : u.n}</button>}
+      {mulOn && !resetBtn && <button type="button" className="text-[12px] px-0.5 cursor-pointer" id={id + '-nomul'} aria-label={`Bỏ "= giá ${mu} × hệ số" của ${u.n}: chưa có giá`} title="Bỏ tự tính: chưa có giá (POS hỏi giá)" onClick={() => setMul(false)}>↺</button>}
       {resetBtn && <button className="text-[12px] px-0.5 cursor-pointer" aria-label={`Trả giá ${g} ${u.n}${N ? '' : ' ' + k} về tự tính`} title="Trả về tự tính / theo chung" onClick={() => { setCell(E, k, j, g, ''); up(); }}>↺</button>}
     </span>
+    {nop && <button type="button" className="btn sm !h-6 !px-1.5 !text-[11px] mt-0.5" id={id + '-mul'} data-testid="pb-mul" title={`Điền sẵn: giá 1 ${mu} × ${n2(f)}`}
+      onClick={() => setMul(true)}>= {mu} × {n2(f)}{baseOf(E, k) ? ` (${fmt(r100((baseOf(E, k) || 0) * f))})` : ''}</button>}
+    {nop && <span className="tag bad !h-4 !px-1 text-[10.5px] mt-0.5" data-testid="pb-nop">chưa có giá</span>}
     {sub.length > 0 && <span className="text-[10.5px] text-muted whitespace-nowrap" id={id + '-s'}>{sub.join(' · ')}</span>}
   </span>;
 }
@@ -181,17 +220,22 @@ function GHead({ E, k, g, up, onRm }: { E: Product; k: string | null; g: string;
       : <button className="text-[11px] px-0.5 cursor-pointer" aria-label={`Không áp nhóm ${g} cho loại này`} onClick={() => { (ovE(E, k).gp ??= {})[g] = 0; up(); }}>✕</button>}</>;
 }
 
+/* HHO-2 C: bảng rộng hơn khung → mép phải mờ + nút › cuộn tới cột còn lại */
+function XScroll({ children }: { children: ReactNode }) {
+  const r = useRef<HTMLDivElement>(null), [more, setMore] = useState(false);
+  useEffect(() => { const e = r.current!, f = () => setMore(e.scrollWidth - e.clientWidth - e.scrollLeft > 4), ro = new ResizeObserver(f); ro.observe(e); if (e.firstElementChild) ro.observe(e.firstElementChild); e.addEventListener('scroll', f, { passive: true }); return () => { ro.disconnect(); e.removeEventListener('scroll', f); }; }, []);
+  return <div className="relative min-w-0"><div ref={r} className="overflow-x-auto">{children}</div>
+    {more && <div className="absolute inset-y-0 right-0 w-14 flex items-start justify-end bg-gradient-to-l from-surface to-transparent pointer-events-none"><button type="button" className="btn sm !px-1.5 pointer-events-auto" data-testid="pt-more" aria-label="Xem các cột giá bên phải" title="Còn cột bên phải" onClick={() => r.current?.scrollBy({ left: 200, behavior: 'smooth' })}><ChevronRight size={14} /></button></div>}</div>;
+}
 /* bảng giá đơn vị × nhóm + gõ theo / hiện + thêm nhóm + bậc thang */
-export function PriceBlock({ E, k, pf, up, toast, onTier, onRmGroup, onAddGroup }: {
-  E: Product; k: string | null; pf: string; up: () => void; toast: (t: string) => void; onTier: () => void; onRmGroup: (g: string) => void; onAddGroup: (g: string) => void;
+export function PriceBlock({ E, k, pf, up, toast, onTier, onRmGroup, onAddGroup, noU, von, mgr }: {
+  E: Product; k: string | null; pf: string; up: () => void; toast: (t: string) => void; onTier: () => void; onRmGroup: (g: string) => void; onAddGroup: (g: string) => void; noU?: boolean /* CBX-1: combo một đơn vị */; von?: boolean /* HHD-1 C2: cột Vốn / đv + Lãi (Chủ / Người nhà) */; mgr?: boolean /* QD-1: Chủ / Người nhà bật quy đổi ngược */;
 }) {
   const [sh, setSh] = usePref<'d' | 'p'>('spos.hs.sh', 'd');
   const N = k == null, V = E.variants, mu = E.units[0].n, gs = gsK(E, k), cols = ['Lẻ', ...gs], left = GR().filter((g) => !gs.includes(g) && (N || !E.gp?.[g]));
   const gId = (g: string) => (g === 'Lẻ' ? 'L' : String(GR().indexOf(g)));
   const cid = (j: number, g: string) => pf + (!j && g === 'Lẻ' ? 'e-base' : !j ? 'gp-' + gId(g) : g === 'Lẻ' ? 'u-p-' + j : `ug-${j}-${gId(g)}`);
-  const ovU = (fn: (u: Record<string, number>) => void) => { for (const x of Object.values(V?.ov ?? {})) if (x.u) fn(x.u); };
-  const unitName = (i: number, v: string) => { const o = E.units[i].n; E.units[i].n = v; ovU((u) => { if (u[o] != null) { u[v] = u[o]; delete u[o]; } }); if (E.saleUnit === o) E.saleUnit = v; if (E.buyUnit === o) E.buyUnit = v; up(); };
-  const fixUnits = () => { const ns = E.units.map((u) => u.n); if (!ns.includes(E.saleUnit)) E.saleUnit = ns[0]; if (!ns.includes(E.buyUnit)) E.buyUnit = ns[0]; };
+  const unitName = (i: number, v: string) => { renUnit(E, i, v); up(); };
   const naCols = (j: number) => cols.filter((g) => j || g !== 'Lẻ'), rowNaAll = (j: number) => naCols(j).length > 0 && naCols(j).every((g) => isNa(E, j, g));
   const rowNa = (j: number) => { const on = !rowNaAll(j); naCols(j).forEach((g) => naTog(E, j, g, on)); up(); toast(`Dòng ${E.units[j].n}: ${on ? 'chưa có giá (—), không lên bảng giá' : 'máy tự tính lại'}`); };
   const own = !N && V!.ov?.[k!]?.u, t = N ? E.tiers : tiersOf(E, k), tOwn = !N && V!.ov?.[k!]?.tiers != null, OU = ownU(E, k), US = UL(E, k), o = OU ? ovE(E, k!) : null;
@@ -208,17 +252,17 @@ export function PriceBlock({ E, k, pf, up, toast, onTier, onRmGroup, onAddGroup 
   const sb = (n: string, j: number) => (['su', 'bu'] as const).map((x) => <button key={x} type="button" className={`btn sm !h-6 !px-1.5 ${sbOn(n, x) ? 'pri' : ''}`} id={`${pf}u${x}${j}`} aria-pressed={sbOn(n, x)}
     aria-label={`${x === 'su' ? 'Bán' : 'Mua'} mặc định ${n}`} title={`Đơn vị ${x === 'su' ? 'bán' : 'mua'} mặc định`} onClick={() => sbSet(n, x)}>{x === 'su' ? 'bán' : 'mua'}</button>);
   return <div data-testid={pf + 'pt-box'}>
-    <div className="overflow-x-auto"><table className="pm w-auto" data-testid={pf + 'pt'}>
+    <XScroll><table className="pm pmc w-auto" data-testid={pf + 'pt'}>
       <thead><tr><th className="text-left"><span className="inline-flex items-center gap-1 font-normal text-[11.5px] text-muted">Hiện
         <button className={`btn sm !h-6 ${sh === 'd' ? 'pri' : ''}`} id={pf + 'sh-d'} aria-pressed={sh === 'd'} onClick={() => setSh('d')}>đ</button>
-        <button className={`btn sm !h-6 ${sh === 'p' ? 'pri' : ''}`} id={pf + 'sh-p'} aria-pressed={sh === 'p'} onClick={() => setSh('p')}>%</button></span></th>{cols.map((g) => <th key={g} className="nr whitespace-nowrap"><GHead E={E} k={k} g={g} up={up} onRm={onRmGroup} /></th>)}</tr></thead>
+        <button className={`btn sm !h-6 ${sh === 'p' ? 'pri' : ''}`} id={pf + 'sh-p'} aria-pressed={sh === 'p'} onClick={() => setSh('p')}>%</button></span></th>{cols.map((g) => <Fragment key={g}><th className="nr whitespace-nowrap"><GHead E={E} k={k} g={g} up={up} onRm={onRmGroup} /></th>{von && g === 'Lẻ' && <><th className="nr whitespace-nowrap font-normal text-[11.5px] text-muted">Vốn / đv</th><th className="nr whitespace-nowrap font-normal text-[11.5px] text-muted">Lãi</th></>}</Fragment>)}</tr></thead>
       <tbody>{US.map((u, j) => {
         const uf = unitsOf(E, k).find((x) => x.n === u.n)?.f;
         const lab = !j ? <span className="inline-flex items-center gap-1 whitespace-nowrap">{N ? <Combo id={pf + 'u-n-0'} label="Tên đơn vị chính" type="unit" create free ph="VD cái" wrap="w-20 flex-none" items={unitItems} value={u.n} onPick={(v) => unitName(0, v)} /> : <b>{u.n}</b>}
           <span className="text-[10.5px] text-muted">chính{!N && !OU ? `${E.saleUnit === u.n ? ' · bán' : ''}${E.buyUnit === u.n ? ' · mua' : ''}` : ''}</span>{OU && sb(u.n, 0)}</span>
           : OU ? <span className="inline-flex items-center gap-1 flex-nowrap">
             {/* tên: ô gợi ý như đơn vị chung; không gắn key theo giá trị (trước đây đổi tên / hệ số thì React dựng lại ô kế bên → Tab mất con trỏ) */}
-            <Combo id={`${pf}un${j}`} label={`Tên đơn vị ${j} ${k}`} type="unit" create free ph="VD bó" wrap="w-20 flex-none" items={unitItems} value={u.n} onPick={(v) => { if (v.trim() !== u.n) vu(j, v); }} /> =
+            <Combo id={`${pf}un${j}`} text={(v) => v} label={`Tên đơn vị ${j} ${k}`} type="unit" create free ph="VD bó" wrap="w-20 flex-none" items={unitItems} value={u.n} onPick={(v) => { if (v.trim() !== u.n) vu(j, v); }} /> =
             <DecIn className={`fld !h-7 !w-14 text-right ${!u.f && sbOn(u.n, 'bu') ? 'need' : ''}`} id={`${pf}uf${j}`} placeholder="?" aria-label={`Hệ số ${u.n} ${k}`} v={u.f || null} set={(x) => { u.f = x ?? 0; up(); }} /> {mu} −
             <DecIn className="fld !h-7 !w-12 text-right" id={`${pf}ud${j}`} aria-label={`% giảm ${u.n} ${k}`} v={u.disc || null} placeholder="0" set={(x) => { if (x) u.disc = x; else delete u.disc; up(); }} />%
             {sb(u.n, j)}<button className="btn sm ghost !h-6 !px-1.5" id={`${pf}ux${j}`} aria-label={`Bỏ đơn vị ${u.n} của ${k}`} onClick={() => vuDel(j)}>✕</button></span>
@@ -226,16 +270,21 @@ export function PriceBlock({ E, k, pf, up, toast, onTier, onRmGroup, onAddGroup 
             = <DecIn className="fld !h-7 !w-14 text-right" id={pf + 'u-f-' + j} aria-label={'Hệ số ' + u.n} v={u.f || null} set={(x) => { u.f = x ?? 0; up(); }} /> {mu}</span>
           : <span className="inline-flex items-center gap-1 whitespace-nowrap">{u.n} = <UIn E={E} k={k!} j={j} pf={pf} up={up} /> {mu}</span>;
         const tools = N && <span className="inline-flex gap-0.5 ml-1">{sb(u.n, j)}
+          {!j && mgr && <button type="button" id={pf + 'u-nkg'} className={`btn sm !h-6 !px-1.5 max-sm:!h-11 whitespace-nowrap ${u.nkg ? 'pri' : ''}`} aria-pressed={!!u.nkg} aria-label="NCC tính tiền theo kg"
+            title="NKG-1: phiếu nhập hỏi số kg × giá/kg (thành tiền tự tính, giá mỗi đơn vị = thành tiền ÷ SL) · nhớ giá/kg lần trước · tồn, bán vẫn theo đơn vị này" onClick={() => { if (u.nkg) delete u.nkg; else u.nkg = true; up(); }}>NCC theo kg</button>}
           {j > 0 && <button type="button" id={pf + 'u-w-' + j} className={`btn sm !h-6 !px-1.5 ${u.w ? 'pri' : ''}`} aria-pressed={!!u.w} aria-label={'Đơn vị cân ' + u.n}
             title="POS-5b đơn vị cân (VD kg): POS áp giá thì đổi cả dòng sang đơn vị này, gõ số cân thật" onClick={() => { if (u.w) delete u.w; else u.w = true; up(); }}>cân</button>}
+          {j > 0 && mgr && <button type="button" id={pf + 'u-rv-' + j} className={`btn sm !h-6 !px-1.5 max-sm:!h-11 ${u.rv ? 'pri' : ''}`} aria-pressed={!!u.rv} aria-label={'Quy đổi ngược theo ' + u.n}
+            title={`QD-1: POS hiện 1 ${US[0].n} ≈ bao nhiêu ${u.n || 'đơn vị này'} (ô hàng, giỏ, Alt+I) · một đơn vị / hàng`} onClick={() => { const on = !!u.rv; E.units.forEach((x) => delete x.rv); if (!on) u.rv = true; up(); }}>ngược</button>}
+          {j > 0 && u.rv && u.f > 0 && <span className="text-[11px] text-muted num whitespace-nowrap self-center" data-testid={pf + 'u-rv-t-' + j}>1 {US[0].n} {rvTxt(1, u)}</span>}
           {naCols(j).length > 0 && <button type="button" id={pf + 'u-na-' + j} className={`btn sm !h-6 !px-1.5 ${rowNaAll(j) ? 'pri' : ''}`} aria-pressed={rowNaAll(j)} aria-label={'Chưa có giá cả dòng ' + u.n} title="Đặt — (chưa có giá) cho mọi ô của dòng; bấm lại = máy tự tính" onClick={() => rowNa(j)}>—</button>}
-          {j > 0 && <button className="btn sm ghost !h-6 !px-1.5" aria-label={'Bỏ đơn vị ' + u.n} onClick={() => { const n = u.n; E.units.splice(j, 1); ovU((x) => { delete x[n]; }); fixUnits(); up(); }}>✕</button>}</span>;
-        if (j && !uf) return <tr key={j}><td>{lab}{tools}</td><td colSpan={cols.length} className="text-[11.5px] text-muted">{own && own[u.n] === 0 ? `loại này không dùng ${u.n}` : <b className="text-fg">chưa có hệ số{sbOn(u.n, 'bu') ? ' (đơn vị mua: bắt buộc)' : ''}</b>}</td></tr>;
-        return <tr key={j}><td>{lab}{tools}</td>{cols.map((g) => <td key={g} className={`nr ${N && isNa(E, j, g) ? 'na' : ''}`}><PCell E={E} k={k} j={j} g={g} id={cid(j, g)} sh={sh} up={up} toast={toast} /></td>)}</tr>;
-      })}</tbody></table></div>
+          {j > 0 && <button className="btn sm ghost !h-6 !px-1.5" aria-label={'Bỏ đơn vị ' + u.n} onClick={() => { dropUnit(E, j); up(); }}>✕</button>}</span>;
+        if (j && !uf) return <tr key={j}><td>{lab}{tools}</td><td colSpan={cols.length + (von ? 2 : 0)} className="text-[11.5px] text-muted">{own && own[u.n] === 0 ? `loại này không dùng ${u.n}` : <b className="text-fg">chưa có hệ số{sbOn(u.n, 'bu') ? ' (đơn vị mua: bắt buộc)' : ''}</b>}</td></tr>;
+        return <tr key={j}><td>{lab}{tools}</td>{cols.map((g) => <Fragment key={g}><td data-l={'Giá ' + g} className={`nr ${N && isNa(E, j, g) ? 'na' : ''}`}><PCell E={E} k={k} j={j} g={g} id={cid(j, g)} sh={sh} up={up} toast={toast} /></td>{von && g === 'Lẻ' && <VonCells E={E} k={k} j={j} f={uf ?? u.f} pf={pf} />}</Fragment>)}</tr>;
+      })}</tbody></table></XScroll>
     <div className="text-[11px] text-muted mt-0.5" data-testid={pf + 'pm-lg'}>Ô giá: <b className="text-fg">đậm</b> = giá đặt riêng · mờ = để trống, máy tự tính · gõ <b>5%</b> = giảm % so với Lẻ · gõ <b>-</b> = {N ? 'chưa có giá (không lên bảng giá, tem)' : 'không áp / không bán giá này'}</div>
     <div className="flex flex-wrap items-center gap-1.5 mt-1 mb-2 text-[12.5px]">
-      {N && <button className="btn add sm" id={pf + 'u-add'} onClick={() => { E.units.push({ n: '', f: 10 }); up(); setTimeout(() => document.getElementById(pf + 'u-n-' + (E.units.length - 1))?.focus()); }}>+ Đơn vị phụ</button>}
+      {N && !noU && <button className="btn add sm" id={pf + 'u-add'} onClick={() => { E.units.push({ n: '', f: 10 }); up(); setTimeout(() => document.getElementById(pf + 'u-n-' + (E.units.length - 1))?.focus()); }}>+ Đơn vị phụ</button>}
       {OU && <button className="btn add sm" id={pf + 'uadd'} onClick={() => { let n = 'đv' + (US.length + 1); while (US.some((x) => x.n === n)) n += '+'; us().push({ n, f: 0 }); up(); setTimeout(() => (document.getElementById(`${pf}un${US.length}`) as HTMLInputElement | null)?.select()); }}>+ Đơn vị phụ</button>}
       {left.length > 0 && <Combo id={pf + 'g-add'} label={N ? 'Thêm nhóm giá' : 'Thêm nhóm giá riêng cho loại này'} type="grp" ph={N ? '+ Nhóm giá ▾' : '+ Nhóm riêng ▾'} wrap="w-44 max-w-full" value=""
         items={() => left.map((g) => ({ v: g, t: g, s: `gợi ý −${Math.round((1 - grK(g)) * 100)}%` }))} onPick={(g) => { if (g) onAddGroup(g); }} />}
@@ -244,6 +293,23 @@ export function PriceBlock({ E, k, pf, up, toast, onTier, onRmGroup, onAddGroup 
       {!gs.length && <span className="text-[11.5px] text-muted">Chưa có nhóm giá: mọi khách mua giá Lẻ.</span>}
     </div>
   </div>;
+}
+
+/* HHD-1 C2 ("đồng ý" 2026-12-02, wireframe hhd-1.html W2): vốn quy ra đơn vị của dòng (vốn đơn vị chính × hệ số) · lãi so với giá Lẻ của dòng;
+   lỗ / dưới giá sàn (sàn theo đơn vị chính × hệ số) ghi bằng chữ, không chỉ màu */
+export const vonU = (E: Product, k: string | null, f: number) => { const c = costOf(E, k) || (k == null ? E.cost0 || 0 : 0); return c > 0 ? r100(c * f) : null; };
+export function laiOf(E: Product, k: string | null, j: number, f: number): { t: string; bad: boolean } | null {
+  const v = cellPx(E, k, j, 'Lẻ'), c = vonU(E, k, f);
+  if (!v || c == null) return null;
+  const pc = Math.round(((v - c) / v) * 100);
+  if (v < c) return { t: `lỗ ${pc}%`, bad: true };
+  if (E.floor && v < r100(E.floor * f)) return { t: `${pc}% · dưới sàn`, bad: true };
+  return { t: pc + '%', bad: false };
+}
+function VonCells({ E, k, j, f, pf }: { E: Product; k: string | null; j: number; f: number; pf: string }) {
+  const c = vonU(E, k, f), l = laiOf(E, k, j, f);
+  return <><td data-l="Vốn" className="nr num text-[12px] text-muted whitespace-nowrap" data-testid={`${pf}von-${j}`}>{c == null ? '—' : fmt(c)}</td>
+    <td data-l="Lãi" className={`nr num text-[12px] whitespace-nowrap ${l?.bad ? 'text-danger font-bold' : ''}`} data-testid={`${pf}lai-${j}`}>{l ? l.t : '—'}</td></>;
 }
 
 /* ô hệ số đơn vị phụ của một loại (mờ = chung; - = không dùng; trống = chung) */

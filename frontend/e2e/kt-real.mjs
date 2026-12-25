@@ -4,6 +4,7 @@
 import { chromium } from 'playwright';
 import { bang } from './bang.mjs';
 import { asUser, BASE } from './seed.mjs';
+import { OLDCOLS } from './seed.mjs';
 
 let fail = 0;
 const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fail++; };
@@ -19,15 +20,15 @@ const login = async (pg, who, hash) => {
 const prod = async (id) => (await call('GET', 'catalog')).products.find((p) => p.id === id);
 const catOf = (t, id) => { for (const c of t) { if (c.id === id) return c; const x = catOf(c.children ?? [], id); if (x) return x; } return null; };
 /* Chủ */
-const A = await (await br.newContext({ viewport: { width: 1440, height: 900 } })).newPage(), kb = A.keyboard, w = (t = 500, p = A) => p.waitForTimeout(t);
+const A = await (await br.newContext({ viewport: { width: 1440, height: 900 } })).newPage(); await A.addInitScript(OLDCOLS); const _a = A, kb = A.keyboard, w = (t = 500, p = A) => p.waitForTimeout(t);
 A.on('pageerror', (e) => errs.push('Chủ: ' + e.message)); A.on('dialog', (d) => d.accept());
 const cell = (id, vid) => A.locator(vid ? `#sp-t tr[data-id="${id}"][data-vid="${vid}"] input[data-f=sz]` : `#sp-t tr[data-id="${id}"]:not([data-vid]) input[data-f=sz]`);
 try {
   await login(A, 'Chủ', '#/hang-hoa');
   /* khuôn ở Nhóm hàng */
   await A.evaluate(() => document.activeElement?.blur()); await kb.press('Alt+4'); await w(700);
-  await A.locator('tr[data-cat=dn-van] [data-testid=c-kt]').click(); await w(300);
-  await A.fill('#kh-k', 'd, D, B, B2'); await A.fill('#kh-n', '3'); await A.fill('#kh-u', 'mm'); await A.click('#kh-ok'); await w(1500);
+  await A.locator('tr[data-cat=dn-van] [data-testid=c-ct]').click(); await A.getByTestId('c-kt').click(); /* HHO-2 D: trong Chi tiết */ await w(300);
+  await A.fill('#kh-k', 'd, D, B, B2'); await A.fill('#kh-n', '3'); await A.fill('#kh-u', 'mm'); await A.click('#kh-ok'); await w(1500); await kb.press('Escape'); await w(300);
   { const z = catOf((await call('GET', 'catalog')).cats, 'dn-van')?.cfg?.sz; ok(JSON.stringify([z?.k, z?.need, z?.u]) === JSON.stringify([['d', 'D', 'B', 'B2'], 3, 'mm']), /* PostgreSQL jsonb tự xếp lại thứ tự khoá */ 'Nhóm hàng › Van & phụ kiện: khuôn d × D × B (× B2) · mm → máy chủ lưu'); }
   /* Hàng hoá: gõ */
   await A.evaluate(() => document.activeElement?.blur()); await kb.press('Alt+1'); await w(700);
@@ -49,7 +50,7 @@ try {
   ok(!/thiếu/.test(await A.locator('#sp-t tr[data-id=keo]').innerText()), 'Keo đủ 3 số bắt buộc của khuôn: không cảnh báo');
 } catch (e) { ok(false, '1440 Chủ lỗi: ' + e.message.split('\n').slice(0, 3).join(' ')); await A.screenshot({ path: (process.env.SHOT_DIR || '/tmp') + '/kt-real-chu.png' }).catch(() => {}); }
 /* nhân viên ngoài */
-const B = await (await br.newContext({ viewport: { width: 390, height: 844 } })).newPage(), kb2 = B.keyboard;
+const B = await (await br.newContext({ viewport: { width: 390, height: 844 } })).newPage(); await B.addInitScript(OLDCOLS); const _b = B, kb2 = B.keyboard;
 B.on('pageerror', (e) => errs.push('Lan: ' + e.message));
 const tiles = () => B.evaluate(() => [...document.querySelectorAll('[data-testid=grid] > [data-pid], [data-testid=grid] [data-testid=kid]')].map((t) => t.dataset.pid + (t.dataset.vid ? '|' + t.dataset.vid : '')));
 try {
@@ -61,7 +62,7 @@ try {
   await B.fill('#q', '27x1,8'); await w(700, B);
   ok((await tiles()).includes('ong|27'), '390 27x1,8 → ô loại con Ống Ø27');
   await B.fill('#q', 'keo dan ong'); await w(600, B);
-  await B.locator('[data-pid=keo] [aria-label="Ảnh / thông tin"]').first().click({ force: true }); await w(800, B);
+  await B.locator('[data-pid=keo] [data-testid=t-more]').first().click({ force: true }); await w(300, B); await B.getByRole('menuitem', { name: /Thông tin · ảnh/ }).click(); await w(800, B);
   ok(/30 × 62 × 17 mm \(d × D × B × B2\)/.test(await B.getByTestId('if-sz').innerText()), '390 hộp thông tin: Kích thước 30 × 62 × 17 mm (d × D × B × B2)');
   await kb2.press('Escape'); await w(300, B);
   await B.locator('[data-pid=keo]').first().click(); await w(600, B); await B.fill('#q', ''); await w(300, B);

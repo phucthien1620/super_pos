@@ -34,12 +34,12 @@ for (const [W, H] of [[1440, 900], [390, 844], [320, 700]]) {
     /* C2 gửi ra ngoài */
     await card.locator('[data-go=ngoai]').click(); await w();
     ok(await pg.getByTestId('g-form').isVisible() && await pg.locator('#g-xa').count() === 1, `${W}: C2 "Gửi ra ngoài" có ô tiền xe dự kiến, ai chịu, cách báo`);
-    await pg.selectOption('#g-to', 'new'); await pg.fill('#g-new', 'Thợ Bảy DV10'); await pg.fill('#g-xa', '50000'); await pg.locator('#g-xa').press('Tab'); await w(200);
+    await pg.selectOption('#g-to', 'new'); await pg.fill('#g-new', 'Thợ Bảy DV10'); await pg.click('[data-c6=cg]'); await pg.fill('#g-xa', '50000'); await pg.locator('#g-xa').press('Tab'); await w(200);
     ok(/thu 50\.000đ tiền xe khi trả máy/.test(await pg.getByTestId('g-xedue').innerText()), `${W}: C2 khách chịu → báo "thu 50.000đ tiền xe khi trả máy, kể cả khi không sửa"`);
     ok(await fit(), `${W}: hộp Gửi ra ngoài không tràn`);
     await pg.click('[data-gt="0"]').catch(() => {}); await pg.click('[data-gp="0"]').catch(() => {});
     await pg.click('#g-ok'); await w(1200);
-    ok(/Đang ở ngoài · chờ báo giá/.test(await card.getByTestId('it-ngoai').innerText()) && /tiền xe 50\.000đ/.test(await card.getByTestId('it-xe').innerText()), `${W}: C2 → Đang ở ngoài · chờ báo giá; phải thu tiền xe 50.000đ`);
+    ok(/Chờ đóng gói/.test(await card.getByTestId('it-ngoai').innerText()) && /chưa có tiền công[\s\S]*Bên ngoài báo giá/.test(await card.getByTestId('it-out').innerText()) /* DV-16 D1 khối "Ở ngoài" */ && /tiền xe 50\.000đ/.test(await card.getByTestId('it-xe').innerText()), `${W}: C2 → Đang ở ngoài · chờ báo giá; phải thu tiền xe 50.000đ`);
     await card.locator('[data-go=ngbg]').click(); await w(); await kb.press('Enter'); await w(200);
     ok(/Ghi bên ngoài báo gì/.test(await pg.getByTestId('ng-form').innerText()) && await pg.evaluate(() => document.activeElement?.id === 'ng-t'), `${W}: C2 thiếu nội dung → báo lỗi, focus ô`);
     await kb.type('Thay cuộn dây, công 250.000'); await kb.press('Enter'); await w(1200);
@@ -89,18 +89,19 @@ for (const [W, H] of [[1440, 900], [390, 844], [320, 700]]) {
     ok(await card.getByTestId('it-bohint').count() === 0 && (await get(s.no)).items[0].st === 'xong', `${W}: C3bs chưa tới 30 ngày: không gợi ý khách bỏ, không tự đổi trạng thái`);
     /* C4 chip + sắp xếp */
     const chips = pg.getByTestId('sc-chips');
-    ok(/Tất cả\s+\d+/.test(await chips.innerText()) && /Chờ linh kiện\s+[1-9]/.test(await chips.innerText()) && await pg.getAttribute('[data-so=up]', 'aria-checked') === 'true', `${W}: C4 chip có đếm, mặc định "Mới cập nhật trước"`);
+    ok(/Tất cả\s+\d+/.test(await chips.innerText()) && /Đang sửa\s+[1-9]/.test(await chips.innerText()) && /Cần làm trước/.test(await pg.getByTestId('sc-so').innerText()), `${W}: C4 · SCX-1 5 chip có đếm (chờ linh kiện thuộc Đang sửa), mặc định "Cần làm trước"`);
     if (W >= 1024) {
+      await pg.getByTestId('sc-so').click(); await pg.click('[data-so=up]'); await w(300);
       ok((await pg.locator('[data-sc]').first().getAttribute('data-sc')) === s.no && /cập nhật .* · Chủ/.test(await pg.locator('[data-sc]').first().innerText()), `${W}: C4 phiếu vừa sửa lên đầu, ghi "cập nhật … · Chủ"`);
       await pg.focus('[data-g=all]'); await kb.press('ArrowRight'); await w(300);
       ok(await pg.evaluate(() => document.activeElement?.dataset.g === 'nhan'), `${W}: C4 → sang chip kế, focus theo`);
-      await pg.click('[data-g=lk]'); await w(300);
+      await pg.getByTestId('sc-gx').click(); await pg.click('[data-g=lk]'); await w(300);
       ok(await pg.locator(`[data-sc="${s.no}"]`).count() === 1, `${W}: C4 chip "Chờ linh kiện" có phiếu này`);
-      await pg.click('[data-g=co]'); await w(300);
+      await pg.getByTestId('sc-gx').click(); await pg.click('[data-g=co]'); await w(300);
       ok(await pg.locator(`[data-sc="${s.no}"]`).count() === 1 && /hẹn lấy/.test(await pg.locator(`[data-sc="${s.no}"]`).innerText()), `${W}: C3bs chip "Có hẹn" có phiếu, dòng ghi hẹn lấy`);
-      await pg.click('[data-g=all]'); await pg.click('[data-so=call]'); await w(300);
-      ok(await pg.getAttribute('[data-so=call]', 'aria-checked') === 'true', `${W}: C3bs sắp xếp "Cần gọi hôm nay"`);
-      await pg.click('[data-so=up]'); await w(200);
+      await pg.click('[data-g=all]'); await pg.getByTestId('sc-so').click(); await pg.click('[data-so=call]'); await w(300);
+      ok(/Cần gọi hôm nay/.test(await pg.getByTestId('sc-so').innerText()), `${W}: C3bs sắp xếp "Cần gọi hôm nay"`);
+      await pg.getByTestId('sc-so').click(); await pg.click('[data-so=can]'); await w(200);
     }
     /* trả khách món 1: HĐ có tiền xe */
     await pg.getByTestId('sc-tra').click(); await w(400);
@@ -108,7 +109,7 @@ for (const [W, H] of [[1440, 900], [390, 844], [320, 700]]) {
     await pg.click('#tr-ok'); await w(1500);
     const vg = pg.getByRole('button', { name: /Xem giỏ/ });
     if (W < 1024 && await vg.count() && await vg.first().isVisible()) { await vg.first().click(); await w(500); }
-    const cart = await pg.evaluate(() => document.body.innerText);
+    const cart = await pg.evaluate(() => document.body.innerText + ' ' + [...document.querySelectorAll('[data-testid=line] input')].map((e) => e.value).join(' ')); /* TTN-1: thành tiền dòng giỏ là ô nhập */
     ok(/Tiền xe gửi sửa ngoài/.test(cart) && /50\.000/.test(cart) && /300\.000/.test(cart), `${W}: C2 trả khách → giỏ POS có công 300.000 + tiền xe 50.000`);
     await kb.press('F9'); await pg.waitForSelector('#py-ok'); await w(); await pg.locator('#py-ok').click(); await pg.waitForSelector('[data-testid=rcp-go]'); await pg.click('[data-testid=rcp-go]'); await w(1500); await esc();
     ok((await get(s.no)).items[0].st === 'tra', `${W}: lập HĐ → món đã trả`);
@@ -117,9 +118,10 @@ for (const [W, H] of [[1440, 900], [390, 844], [320, 700]]) {
     for (const i of [0, 1]) for (const [a, b] of [['kiem', {}], ['bg', { cong: 100000, lk: [], amts: [], kt: 'Hỏng' }], ['dong', { who: '' }], ['gui', { to: 'NCC C6 ' + T, c6: 'cg' }]]) await call('POST', `svc/sc/${g.no}/step`, { i, a, ...b });
     await open(g.no);
     const g1 = pg.locator(`[data-it="${g.no}-1"]`);
-    ok(/Chờ đóng gói/.test(await g1.getByTestId('it-c6').innerText()) && await pg.getByTestId('sc-chips').locator('[data-g=cg]').innerText().then((t) => /[1-9]/.test(t)), `${W}: C6 món chờ đóng gói, chip "Chờ gửi" có đếm`);
+    ok(/Chờ đóng gói/.test(await g1.getByTestId('it-c6').innerText()) && await pg.click('[data-g=out]').then(() => pg.locator('[data-testid=sc-out] [data-g=cg]').innerText()).then(async (t) => { await pg.click('[data-g=all]'); return /[1-9]/.test(t); }) /* DV-16 D4 hàng con Ở ngoài */, `${W}: C6 món chờ đóng gói, chip "Chờ gửi" có đếm`);
+    { const t = await g1.getByTestId('it-st').innerText(); ok(t === 'Chờ đóng gói', `${W}: GN-1 nhãn món còn ở tiệm "${t}" (trước: Đang ở hãng / thợ ngoài)`); }
     await g1.locator('[data-go=c6-dg]').click(); await w(); await pg.check('[data-lo]'); await pg.click('#c6-ok'); await w(1000);
-    ok(/ảnh tình trạng/.test(await pg.locator('[role=status]').allTextContents().then((x) => x.join(' '))), `${W}: C6 chưa có ảnh → máy chủ chặn đóng gói`);
+    ok(/ảnh tình trạng/.test(await pg.locator('[role=status], [data-testid=toast-err]').allTextContents().then((x) => x.join(' '))), `${W}: C6 chưa có ảnh → máy chủ chặn đóng gói`);
     await pg.setInputFiles(`[data-it="${g.no}-1"] [data-testid=it-ph-0-file]`, [{ name: 'a.png', mimeType: 'image/png', buffer: PNG }]).catch(() => {});
     await pg.setInputFiles(`[data-it="${g.no}-2"] [data-testid=it-ph-1-file]`, [{ name: 'a.png', mimeType: 'image/png', buffer: PNG }]).catch(() => {}); await w(2000);
     await esc(); await open(g.no);
@@ -134,7 +136,7 @@ for (const [W, H] of [[1440, 900], [390, 844], [320, 700]]) {
     const gg = await get(g.no);
     ok(gg.items.every((x) => x.ext.c6 === 'di' && x.ext.mvd === 'PT-' + T) && gg.items[1].ext.lo?.length === 2, `${W}: C6 gửi theo lô: 2 món Đang chuyển đi, chung mã vận đơn`);
     await g1.locator('[data-go=c6-ncc]').click(); await w(); await pg.fill('#c6-pn', 'TN-' + T); await kb.press('Control+Enter'); await w(1200);
-    await g1.locator('[data-go=c6-ve]').click(); await w(); await pg.fill('#c6-mvd', 'PV-' + T); await pg.fill('#c6-xa', '30000'); await pg.locator('#c6-xa').press('Tab'); await kb.press('Control+Enter'); await w(1200);
+    await g1.locator('[data-go=c6-ve]').click(); await w(); await pg.fill('#c6-mvd', 'PV-' + T); await pg.fill('#c6-xa', '30000'); await pg.locator('#c6-xa').press('Tab'); await pg.click('[data-xby=kh]'); /* SN-1: mặc định Cửa hàng chịu */ await pg.focus('#c6-xa'); await kb.press('Control+Enter'); await w(1200);
     ok(/Đang chuyển về/.test(await g1.getByTestId('it-c6').innerText()) && /tiền xe 30\.000đ/.test(await g1.getByTestId('it-xe').innerText()), `${W}: C6 NCC gửi về, khách chịu tiền xe về → phải thu 30.000đ khi trả`);
     await g1.locator('[data-go=ve]').click(); await w(); await pg.fill('#v-q', `${g.no}-1`); await pg.press('#v-q', 'Enter'); await w(200);
     await pg.click('[data-kq=sua]').catch(() => {}); await pg.click('#v-ok'); await w(1200);

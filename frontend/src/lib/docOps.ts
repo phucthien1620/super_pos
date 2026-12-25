@@ -1,5 +1,5 @@
 /* Thao tác phiếu báo giá / đơn đặt cho BẢN DỮ LIỆU GIẢ (VITE_MOCK=1), cùng hình dạng vào / ra với API máy chủ (backend/quotes/services.py).
-   Bản thật gọi máy chủ (usePos docCreate / docVersion / docEdit / docAct); máy chủ mới là nơi kiểm cọc, đợt giao, SL chốt (V1). */
+   Bản thật gọi máy chủ (usePos docCreate / docVersion / docEdit / docAct); máy chủ mới là nơi kiểm cọc, lần giao, SL chốt (V1). */
 import { quoteRules } from '../data/docs';
 import { byId } from '../data/mock';
 import {
@@ -10,7 +10,8 @@ import type { Product } from './types';
 
 export type NewDoc = {
   uid?: string; kind: 'quote' | 'order'; cid: string; lines: DocLine[]; free?: FreeLine[]; disc?: Doc['disc']; recv?: Recv; note?: string; days?: number;
-  dep?: number; depM?: string; hold?: boolean; remind?: number; b1?: 'none' | 'now' | 'later'; from?: string; pos?: boolean; appr?: string;
+  dep?: number; depM?: string; hold?: boolean; remind?: number; b1?: 'none' | 'now' | 'later' | 'split'; take?: { i: number; qty: number }[] /* DH-1 lấy ngay từng dòng (đợt 1), phần còn lại đợt 2 hẹn ngày */; rest?: boolean /* BDH-1 C2: lấy ngay + hẹn ngày phần còn lại */; from?: string; pos?: boolean; appr?: string;
+  tel?: { ph: string; name?: string; note: string }; /* BGL-1 báo giá ĐT (cid = '' khi không gắn khách) */
 };
 export type Act = { a: string; [k: string]: unknown };
 /* C1 · E1: hộp lập phiếu nhận dòng có sẵn (từ giỏ POS: pos = mã bill; sửa phiếu: no; đơn từ báo giá: from). ok = giá đã duyệt PIN ở POS */
@@ -33,6 +34,7 @@ export function create(docs: Doc[], b: NewDoc, by: string): Res {
     const d: Doc = { no: seq(docs, 'BG'), kind: 'quote', cid: b.cid, staff: by, madeOff: 0, expOff: b.days ?? quoteRules.validDays, status: 'Chưa gửi', ver: 1, note: b.note ?? '',
       lines: b.lines.map((l) => ({ ...l, cq: null })), free: (b.free ?? []).map((l) => ({ ...l, cq: null })), recv, disc: disc(b.disc), follow: [] };
     d.versions = [{ v: 1, off: 0, total: total(d), note: 'Bản đầu' }];
+    if (b.tel) { d.status = 'Đã gửi'; if (!b.cid) d.tel = { ph: b.tel.ph.replace(/\D/g, ''), name: b.tel.name ?? '', p3: b.tel.ph.replace(/\D/g, '').slice(-3), note: b.tel.note, at: new Date().toTimeString().slice(0, 5) }; }
     return { doc: d };
   }
   const d: Doc = { no: seq(docs, 'DH'), kind: 'order', cid: b.cid, staff: by, madeOff: 0, status: 'Đang giữ', ver: 1, note: b.note ?? '', recv, disc: disc(b.disc),
@@ -41,7 +43,9 @@ export function create(docs: Doc[], b: NewDoc, by: string): Res {
   if (b.free?.length) log(d, 'Hàng tự do chuyển Chạy hàng: ' + b.free.map((x) => x.name).join(', '), by);
   if (b.b1 === 'now' || b.b1 === 'later') {
     const ls = d.lines.map((l, i) => ({ i, qty: b.b1 === 'now' ? Math.max(0, Math.min(l.qty, Math.floor(avail(docs, l) / f(l)))) : l.qty })).filter((x) => x.qty > 0);
-    if (ls.length) { d.batches!.push({ n: 1, off: 0, st: 'Chờ giao', lines: ls, ...(b.b1 === 'later' ? { due: recv.when } : {}) }); log(d, 'Đợt 1: ' + (b.b1 === 'now' ? 'giao / lấy ngay phần có sẵn' : 'hẹn ' + (recv.when ?? '')), by); }
+    if (ls.length) { d.batches!.push({ n: 1, off: 0, st: 'Chờ giao', lines: ls, ...(b.b1 === 'later' ? { due: recv.when } : {}) }); log(d, 'Lần 1: ' + (b.b1 === 'now' ? 'giao / lấy ngay phần có sẵn' : 'hẹn ' + (recv.when ?? '')), by); }
+    const rs = d.lines.map((l, i) => ({ i, qty: l.qty - (ls.find((x) => x.i === i)?.qty ?? 0) })).filter((x) => x.qty > 0);
+    if (b.b1 === 'now' && b.rest && recv.when && rs.length) { const n = d.batches!.length + 1; d.batches!.push({ n, off: 0, st: 'Chờ giao', lines: rs, due: recv.when }); log(d, `Lần ${n}: phần còn lại hẹn ${recv.when}`, by); }
   }
   let quote: Doc | undefined;
   if (b.from) {
@@ -75,8 +79,8 @@ export function editCheck(d: Doc, lines: (DocLine & { oi?: number })[]) {
     if (bt.st === 'Đã giao') continue;
     for (const x of bt.lines) {
       const nl = lines.find((l) => l.oi === x.i), left = nl ? nl.qty - (nl.dq ?? 0) : 0;
-      if (nl && nl.unit !== d.lines[x.i].unit) bad.push(`Đợt ${bt.n}: ${lineName(d.lines[x.i])} đã hẹn theo ${d.lines[x.i].unit}, không đổi đơn vị`);
-      else if (left < x.qty) bad.push(`Đợt ${bt.n}: ${lineName(d.lines[x.i])} cần ${x.qty}, còn ${left}`);
+      if (nl && nl.unit !== d.lines[x.i].unit) bad.push(`Lần ${bt.n}: ${lineName(d.lines[x.i])} đã hẹn theo ${d.lines[x.i].unit}, không đổi đơn vị`);
+      else if (left < x.qty) bad.push(`Lần ${bt.n}: ${lineName(d.lines[x.i])} cần ${x.qty}, còn ${left}`);
     }
   }
   const rest = lines.reduce((s, l) => s + Math.round(l.price * (l.qty - (l.dq ?? 0))), 0);
@@ -101,6 +105,7 @@ export function act(d0: Doc, b: Act, by: string): Res {
   switch (b.a) {
     case 'follow': {
       if (b.t) d.follow = [...(d.follow ?? []), { off: 0, t: String(b.t), by }];
+      if (b.hv) d.lines = d.lines.map(({ wt: _w, ...l }) => l); /* BDH-1 C3: đã báo khách hàng về */
       if (q) { d.callOff = call || null; if (call) d.follow = [...(d.follow ?? []), { off: 0, t: `Hẹn gọi lại sau ${call} ngày`, by }]; }
       break;
     }
@@ -122,7 +127,7 @@ export function act(d0: Doc, b: Act, by: string): Res {
     }
     case 'recv': {
       const r = recvKeep(b.r as Recv), n = b.n as number | undefined;
-      if (n) { const bt = d.batches!.find((x) => x.n === n)!; const was = bt.recv ?? d.recv ?? { mode: 'pickup' }; bt.recv = r; log(d, `Đổi cách nhận đợt ${n}: ${RECV[was.mode]} → ${RECV[r.mode]}`, by); }
+      if (n) { const bt = d.batches!.find((x) => x.n === n)!; const was = bt.recv ?? d.recv ?? { mode: 'pickup' }; bt.recv = r; log(d, `Đổi cách nhận lần ${n}: ${RECV[was.mode]} → ${RECV[r.mode]}`, by); }
       else { const was = d.recv ?? { mode: 'pickup' as const }; d.batches?.forEach((x) => { if (x.st === 'Đã giao' && !x.recv) x.recv = was; }); d.recv = r; if (!q) log(d, `Đổi cách nhận: ${RECV[was.mode]} → ${RECV[r.mode]}`, by); }
       break;
     }
@@ -132,14 +137,14 @@ export function act(d0: Doc, b: Act, by: string): Res {
       const qs = b.q as number[], n = (d.batches?.length ?? 0) + 1, r = b.r ? recvKeep(b.r as Recv) : null;
       const bt: Batch = { n, off: 0, st: 'Chờ giao', lines: qs.map((qty, i) => ({ i, qty })).filter((x) => x.qty > 0) };
       const strip = (x?: Recv) => JSON.stringify({ ...(x ?? { mode: 'pickup' }), when: undefined });
-      if (r && strip(r) !== strip(d.recv)) { bt.recv = r; log(d, `Đợt ${n}: khách chọn cách nhận riêng · ${RECV[r.mode]} · ${b.now ? 'lập bill ngay' : 'hẹn giao'}`, by); }
+      if (r && strip(r) !== strip(d.recv)) { bt.recv = r; log(d, `Lần ${n}: khách chọn cách nhận riêng · ${RECV[r.mode]} · ${b.now ? 'lập bill ngay' : 'hẹn giao'}`, by); }
       if (r?.when) bt.due = r.when;
       const dep = Number(b.dep ?? 0);
-      if (dep) { d.dep = (d.dep ?? 0) + dep; d.depM = String(b.depM ?? 'Tiền mặt'); log(d, `Thu thêm cọc ${fmt(dep)}đ (${d.depM}) ${b.now ? 'khi lập bill' : 'khi hẹn giao'} đợt ${n}`, by); if (b.now) bt.keep = dep; }
+      if (dep) { d.dep = (d.dep ?? 0) + dep; d.depM = String(b.depM ?? 'Tiền mặt'); log(d, `Thu thêm cọc ${fmt(dep)}đ (${d.depM}) ${b.now ? 'khi lập bill' : 'khi hẹn giao'} lần ${n}`, by); if (b.now) bt.keep = dep; }
       d.batches = [...(d.batches ?? []), bt]; out.n = n;
       break;
     }
-    case 'batchDel': d.batches = d.batches!.filter((x) => x.n !== b.n); log(d, `Huỷ đợt ${b.n}`, by); break;
+    case 'batchDel': d.batches = d.batches!.filter((x) => x.n !== b.n); log(d, `Huỷ lần ${b.n}`, by); break;
     case 'dep': { const v = Number(b.v); d.dep = (d.dep ?? 0) + v; d.depM = String(b.m ?? 'Tiền mặt'); log(d, `Thu thêm cọc ${fmt(v)}đ (${d.depM})`, by); break; }
     case 'close': {
       const short = d.lines.some((l) => (l.dq ?? 0) > 0), left = Math.max(0, (d.dep ?? 0) - (d.depUsed ?? 0));

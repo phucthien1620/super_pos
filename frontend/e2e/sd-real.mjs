@@ -28,12 +28,12 @@ const login = async (name, vp) => {
   const kb = pg.keyboard, w = (t = 300) => pg.waitForTimeout(t);
   await pg.goto(BASE + '#/'); await pg.waitForSelector('[data-testid=login]');
   await pg.locator('[role=option]', { hasText: name }).click(); await kb.type('204816', { delay: 20 }); await pg.waitForSelector('[data-testid=login]', { state: 'detached' });
-  return { pg, kb, w, toast: async () => (await pg.locator('[role=status]').allTextContents()).join(' ') };
+  return { pg, kb, w, toast: async () => (await pg.locator('[role=status], [data-testid=toast-err]').allTextContents()).join(' ') };
 };
 try {
   const L = await login('Lan', { width: 1440, height: 900 });
   await L.pg.waitForSelector('[data-pid]'); await L.w(500); while (await L.pg.locator('[data-modal]').count()) { await L.kb.press('Escape'); await L.w(); }
-  await L.pg.click('[data-testid=b-mm]'); await L.w(); await L.pg.fill('[data-testid=mm-quay]', 'Quầy 1'); await L.pg.press('[data-testid=mm-quay]', 'Enter'); await L.w(); await L.kb.press('Escape'); await L.w();
+  await L.pg.evaluate(() => document.activeElement?.blur()); await L.kb.press('Alt+w'); await L.w(); await L.pg.fill('[data-testid=mm-quay]', 'Quầy 1'); await L.pg.press('[data-testid=mm-quay]', 'Enter'); await L.w(); await L.kb.press('Escape'); await L.w();
   const T = await login('Tư', { width: 390, height: 844 });
   await T.pg.waitForSelector('[data-testid=sd]');
   ok(!(await T.pg.locator('[data-pid] >> text=/\\d\\.\\d{3}đ/').count()) && /chỉ soạn, không thu tiền/.test(await T.pg.getByTestId('sd-who').innerText()), 'Tư đăng nhập: vào thẳng Soạn đơn, không thấy giá');
@@ -63,7 +63,7 @@ try {
   ok(seen, 'Quầy 1: báo 🔔 Đơn soạn mới từ Tư');
   await L.pg.click('[data-testid=b-mm]'); await L.w();
   const row = L.pg.locator('[data-testid=mm-list] [data-oid]', { hasText: 'Anh Sáu SD' });
-  ok(/📥 Đơn soạn/.test(await row.innerText()) && /khách chờ xe tải/.test(await row.innerText()) && /quầy nào rảnh/.test(await row.innerText()), 'Các quầy › Đơn chờ: 📥 Đơn soạn · khách · lời nhắn');
+  ok(/Đơn soạn/.test(await row.innerText()) && /khách chờ xe tải/.test(await row.innerText()) && /quầy nào rảnh/.test(await row.innerText()), 'Các quầy › Đơn chờ: 📥 Đơn soạn · khách · lời nhắn');
   await row.getByTestId('mm-pick').click();
   ok(await until(async () => /Đã gửi in phiếu soạn hàng \(không giá\): 3 dòng · Anh Sáu SD/.test(await L.toast())), '🖨 Phiếu soạn trước khi nhận: gửi lệnh in (không giá)');
   await row.getByTestId('mm-take').click(); await L.w(800);
@@ -96,7 +96,7 @@ try {
   ok(inv && inv.lines.length === 2 && inv.lines.some((l) => l.pid === 'keo' && l.qty === 1 && l.total === 22800), 'máy chủ: HĐ đúng đơn đã sửa, giá nhóm Thợ');
   /* quầy xoá bill đơn soạn (không thu, không trả lại) → đơn tự trả về người soạn, không kẹt "Đang tính" */
   while (await L.pg.locator('[data-modal]').count()) { await L.kb.press('Escape'); await L.w(); }
-  await T.pg.getByRole('button', { name: '＋ SOẠN ĐƠN MỚI' }).click(); await T.w();
+  await T.pg.getByRole('button', { name: 'SOẠN ĐƠN MỚI' }).click(); await T.w();
   await T.pg.fill('#sd-q', 'keo dan'); await T.w(); await T.kb.press('Enter'); await T.w(); await T.kb.press('Enter'); await T.w();
   await T.kb.press('Alt+g'); await T.w(); await T.pg.getByTestId('sd-go').click(); await T.w(800);
   await until(async () => /1/.test(await L.pg.getByTestId('b-mm').innerText()));

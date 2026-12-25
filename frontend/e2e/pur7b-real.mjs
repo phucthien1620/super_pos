@@ -1,12 +1,12 @@
 /* Bước 7b · mua hàng lưu MÁY CHỦ THẬT (người dùng "đồng ý M1–M6", 2026-10-12): NCC mới gõ ở hộp Nhập hàng; phiếu nhập cộng tồn + vốn do máy chủ tính (khớp số hộp hiện);
    còn sau tải lại trang; trả nợ NCC; trả hàng NCC trừ nợ + trừ kho; nhân viên gửi SL → Chủ nhập giá; nhân viên không nhận giá nhập / tài khoản NCC; giá nhập gần nhất ở Hàng hoá. Chạy qua e2e/real.sh */
 import { chromium } from 'playwright';
-import { asUser, BASE } from './seed.mjs';
+import { asUser, BASE, edPg } from './seed.mjs';
 
 let fail = 0;
 const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fail++; };
 const br = await chromium.launch();
-const pg = await br.newPage({ viewport: { width: 1440, height: 900 } });
+const pg = await edPg(br, { viewport: { width: 1440, height: 900 } });
 const errs = [];
 pg.on('pageerror', (e) => errs.push(e.message));
 const kb = pg.keyboard, w = (t = 150) => pg.waitForTimeout(t);
@@ -29,14 +29,15 @@ await kb.type('NCC Bảy B'); await kb.press('Enter'); await pg.waitForSelector(
 await kb.type('2*KEO-100'); await w(); await kb.press('Enter'); await w();
 await pg.fill('#pn-p-0', '480000'); await kb.press('Tab'); await w();
 await pg.fill('#pn-pay', '100000'); await kb.press('Tab'); await w();
-const shown = (await pg.getByTestId('pn-cost-0').innerText()).split('→')[1].match(/[\d.]+/)[0], payable = num(await pg.getByTestId('pn-payable').innerText());
+const shown = (await pg.getByTestId('pn-cost-eq-0').innerText()).match(/[\d.,]+/)[0].replace(/\./g, '').replace(',', '.'), /* vốn hiện theo thùng (đơn vị nhập), dòng = …/lon so với máy chủ */ payable = num(await pg.getByTestId('pn-payable').innerText());
+ok(/→ \d[\d.]*\/thùng/.test(await pg.getByTestId('pn-cost-0').innerText()), 'vốn cũ → mới hiện theo thùng (đơn vị nhập đang chọn), dòng dưới quy ra lon');
 await pg.getByTestId('pn-ok').click(); await pg.waitForSelector('[data-testid=pn-done], [data-testid=pn-err]');
 if (await pg.getByTestId('pn-err').count()) console.log('pn-err', await pg.getByTestId('pn-err').innerText());
 const s1 = await pur(), sup = s1.sup.find((x) => x.name === 'NCC Bảy B'), pn = s1.rc[0], k1 = await keo();
 ok(!!sup && pn.sid === sup.id && /^PN\d{6}$/.test(pn.no), `máy chủ: NCC mới ${sup?.id}, phiếu ${pn.no}`);
 ok(payable === 960000 && pn.payable === 960000 && pn.paid === 100000, `phải trả 960.000, đã trả 100.000 (hộp hiện ${payable})`);
 ok(k1.stock === k0.stock + 48, `tồn keo ${k0.stock} → ${k1.stock} (+2 thùng × 24)`);
-ok(k1.costFix === num(shown), `vốn máy chủ tính (BQ) ${k1.costFix} = số hộp hiện ${num(shown)}`);
+ok(Math.abs(k1.costFix - +shown) < 0.01, `vốn máy chủ tính (BQ) ${k1.costFix} = số hộp hiện ${shown}/lon`);
 await done();
 
 /* 2 · tải lại trang: phiếu nhập + công nợ NCC đọc từ máy chủ */
@@ -56,9 +57,9 @@ ok(await debt(sup.id) === 760000 && (await pur()).pc.some((v) => v.sid === sup.i
 /* 4 · trả hàng NCC 1 thùng (giá nhập thực) trừ nợ + trừ kho */
 await pg.getByRole('tab', { name: /Phiếu nhập/ }).first().click(); await w();
 await pg.getByRole('button', { name: new RegExp(pn.no) }).first().click(); await w();
-await pg.getByRole('button', { name: 'Trả hàng NCC' }).click(); await w();
-await pg.fill('[aria-label="SL trả Keo dán ống"]', '1'); await kb.press('Tab'); await w();
-await pg.getByTestId('tn-ok').click(); await w(800);
+await pg.getByTestId('pn-more').click(); await pg.waitForTimeout(250); await pg.getByTestId('pn-ret').click(); await w();
+await pg.fill('#rf-n-0', '1'); await kb.press('Tab'); await w(); /* MH-15: menu phiếu nhập mở hộp Trả NCC chung (điền sẵn món, SL 0) → Trả ngay, trừ nợ */
+await pg.click('#rf-now'); await w(1200);
 const s4 = await pur();
 ok(s4.tn[0]?.val === 480000 && await debt(sup.id) === 280000 && (await keo()).stock === k1.stock - 24, `phiếu trả ${s4.tn[0]?.no}: 480.000 trừ nợ (còn 280.000), tồn −24`);
 

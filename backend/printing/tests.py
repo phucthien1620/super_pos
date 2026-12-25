@@ -20,6 +20,7 @@ def test_print_queue_agent(db):
     assert j2['n'] == 2
     x = ag.post('/api/v1/print/agent/next', {}, format='json').json()
     assert x['id'] == j['id'] and x['printer'] == 'ZY307' and x['html'] == '<p>lần 1</p>'
+    assert x['map'] == {'k80': 'ZY307', 'a4': '', 'tem': 'XP-58'}  # OFF-1 Đợt 3: Agent nhớ để in khi mất máy chủ
     assert ag.post(f'/api/v1/print/agent/{x["id"]}', {'ok': True}, format='json').status_code == 200
     x = ag.post('/api/v1/print/agent/next', {}, format='json').json()
     assert x['html'] == '<p>BẢN IN LẠI lần 2</p>'
@@ -95,3 +96,16 @@ def test_products_by_ids(db):
     r = lan.get('/api/v1/catalog/products?ids=keo,khong-co').json()
     assert [p['id'] for p in r] == ['keo'] and r[0]['base'] == 25000 and 'costFix' not in r[0]
     assert chu.get('/api/v1/catalog/products?ids=keo').json()[0]['costFix'] is not None
+
+
+def test_bkh_dong_chao(db):
+    """BKH-1: dòng chào khách lẻ theo loại phiếu (≤ 40 ký tự, '' = không in) lưu chung cửa hàng; chỉ Chủ đổi."""
+    chu = user('Chủ', 'chu')
+    U = '/api/v1/catalog/settings/shop'
+    hi = {'Bill khách': 'Kính gửi Quý Khách', 'Bill tạm': '', 'Phiếu bảo hành': 'Cảm ơn Quý Khách'}
+    assert chu.put(U, {'store': {'name': 'Ngũ kim Minh', 'hi': hi}}, format='json').status_code == 200
+    from catalog.models import Setting
+    assert Setting.objects.get(key='shop').value['store']['hi'] == hi
+    assert chu.put(U, {'store': {'name': 'x', 'hi': {'Bill khách': 'x' * 41}}}, format='json').status_code == 400
+    assert chu.put(U, {'store': {'name': 'x', 'hi': 'sai'}}, format='json').status_code == 400
+    assert user('Hà', 'nha').put(U, {'store': {'name': 'x', 'hi': {}}}, format='json').status_code == 403

@@ -67,7 +67,7 @@ def test_order_deposit_batches_bill(shop):  # noqa: F811
     e = lan.post('/api/v1/docs/DH000001/edit', {'lines': [{**KEO, 'qty': 40, 'oi': 0}], 'why': 'bớt'}, format='json')
     assert e.status_code == 400 and 'SL đã giao' in e.json()['message']
     e = lan.post('/api/v1/docs/DH000001/edit', {'lines': [{**KEO, 'qty': 55, 'oi': 0}], 'why': 'Khách lấy 55'}, format='json').json()
-    assert e['message'] == 'Chưa lưu được: Đợt 2: Keo dán ống cần 10, còn 5'  # đợt đang chờ
+    assert e['message'] == 'Chưa lưu được: Lần 2: Keo dán ống cần 10, còn 5'  # đợt đang chờ
     d = lan.post('/api/v1/docs/DH000001/edit', {'lines': [{**KEO, 'qty': 65, 'oi': 0}], 'why': 'Khách lấy 65'}, format='json').json()['doc']
     assert d['ver'] == 2 and d['lines'][0]['dq'] == 50 and d['batches'][1]['lines'][0]['i'] == 0
     # V3: huỷ khi còn cọc — nhân viên cần mã duyệt; chuyển thành tiền trả trước
@@ -123,3 +123,24 @@ def test_leftover_deposit_after_full_delivery(shop):  # noqa: F811
     assert r['doc']['status'] == 'Hoàn tất' and r['doc']['depUsed'] == 100000 and 'Xử lý cọc dư' in r['doc']['log'][-1]['t']
     assert Dep.objects.get(kind='hoan').amt == -52000
     assert act(chu, d['no'], a='close', dep='hoan').json()['code'] == 'invalid'  # hết cọc dư: không xử lý lần hai
+
+
+def test_dd1_drop_short_after_pick(shop):  # noqa: F811
+    """DD-1 W5: soạn thiếu → đợt giao có 'bỏ phần thiếu' → lập bill đợt đó: đơn tự chốt thiếu, bỏ giữ hàng; cọc dư → Xử lý cọc dư.
+    PS-1: người soạn theo dòng lưu vào HĐ (nội bộ)."""
+    chu, lan = shop
+    d = chu.post('/api/v1/docs', {'kind': 'order', 'cid': 'c1', 'lines': [{**KEO, 'qty': 10}], 'dep': 100000}, format='json').json()['doc']
+    r = act(lan, d['no'], a='batch', q=[3], drop=True, now=True).json()
+    assert r['doc']['batches'][0]['drop'] is True and 'bỏ phần thiếu' in r['doc']['log'][-1]['t']
+    s = lan.post('/api/v1/sales/invoices', bill('dd1', [keo(3, 72000, di=0)], 0, {}, dep=72000, src={'no': d['no'], 'batch': 1},
+                                               soan={'who': [{'n': 'Tuấn', 'c': 1}, {'n': ' ', 'c': 2}], 'hist': ['Tú → Tuấn 10:05']}), format='json').json()
+    o = s['doc']
+    assert o['status'] == 'Đã chốt thiếu' and o['hold'] is False and 'Bỏ phần thiếu sau soạn' in o['why'] and o['lines'][0]['dq'] == 3
+    assert Invoice.objects.get(no=s['no']).info['soan'] == {'who': [{'n': 'Tuấn', 'c': 1}], 'hist': ['Tú → Tuấn 10:05']}
+    r = act(chu, d['no'], a='close', dep='hoan', m='Tiền mặt').json()  # cọc dư 28.000
+    assert r['doc']['status'] == 'Đã chốt thiếu' and Dep.objects.get(kind='hoan').amt == -28000
+    # không đánh dấu bỏ phần thiếu → đơn vẫn mở
+    d2 = chu.post('/api/v1/docs', {'kind': 'order', 'cid': 'c1', 'lines': [{**KEO, 'qty': 4}]}, format='json').json()['doc']
+    act(lan, d2['no'], a='batch', q=[1], now=True)
+    o = lan.post('/api/v1/sales/invoices', bill('dd2', [keo(1, 24000, di=0)], 24000, {'cash': 24000}, src={'no': d2['no'], 'batch': 1}), format='json').json()['doc']
+    assert o['status'] == 'Giao một phần'

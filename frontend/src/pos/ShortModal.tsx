@@ -9,13 +9,14 @@ import { fmt } from '../lib/pricing';
 import { stockApply } from '../lib/sync';
 import type { Invoice, Ret } from '../lib/types';
 import { fullName } from '../lib/variant';
+import { lnQ } from '../lib/small';
 import { Modal } from '../ui/Modal';
 import { NumInput } from '../ui/NumInput';
 import { histDay } from './HistModal';
 import { usePos } from './usePos';
 
 export interface Short { id: number; hd: string; cust: string; rows: { i: number; qty: number }[]; what: string; note: string; st: 'kiem' | 'bu' | 'tra' | 'khong'; end: string; ref: string; by: string; at: string; val: number }
-export const useShorts = () => useQuery({ queryKey: ['shorts'], queryFn: () => api.get<Short[]>('sales/shorts'), enabled: !MOCK, refetchInterval: 60_000 });
+export const useShorts = () => useQuery({ queryKey: ['shorts'], queryFn: () => api.get<Short[]>('sales/shorts'), enabled: !MOCK, refetchInterval: 300_000 /* RT-1: mảng hd */ });
 const msg = (x: unknown) => (x instanceof ApiErr || x instanceof Error ? x.message : String(x));
 
 export function ShortTag({ s }: { s?: Short }) {
@@ -57,7 +58,7 @@ export function ShortModal({ h, s, onClose }: { h?: Invoice; s?: Short; onClose:
   const enter = (e: React.KeyboardEvent) => { if (e.key === 'Enter' && s && !(e.target instanceof HTMLSelectElement) && !(e.target instanceof HTMLButtonElement)) { e.preventDefault(); ok(); } };
   const title = `Khách báo thiếu · HĐ ${hd} · ${s?.cust ?? h!.name}${h ? ' · ' + histDay(h) : ''}`;
   return (
-    <Modal size="md" title={title} onClose={onClose}
+    <Modal ce size="md" title={title} onClose={onClose}
       footer={<><button className="btn" onClick={onClose}>{s ? 'Để sau' : 'Huỷ'}</button>
         {s ? <button className="btn pri xl" id="bth-done" disabled={busy} aria-busy={busy} onClick={ok}>XÁC NHẬN</button>
           : <button className="btn pri xl" id="bth-ok" disabled={busy || !q.some((x) => x > 0)} aria-busy={busy} onClick={() => void save()}>LƯU BÁO THIẾU</button>}</>}>
@@ -66,7 +67,7 @@ export function ShortModal({ h, s, onClose }: { h?: Invoice; s?: Short; onClose:
         {err && <div className="alert bad mb-2" role="alert">{err}</div>}
         {!s && h && <>
           <table className="w-full text-[12.5px] border-collapse"><thead><tr className="border-b border-line text-left text-muted"><th className="font-medium">Hàng</th><th className="font-medium text-right">SL bán</th><th className="font-medium text-right">SL thiếu</th></tr></thead>
-            <tbody>{h.lines.map((l, i) => <tr key={i} className="border-b border-line"><td className="py-1">{fullName(l)}</td><td className="text-right num">{l.qty} {l.unit}</td>
+            <tbody>{h.lines.map((l, i) => <tr key={i} className="border-b border-line"><td className="py-1">{fullName(l)}</td><td className="text-right num">{lnQ(l)}</td>
               <td className="text-right"><NumInput id={'bth-q-' + i} autoFocus={i === 0} className="fld !h-8 !w-20 text-right num" aria-label={'SL thiếu ' + fullName(l)} value={q[i]}
                 onCommit={(v) => setQ(q.map((x, j) => (j === i ? Math.max(0, Math.min(l.qty, v ?? 0)) : x)))}
                 onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); const n = document.getElementById('bth-q-' + (i + 1)) ?? document.getElementById('bth-note'); (n as HTMLInputElement | null)?.focus(); (n as HTMLInputElement | null)?.select(); } }} /> {l.unit}</td></tr>)}</tbody></table>
@@ -92,7 +93,7 @@ export function ShortModal({ h, s, onClose }: { h?: Invoice; s?: Short; onClose:
                 {how === 'khong' && k === 'khong' && <input id="bth-why" className="fld mt-1.5" placeholder="Lý do (VD khách tìm thấy trong thùng)" value={why} onChange={(e) => setWhy(e.target.value)} />}
               </label>))}
           </div>
-          <p className="text-[11.5px] text-muted m-0 mt-1">↑↓ đổi cách xử lý · Enter xác nhận.</p>
+          <p className="text-[11.5px] text-muted m-0 mt-1 max-sm:hidden">↑↓ đổi cách xử lý · Enter xác nhận.</p>
         </>}
       </div>
     </Modal>

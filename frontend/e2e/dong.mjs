@@ -13,7 +13,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
   pg.on('pageerror', (e) => errs.push(e.message)); pg.on('dialog', (d) => d.accept());
   const w = (t = 300) => pg.waitForTimeout(t), kb = pg.keyboard, ev = (f, a) => pg.evaluate(f, a), txt = (s) => pg.locator(s).first().innerText(), vis = (s) => pg.locator(s).first().isVisible();
   const line = (id) => ev((i) => window.__spos.products.find((p) => p.id === i)?.line ?? '', id);
-  const toast = async () => (await pg.locator('[role=status]').allTextContents()).join(' ');
+  const toast = async () => (await pg.locator('[role=status], [data-testid=toast-err]').allTextContents()).join(' ');
   const blur = () => ev(() => document.activeElement?.blur());
   try {
     await pg.goto(URL); await ev(() => localStorage.clear()); await pg.goto(URL + '?fresh'); await pg.waitForSelector('[data-pid]');

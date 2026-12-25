@@ -1,3 +1,4 @@
+import { tbC } from '../ui/tab';
 import { useQuery } from '@tanstack/react-query';
 import { HardHat, Menu, ShoppingCart } from 'lucide-react';
 import { useState } from 'react';
@@ -8,7 +9,7 @@ import { Drawer } from '../pos/TopBar';
 import { usePos } from '../pos/usePos';
 import { kindOf, WhoModal, type Ppl } from '../pos/WhoModal';
 import { KeysBtn, usePageKeys } from '../ui/Keys';
-import { Modal } from '../ui/Modal';
+import { K, Modal } from '../ui/Modal';
 import { NumInput } from '../ui/NumInput';
 import { ScTab } from './ScTab';
 
@@ -61,10 +62,10 @@ export function WorkPage() {
     <div className="flex flex-col h-dvh" onKeyDown={keys}>
       <header className="flex items-center gap-2 h-12 px-2.5 bg-surface border-b border-line flex-none">
         <button className="btn ghost ib" onClick={() => setDrawer(true)} aria-label="Mở menu chức năng"><Menu /></button><KeysBtn />
-        <span className="grid place-items-center size-7 rounded-lg bg-primary text-primary-fg text-[11px] font-extrabold">SP</span>
+        <span className="grid max-sm:hidden place-items-center size-7 rounded-lg bg-primary text-primary-fg text-[11px] font-extrabold">SP</span>
         <b className="text-[13px] whitespace-nowrap max-sm:hidden">Dịch vụ</b>
-        <div className="flex gap-1 min-w-0" role="tablist" aria-label="Dịch vụ">{([['sc', 'Phiếu sửa / BH'], ['cong', 'Công thợ / xe']] as const).map(([k, n]) =>
-          <button key={k} role="tab" data-pg={k} aria-selected={pg === k} className={`btn sm whitespace-nowrap ${pg === k ? 'pri' : ''}`} onClick={() => setPg(k)}>{n}</button>)}</div><span className="flex-1" />
+        <div className="flex gap-1 min-w-0 overflow-x-auto [scrollbar-width:none]" role="tablist" aria-label="Dịch vụ">{([['sc', 'Phiếu sửa / BH', 'Sửa / BH'], ['cong', 'Công thợ / xe', 'Công']] as const).map(([k, n, sh]) =>
+          <button key={k} role="tab" data-pg={k} aria-selected={pg === k} aria-label={n} className={tbC(pg === k)} onClick={() => setPg(k)}><span className="max-[399px]:hidden">{n}</span><span className="min-[400px]:hidden">{sh}</span></button>)}</div><span className="flex-1" />
         <a className="btn" href="#/"><ShoppingCart /><span className="max-sm:hidden">Bán hàng</span></a>
       </header>
       <div className="flex-1 min-h-0 overflow-auto p-2.5 flex flex-col gap-2.5" data-testid="work">
@@ -77,8 +78,8 @@ export function WorkPage() {
           </section>}
           <div className="flex flex-wrap items-center gap-2">
             <div className="flex gap-1" role="tablist">
-              {mgr && <button role="tab" data-t="tra" aria-selected={tab === 'tra'} className={`btn sm ${tab === 'tra' ? 'pri' : ''}`} onClick={() => setTab('tra')}>Phải trả thợ / xe</button>}
-              <button role="tab" data-t="cong" aria-selected={tab === 'cong'} className={`btn sm ${tab === 'cong' ? 'pri' : ''}`} onClick={() => setTab('cong')}>Công theo người</button>
+              {mgr && <button role="tab" data-t="tra" aria-selected={tab === 'tra'} className={tbC(tab === 'tra')} onClick={() => setTab('tra')}>Phải trả thợ / xe</button>}
+              <button role="tab" data-t="cong" aria-selected={tab === 'cong'} className={tbC(tab === 'cong')} onClick={() => setTab('cong')}>Công theo người</button>
             </div>
             <label className="text-[12px] inline-flex items-center gap-1">Kỳ <select id="w-ky" className="fld !h-8 !w-auto" value={ky} onChange={(e) => setKy(e.target.value as Ky)}>
               <option value="m">Tháng này</option><option value="p">Tháng trước</option><option value="c">Tuỳ chọn…</option></select></label>
@@ -146,8 +147,8 @@ function PayBox({ r, id, from, to, onClose, onDone }: { r: WRes; id: string; fro
     catch (e) { setBusy(false); if (e instanceof ApiErr && e.code === 'need_approval') pos.askPin(e.message, (tok) => void go(tok)); else setErr(msg(e)); }
   };
   return (
-    <Modal size="sm" title={<span className="inline-flex items-center gap-2 min-w-0"><HardHat className="size-4 flex-none" /><span className="truncate">Trả công · {p.name}</span></span>} onClose={onClose}
-      footer={<><button className="btn" onClick={onClose}>Huỷ</button><button className="btn pri flex-1" id="py-ok" disabled={busy} onClick={() => void go()}>TRẢ {fmt(real)}đ · Enter</button></>}>
+    <Modal ce fit size="sm" title={<span className="inline-flex items-center gap-2 min-w-0"><HardHat className="size-4 flex-none" /><span className="truncate">Trả công · {p.name}</span></span>} onClose={onClose}
+      footer={<><button className="btn" onClick={onClose}>Huỷ</button><button className="btn pri flex-1" id="py-ok" disabled={busy} onClick={() => void go()}>TRẢ {fmt(real)}đ<K>Enter</K></button></>}>
       <div data-testid="pay" onKeyDown={(e) => { if (e.key === 'Enter' && (e.target as HTMLElement).tagName !== 'BUTTON') { e.preventDefault(); void go(); } }}>
         <p className="m-0 mb-1.5 text-[13px]">Còn phải trả <b className="num whitespace-nowrap">{fmt(left)}đ</b>{p.debt > 0 && <> · đang nợ cửa hàng <b className="num whitespace-nowrap">{fmt(p.debt)}đ</b></>}</p>
         <label className="lbl" htmlFor="py-amt">Số trả</label>

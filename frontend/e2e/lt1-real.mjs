@@ -22,7 +22,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     await pg.locator('[role=option]', { hasText: 'Chủ' }).click(); await kb.type('204816', { delay: 20 }); await pg.waitForSelector('[data-pid]'); await w(800); await esc();
     /* C3 Công ngoài danh mục */
     /* DV-12C3: nút "Thêm công" (F10) → hộp gom; "Công ngoài danh mục…" cuối danh sách (gõ tên không khớp dịch vụ nào → chỉ còn mục này) */
-    await pg.click('#p-adhoc'); await w(300);
+    await pg.getByTestId('p-more').click(); await pg.waitForTimeout(200); await pg.getByTestId('p-adhoc').click(); await w(300); /* PSX-1: Thêm công trong Thêm ▾ */
     ok(await pg.getByTestId('tc').isVisible() && await pg.evaluate(() => document.activeElement?.id === 'tc-q'), `${W}: C3 nút "Thêm công" mở hộp, focus ô Tìm công`);
     await kb.type(NM); await w(150); await kb.press('Enter'); await w(250);
     ok(await pg.inputValue('#tc-ad') === NM, `${W}: Enter chọn "Công ngoài danh mục", tên điền sẵn chữ vừa gõ`);
@@ -39,7 +39,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     /* Dịch vụ mới bắt buộc vốn công */
     await pg.evaluate(() => { location.hash = '#/hang-hoa'; }); await w(1500); await esc();
     if (W > 1000) { /* điện thoại: Hàng hoá dùng thanh công cụ gọn (SpPhoneBar) → chỉ kiểm hộp Dịch vụ mới ở 1440 */
-      await pg.click('#b-svc'); await w(300); await pg.fill('#sv-n', 'Công thử LT1 ' + W + T); await pg.fill('#sv-p', '70000'); await pg.click('[data-vm=cd]'); await pg.getByTestId('sv-save').click(); await w(300);
+      await pg.getByTestId('b-new-more').click(); await pg.getByTestId('b-svc').click(); await w(300); await pg.fill('#sv-n', 'Công thử LT1 ' + W + T); await pg.fill('#sv-p', '70000'); await pg.click('[data-vm=cd]'); await pg.getByTestId('sv-save').click(); await w(300);
       ok(/gõ vốn mỗi lần/.test(await pg.getByTestId('sv-ed').innerText()) && await pg.evaluate(() => document.activeElement?.id === 'sv-c'), `${W}: DV-12 Dịch vụ mới "Vốn cố định" thiếu vốn → không lưu, focus ô Vốn`);
       await esc();
     }
@@ -50,6 +50,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     const d0 = await debt();
     await pg.evaluate((no) => { location.hash = '#/dich-vu?sc=' + no; }, s.no); await w(400); await pg.reload(); await w(1800); await esc();
     await pg.locator('[data-go=ve]').click(); await w(400);
+    await pg.click('[data-ck=co]'); await w(150); /* SN-1: chọn Có tính tiền */
     ok(await pg.getAttribute('[data-hp=no]', 'aria-checked') === 'true', `${W}: C4 Nhận về từ NCC: mặc định "Ghi nợ NCC"`);
     await pg.focus('[data-hp=no]'); await kb.press('ArrowRight'); await w(150);
     ok(await pg.getAttribute('[data-hp=tm]', 'aria-checked') === 'true' && await pg.evaluate(() => document.activeElement?.dataset.hp === 'tm'), `${W}: → đổi sang "Đã trả tiền mặt", focus theo`);

@@ -14,7 +14,7 @@ await call('POST', 'purchase/tns/' + no, { do: 'goi' });
 const br = await chromium.launch(), errs = [];
 const ctx = await br.newContext({ viewport: { width: 390, height: 844 } }), pg = await ctx.newPage(), kb = pg.keyboard, w = (t = 500) => pg.waitForTimeout(t);
 pg.on('pageerror', (e) => errs.push(e.message)); pg.on('dialog', (d) => d.accept());
-const toast = async () => (await pg.locator('[role=status]').allTextContents()).join(' ');
+const toast = async () => (await pg.locator('[role=status], [data-testid=toast-err]').allTextContents()).join(' ');
 const noX = () => pg.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1 && [...document.querySelectorAll('[data-modal] *')].every((e) => e.getBoundingClientRect().right <= innerWidth + 1));
 try {
   await pg.goto(BASE + '#/mua-hang?no=' + no); await pg.waitForSelector('[data-testid=login]'); await w(400);

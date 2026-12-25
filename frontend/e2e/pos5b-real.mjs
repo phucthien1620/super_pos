@@ -20,7 +20,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
   const ph = W < 800, ctx = await br.newContext({ viewport: { width: W, height: H } }), pg = await ctx.newPage(), kb = pg.keyboard, w = (t = 400) => pg.waitForTimeout(t);
   pg.on('pageerror', (e) => errs.push(e.message));
   const esc = async () => { while (await pg.locator('[data-modal]').count()) { await kb.press('Escape'); await w(200); } };
-  const L = (pid) => pg.locator('[data-testid=line]').filter({ hasText: pid === A ? NA : NB }), tot = (pid) => L(pid).getByTestId('ln-tot').innerText(), pk = (pid) => L(pid).locator('[data-pk]');
+  const L = (pid) => pg.locator('[data-testid=line]').filter({ hasText: pid === A ? NA : NB }), tot = (pid) => L(pid).getByTestId('ln-tot').inputValue(), pk = (pid) => L(pid).locator('[data-pk]');
   const cartOpen = async () => { if (ph && await pg.getByLabel('Xem giỏ').count() && await pg.getByLabel('Xem giỏ').isVisible()) { await pg.getByLabel('Xem giỏ').click(); await w(); } };
   const cartClose = async () => { if (ph && await pg.getByRole('button', { name: 'Thu giỏ' }).count()) { await pg.getByRole('button', { name: 'Thu giỏ' }).click(); await w(); } };
   const add = async (pid, nm, q) => {
@@ -43,7 +43,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     await pk(B).click(); await pin();
     ok(await pg.evaluate(() => document.activeElement?.hasAttribute('data-wq')) && await tot(B) === '336.000', `${W}: áp kg → cả dòng 8,4 kg = 336.000, con trỏ ở ô kg`);
     ok(/cân rồi gõ số kg/.test(await L(B).innerText()) && !/\+ /.test(await L(B).getByTestId('ln-r3').innerText()), `${W}: dòng nhắc cân, không tách "kg + m"`);
-    await kb.type('8,6'); await kb.press('Enter'); await w();
+    await kb.type('8,6', { delay: 60 }); /* gõ tay: POS-Q1 coi < 35ms/ký tự là máy quét */ await kb.press('Enter'); await w();
     ok(await tot(B) === '344.000', `${W}: gõ 8,6 kg cân thật → 344.000 · ${await tot(B)}`);
     ok(await pg.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1 && [...document.querySelectorAll('[data-testid=line]')].every((l) => l.scrollWidth <= l.clientWidth + 1)), `${W}: dòng giỏ không tràn`);
     await cartClose(); await kb.press('F9'); await pg.waitForSelector('#py-ok'); await w();
@@ -56,7 +56,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     await call('PATCH', 'auth/staff/' + lan.id, { perms: ['goi'] });
     await pg.reload(); await w(1500); if (await pg.locator('[data-testid=login]').count()) await login('Lan'); await esc();
     await add(A, NA, 12);
-    ok(/1 bó \+ 2 cây: áp giá bó · −10\.500đ/.test(await pk(A).innerText()) && !/PIN/.test(await pk(A).innerText()), `${W}: có quyền "Được áp giá gói": nút không ghi PIN`);
+    ok(/1 bó \+ 2 cây: áp giá bó · −10\.500đ/.test(await pk(A).innerText()) && !/PIN/.test(await pk(A).innerText()), `${W}: có quyền "Được áp giá gói": nút không ghi PIN · ${await pk(A).allInnerTexts().catch(() => "?")} · dòng ${await L(A).count()}`);
     await pk(A).click(); await w();
     ok(!(await pg.locator('#pin-in').count()) && await tot(A) === '109.500', `${W}: có quyền: áp ngay, không hỏi PIN`);
     await pk(A).click(); await w();

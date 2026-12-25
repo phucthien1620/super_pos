@@ -5,6 +5,7 @@ from core.xl import freeze
 import copy
 import csv
 import difflib
+import functools
 import io
 import os
 import re
@@ -15,17 +16,17 @@ from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 
 from django.conf import settings
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import Count, Sum
 from django.utils import timezone
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font, PatternFill
 from openpyxl.worksheet.datavalidation import DataValidation
 
-from catalog import khung, size
-from catalog.codes import code_of, code_sugs, norm_val
+from catalog import khung, memo, size
+from catalog.codes import code_of, code_sugs, norm_val, val_find, vlab
 from catalog.models import Category, CostLog, Product, StockMove, Variant
-from catalog.services import adjust, cat_tree, num, save_product, setting, stock_map, to_front, unit_f, unit_of
+from catalog.services import adjust, attr_defs, cat_tree, num, prio_live, save_product, setting, stock_map, to_front, unit_f, unit_of
 from core.errors import ApiError
 from core.models import audit
 
@@ -41,7 +42,9 @@ LISTS, DOCS = ('tt', 'nhom'), ('pn', 'po')  # Excel từng danh mục (T-2, T-3)
 PEOPLE = ('kh', 'ncc')  # I1: khách / NCC + nợ đầu kỳ (imports/people.py)
 DEBT_COL = ('now', 'Nợ hiện tại (chỉ xem)')
 MAX_ROWS, MAX_BYTES, BIG = 20000, 10 * 1024 * 1024, 500
+IMPORT_LOCK = 0x5350_4F53  # IMP-P1: số khoá PostgreSQL riêng của việc nhập ("SPOS")
 NOW_COL = ('now', 'Tồn hiện tại (chỉ xem)')
+PRIO_COL = ('ut', 'Ưu tiên bán (chỉ xem)')  # UT-1 C4b: chỉ file của Chủ / Người nhà
 FULL_COL = ('_full', 'Hàng · loại (chỉ xem)')
 
 
@@ -54,7 +57,8 @@ def cols(kind):
         return purdoc.COLS[kind]
     if kind == 'kh':
         return [('name', 'Tên khách'), ('phone', 'SĐT'), ('lb1', 'Nhãn SĐT'), ('nm1', 'Tên người 1'), ('ph2', 'SĐT 2'), ('lb2', 'Nhãn 2'), ('nm2', 'Tên người 2'), ('ph3', 'SĐT 3'), ('lb3', 'Nhãn 3'), ('nm3', 'Tên người 3'), ('grp', 'Nhóm giá'), ('type', 'Loại khách'), ('addr', 'Địa chỉ'), ('limit', 'Hạn mức nợ'),
-                ('debt', 'Nợ đầu kỳ'), ('pts', 'Điểm đầu kỳ'), ('note', 'Ghi chú')]
+                ('debt', 'Nợ đầu kỳ'), ('pts', 'Điểm đầu kỳ'), ('note', 'Ghi chú'),
+                ('nick', 'Tên gợi nhớ'), ('kind', 'Cá nhân / Tổ chức'), ('mst', 'MST'), ('org', 'Tên đơn vị'), ('orgaddr', 'Địa chỉ đơn vị')]  # KHG-1
     if kind == 'ncc':
         return [('name', 'Tên NCC'), ('phone', 'SĐT'), ('lb1', 'Nhãn SĐT'), ('nm1', 'Tên người 1'), ('ph2', 'SĐT 2'), ('lb2', 'Nhãn 2'), ('nm2', 'Tên người 2'), ('ph3', 'SĐT 3'), ('lb3', 'Nhãn 3'), ('nm3', 'Tên người 3'), ('mst', 'Mã số thuế'), ('addr', 'Địa chỉ'), ('contact', 'Người liên hệ'), ('ck', 'Chiết khấu mặc định'),
                 ('debt', 'Nợ phải trả đầu kỳ')]
@@ -62,13 +66,21 @@ def cols(kind):
         return [('code', 'Mã SP'), ('vals', 'Giá trị loại'), ('qty', 'Số lượng'), ('unit', 'Đơn vị'), ('cost', 'Vốn đầu kỳ'), ('shelf', 'Kệ')]
     gn = [g if isinstance(g, str) else g.get('n', '') for g in setting('groups')]
     gs = [('g:' + g, 'Giá ' + g) for g in gn if g and g != 'Lẻ']
+    gs += ts_cols()  # TS-1: mỗi trường có trong mẫu thông số của nhóm một cột
     return [('code', 'Mã SP'), ('name', 'Tên hàng'), ('cat', 'Nhóm hàng'), ('brand', 'Thương hiệu'), ('line', 'Dòng hàng'), ('spec', 'Quy cách'), ('alias', 'Tên lóng'),
             ('a1', 'Thuộc tính 1'), ('v1', 'Giá trị 1'), ('a2', 'Thuộc tính 2'), ('v2', 'Giá trị 2'), ('a3', 'Thuộc tính 3'), ('v3', 'Giá trị 3'),
-            ('barcode', 'Mã vạch'), ('u1', 'ĐV gốc'), ('u2', 'ĐV 2'), ('f2', 'Hệ số 2'), ('p2', 'Giá ĐV 2'), ('u3', 'ĐV 3'), ('f3', 'Hệ số 3'), ('p3', 'Giá ĐV 3'),
-            ('qd', 'Quy đổi riêng'), ('gr', 'Giá nhóm riêng'), ('nr', 'Nhóm riêng'), ('tr', 'Bậc thang riêng'), ('tp', 'Tên phụ riêng'), ('ts', 'Thông số riêng'), ('kr', 'Kệ riêng'), ('kz', 'Kích thước riêng'),
+            ('barcode', 'Mã vạch'), ('old', 'Mã cũ'), ('u1', 'ĐV gốc'), ('u2', 'ĐV 2'), ('f2', 'Hệ số 2'), ('p2', 'Giá ĐV 2'), ('u3', 'ĐV 3'), ('f3', 'Hệ số 3'), ('p3', 'Giá ĐV 3'),
+            ('qd', 'Quy đổi riêng'), ('gr', 'Giá nhóm riêng'), ('nr', 'Nhóm riêng'), ('tr', 'Bậc thang riêng'), ('tp', 'Tên phụ riêng'), ('ts', 'Thông số riêng'), ('kr', 'Kệ riêng'), ('kz', 'Kích thước riêng'), ('kk', 'Cân nặng riêng'),
             ('su', 'ĐV bán'), ('bu', 'ĐV nhập'), ('base', 'Giá lẻ'), ('floor', 'Giá sàn'), *gs, ('cm', 'Cách tính vốn'), ('cost', 'Vốn'), ('stock', 'Tồn đầu'),
-            ('min', 'Tồn tối thiểu'), ('shelf', 'Kệ'), ('sz', 'Kích thước'), ('war', 'Bảo hành'), ('wn', 'Điều kiện BH'), ('no', 'Mã số'),
+            ('min', 'Tồn tối thiểu'), ('shelf', 'Kệ'), ('sz', 'Kích thước'), ('kg', 'Cân nặng tịnh'), ('war', 'Bảo hành'), ('wn', 'Điều kiện BH'), ('no', 'Mã số'),
             ('img', 'Ảnh'), ('imgv', 'Ảnh loại')]
+
+
+def ts_cols():
+    """TS-1: cột 't:khoá' cho mọi thuộc tính dùng chung có trong mẫu thông số của một nhóm nào đó (theo thứ tự khai thuộc tính)."""
+    from catalog.models import Category
+    used = {x['k'] for c in Category.objects.exclude(cfg={}) for x in (c.cfg or {}).get('ts') or []}
+    return [('t:' + d['key'], 'TS ' + d['label']) for d in setting('attrDefs') if d.get('key') in used]
 
 
 # I2: file chép từ sổ tay chỉ cần Tên hàng; nhóm / đơn vị máy gợi ý, không đoán được → Chưa phân nhóm / cái
@@ -86,7 +98,9 @@ NOTE = {
            'v1': 'Giá trị của Thuộc tính 1 (vd 21); giá trị mới tự thêm',
            'a2': 'Như Thuộc tính 1, khi hàng có từ 2 thuộc tính', 'v2': 'Giá trị của Thuộc tính 2',
            'a3': 'Như Thuộc tính 1, khi hàng có 3 thuộc tính', 'v3': 'Giá trị của Thuộc tính 3',
-           'barcode': 'Cột đã định dạng Chữ để giữ số 0 đầu. Theo hàng (dòng đầu của Mã SP)',
+           'barcode': 'Cột đã định dạng Chữ để giữ số 0 đầu. Theo hàng (dòng đầu của Mã SP). Nhiều mã cách nhau dấu ; · mã của đơn vị khác ghi ĐV=mã '
+                      '(VD 8931234567890; thùng=18931234567897). Nhập chỉ thêm mã chưa có, không xoá mã: bỏ mã ở Hàng hoá › hồ sơ hàng',
+           'old': 'Mã của phần mềm cũ (chữ hoặc số): quét / gõ tìm vẫn ra hàng, không in lên tem. Ghi như cột Mã vạch',
            'u1': 'Đơn vị nhỏ nhất, tồn tính theo đơn vị này. Trống = máy đoán từ tên ("thùng 24 cuộn" → cuộn + thùng 24), không được thì cái',
            'u2': 'Đơn vị phụ (vd bó). Không bắt buộc', 'f2': 'Số ĐV gốc trong 1 ĐV 2, lớn hơn 0 (2,5 hoặc 2.5 như nhau)',
            'p2': 'Trống = tự tính theo hệ số. Hàng nhiều loại: để trống', 'u3': 'Như ĐV 2', 'f3': 'Như Hệ số 2', 'p3': 'Như Giá ĐV 2',
@@ -97,10 +111,13 @@ NOTE = {
            'ts': 'Chỉ dòng loại: thông số riêng của loại. - = để trống. Trống = theo thông số của hàng',
            'kr': 'Chỉ dòng loại: kệ riêng của loại. - = để trống. Trống = theo kệ của hàng',
            'kz': 'Chỉ dòng loại: kích thước riêng của loại, VD 30x62x17. Trống = theo kích thước của hàng',
+           'kg': 'Không bắt buộc, chỉ để chở. Kg cho 1 ĐV gốc, không bì, VD 0,74. ĐV gốc kg / có đơn vị Cân / combo: máy tự tính, để trống. Cân cả bì gõ ở hồ sơ. - = xoá. Trống = giữ như cũ',
+           'kk': 'Chỉ dòng loại: cân nặng tịnh riêng (kg / ĐV gốc). - = theo hàng. Trống = giữ như cũ',
            'sz': 'Không bắt buộc, không in. Dãy số cách nhau x, VD 30x62x17 · 38,5x68x18x24 (30*62*17 cũng được). - = xoá. Trống = giữ như cũ',
            'tr': 'Chỉ dòng loại: bậc thang riêng, mỗi bậc Nhóm/ĐV:từ SL:giá hoặc %, VD Thợ/bó:5:330000; Lẻ/cây:20:-5% (từ 20 cây giảm 5% giá Lẻ). - = loại này không có bậc. Trống = theo bậc chung của hàng',
            'su': 'Tên một đơn vị đã khai ở dòng này (ĐV gốc, ĐV 2 hoặc ĐV 3). Trống = ĐV gốc', 'bu': 'Như ĐV bán',
            'base': 'Theo ĐV gốc; 38.000 hay 38000 đều được. Trống = chưa có giá. Hàng nhiều loại: giá lẻ từng dòng loại',
+           't:': 'Thông số kỹ thuật (TS-1), mỗi trường một cột. Số gõ 7,2 hoặc 7.2 (không cần đơn vị). Trống = giữ như cũ · - = xoá. Chỉ dòng hàng (thông số riêng của loại sửa ở Hàng hoá)',
            'g:': 'Mỗi nhóm giá một cột. Số = giá (hàng một loại); 5% = giảm 5% so với giá lẻ (hàng nhiều loại chỉ ghi %). Trống = nhóm đó mua giá lẻ',
            'cm': 'BQ (bình quân) hoặc CĐ (cố định). Trống = theo nhóm hàng, nhóm không đặt thì theo mặc định cửa hàng', 'cost': 'Theo ĐV gốc. Chỉ có trong file của Chủ / Người nhà',
            'stock': 'Chỉ cho hàng / loại mới, vào sổ kho bằng phiếu TĐ-…', 'min': 'Không bắt buộc. Dưới mức này hàng vào danh sách Cần mua',
@@ -108,7 +125,8 @@ NOTE = {
            'wn': 'Điều kiện bảo hành riêng của hàng, in dưới tên món (≤ 150 chữ). Trống = giữ nguyên · "-" = theo nhóm hàng',
            'img': 'Mã ảnh của hàng trên máy chủ (máy ghi khi xuất), cách nhau dấu phẩy, ảnh đầu = ảnh chính, tối đa 3. Trống = giữ ảnh đang có · - = bỏ hết ảnh. '
                   'Chỉ nhận mã ảnh còn trên máy chủ (không nhận đường dẫn / link)',
-           'imgv': 'Chỉ dòng loại: mã ảnh riêng của loại, như cột Ảnh', 'now': 'Chỉ để xem, máy không đọc cột này'},
+           'imgv': 'Chỉ dòng loại: mã ảnh riêng của loại, như cột Ảnh', 'now': 'Chỉ để xem, máy không đọc cột này',
+           'ut': 'Chỉ để xem: cờ ưu tiên bán đang bật (cắm ở Hàng hoá / POS), máy không đọc cột này'},
     'ton': {'code': 'Hàng đã có trong danh mục, chưa có giao dịch (đã có thì dùng Kiểm kho)',
             'vals': 'Hàng có loại: giá trị theo thứ tự thuộc tính, cách nhau dấu gạch ngang (21-1.6). Hàng một loại: để trống',
             'qty': '2,5 hoặc 2.5 đều là hai phẩy năm', 'unit': 'Một đơn vị của hàng; máy đổi về ĐV gốc', 'cost': 'Theo đơn vị ở cột trước'},
@@ -119,7 +137,9 @@ NOTE = {
                       'ph3': 'Không bắt buộc', 'lb3': 'Trống = Số 3', 'nm3': 'Không bắt buộc'}),
            'grp': 'Lẻ hoặc tên nhóm giá đã có. Trống = Lẻ', 'type': 'Thân thiết (hoặc để trống). Khách thành viên: cột Thành viên', 'addr': 'Địa chỉ giao mặc định',
            'limit': 'Trống = 0 (không cho ghi nợ)', 'debt': 'Khách còn nợ tiệm tới ngày bắt đầu dùng. Chỉ khách chưa có giao dịch; vào sổ công nợ bằng phiếu NĐ-…',
-           'pts': 'Số nguyên. Có điểm thì khách thành thành viên', 'note': 'Không in cho khách', 'now': 'Chỉ để xem, máy không đọc cột này'},
+           'pts': 'Số nguyên. Có điểm thì khách thành thành viên', 'note': 'Không in cho khách', 'now': 'Chỉ để xem, máy không đọc cột này',
+           'nick': 'Tối đa 40 ký tự. Chỉ tiệm thấy, tìm được, không in / không gửi khách', 'kind': 'Cá nhân hoặc Tổ chức. Trống = Cá nhân',
+           'mst': 'Khách tổ chức, không bắt buộc; có thì in trên bill', 'org': 'Khách tổ chức: tên đơn vị in trên bill / báo giá / phiếu giao', 'orgaddr': 'Khách tổ chức: địa chỉ in trên bill'},
     'ncc': {'name': 'Tên gọi trong tiệm', 'phone': 'Số chính, khoá để cập nhật. Giữ số 0 đầu', **PHN, 'ck': 'Tự áp khi lập phiếu nhập từ NCC này (PUR-23)',
             'debt': 'Tiệm còn nợ NCC tới ngày bắt đầu dùng. Chỉ NCC chưa có phiếu nhập; phiếu NĐ-…', 'now': 'Chỉ để xem, máy không đọc cột này'},
     **L.NOTE,
@@ -135,7 +155,7 @@ TAIL = [('Ô trống', 'Mỗi dòng trên là một cột riêng trong file. C�
 
 def guide(kind, cs):
     note = {**NOTE[kind], '_full': 'Chỉ xem: tự ghép Tên hàng + giá trị loại (công thức, cả dòng gõ thêm). Nhập lại file thì cột này được bỏ qua'}
-    return [(h + (' *' if h in REQ[kind] else ''), note.get('g:' if k.startswith('g:') else k, 'Không bắt buộc')) for k, h in cs if k != '_why'] + (KH_TAIL if kind == 'dm' else []) + TAIL
+    return [(h + (' *' if h in REQ[kind] else ''), note.get(k[:2] if k[:2] in ('g:', 't:') else k, 'Không bắt buộc')) for k, h in cs if k != '_why'] + (KH_TAIL if kind == 'dm' else []) + TAIL
 
 
 
@@ -145,7 +165,12 @@ class RowErr(Exception):
 
 
 def _n(s):
-    s = unicodedata.normalize('NFD', str(s or '')).replace('đ', 'd').replace('Đ', 'd')
+    return _n1(str(s or ''))
+
+
+@functools.lru_cache(maxsize=100_000)  # IMP-P1: gợi ý / nghi trùng gọi lại cùng tên hàng triệu lần khi nhập 18.000 dòng
+def _n1(s):
+    s = unicodedata.normalize('NFD', s).replace('đ', 'd').replace('Đ', 'd')
     return re.sub(r'[^a-z0-9]+', ' ', ''.join(c for c in s if unicodedata.category(c) != 'Mn').lower()).strip()
 
 
@@ -258,6 +283,9 @@ def parse(raw: bytes, fname: str, kind: str, sheet: str | None = None, mp: dict 
         elif 'Hướng dẫn' in wb.sheetnames and wb['Hướng dẫn']['A1'].value != MARK[kind]:
             v = wb['Hướng dẫn']['A1'].value
             return [], [f'File là "{v}", cần "{MARK[kind]}": tải mẫu mới rồi chép dữ liệu sang' if v else 'Sai mẫu: tải mẫu mới']
+        from . import flat
+        if kind == 'dm' and not sheet and flat.FL in wb.sheetnames:  # NX-3: file "mỗi loại một dòng"
+            return flat.parse(wb)
         if kind == 'dm' and not sheet and xlmap.CB in wb.sheetnames:
             rows, ferr = xlmap.parse_split(wb)
             if len(rows) > MAX_ROWS:
@@ -334,7 +362,8 @@ class Cats:
 
 
 def _attr_defs():
-    return {(_n(a.get('label')) or _n(a.get('key'))): a for a in setting('attrDefs')} | {_n(a.get('key')): a for a in setting('attrDefs')}
+    ds = attr_defs()
+    return {(_n(a.get('label')) or _n(a.get('key'))): a for a in ds} | {_n(a.get('key')): a for a in ds}
 
 
 def _units(first, old_units, single):
@@ -370,9 +399,10 @@ def _units(first, old_units, single):
     return us + [u for u in old_units or [] if u['n'] not in names and old_units.index(u) >= 3]  # đơn vị thứ 4+ không có trong mẫu: giữ
 
 
+_codes = lambda o: '; '.join(b['c'] for b in o.get('bars') or [] if b.get('src') != 'auto')  # noqa: E731
 DIFF = [('name', 'Tên'), ('cat', 'Nhóm'), ('base', 'Giá lẻ'), ('floor', 'Giá sàn'), ('costFix', 'Vốn'), ('barcode', 'Mã vạch'), ('units', 'Đơn vị'), ('gp', 'Giá nhóm'),
         ('brand', 'Thương hiệu'), ('line', 'Dòng hàng'), ('spec', 'Quy cách'), ('alias', 'Tên lóng'), ('warranty', 'Bảo hành'), ('warNote', 'Điều kiện BH'), ('shelf', 'Kệ'), ('sz', 'Kích thước'), ('min', 'Tồn tối thiểu'),
-        ('costMode', 'Cách tính vốn'), ('saleUnit', 'ĐV bán'), ('buyUnit', 'ĐV nhập'), ('variants', 'Loại / giá loại')]
+        ('costMode', 'Cách tính vốn'), ('saleUnit', 'ĐV bán'), ('buyUnit', 'ĐV nhập'), ('variants', 'Loại / giá loại'), ('ts', 'Thông số')]
 
 
 def _pairs(s, k):
@@ -423,7 +453,7 @@ def tiers_cell(ts):
 def _ov_row(r, names, groups, old, own=False):
     """Phần riêng của một dòng loại từ các cột Quy đổi / Giá nhóm / Nhóm / Bậc thang / Tên phụ / Thông số / Kệ riêng (trống = theo chung).
     Phần riêng không có cột trong file (cờ ảnh, cách tính vốn, giá ĐV × nhóm) giữ nguyên như đang có."""
-    o = {k: v for k, v in (old or {}).items() if k in ('img', 'cm', 'ugp', 'po')}  # po: giá sửa tay so với Khung & giá (Hồ sơ v4 · T-3)
+    o = {k: v for k, v in (old or {}).items() if k in ('img', 'cm', 'ugp', 'po', 'kg')}  # po: giá sửa tay so với Khung & giá (Hồ sơ v4 · T-3); kg: CN-1 cân nặng riêng
     if own:  # D-1: đơn vị riêng của loại "kg=4,8; cuộn=50 -5%" · D-2: ĐV bán / ĐV nhập của dòng loại
         us = []
         for n, v in _pairs(r.get('qd'), 'qd'):
@@ -433,6 +463,8 @@ def _ov_row(r, names, groups, old, own=False):
             x = {'n': n, 'f': num(qty(m.group(1), 'qd', pos=True)) if m.group(1) else 0}
             if m.group(2):
                 x['disc'] = num(qty(m.group(2), 'qd'))
+            if kb := next((y.get('kgb') for y in (old or {}).get('us') or [] if y.get('n') == n), None):  # CN-1 cân cả bì: mẫu không có cột → giữ
+                x['kgb'] = kb
             us.append(x)
         o['us'] = us
         for c in ('su', 'bu'):
@@ -464,12 +496,23 @@ def _ov_row(r, names, groups, old, own=False):
             o[f] = '' if x in ('-', '—') else x
     if (x := txt(r.get('kz')).strip()) and x not in ('-', '—'):  # Kích thước riêng của loại; trống / - = theo hàng
         o['sz'] = _sz(x, 'kz')
+    if (x := txt(r.get('kk')).strip()):  # CN-1 cân nặng tịnh riêng của loại; - = theo hàng
+        o.pop('kg', None)
+        if x not in ('-', '—'):
+            o['kg'] = _kg(x, 'kk')
     tr = txt(r.get('tr')).strip()
     if tr in ('-', '—'):
         o['tiers'] = {}  # Hồ sơ v3: loại này không có bậc thang
     elif tr:
         o['tiers'] = _tiers_txt(tr)
     return o
+
+
+def _kg(x, col):
+    v = qty(x, col, pos=True)
+    if v is None or v > 100000:
+        raise RowErr(col, 'Cân nặng: số kg cho 1 đơn vị gốc, VD 0,74 (không quá 100.000)')
+    return num(v)
 
 
 def _sz(x, col):
@@ -502,11 +545,6 @@ def _build(rows, old, cats, adefs, sm, mgr):
         d['cat'] = cats.get(txt(f['cat']))
     elif not d.get('cat'):
         d['cat'] = cats.get(UNCAT)  # I2: không đoán được nhóm → Chưa phân nhóm (cờ cần kiểm)
-    bc = f.get('barcode')
-    if txt(bc):
-        if isinstance(bc, float) or re.search(r'e\+', txt(bc), re.I):
-            raise RowErr('barcode', f'Mã vạch bị Excel đổi thành {txt(bc)}: định dạng cột là Chữ rồi gõ lại')
-        d['barcode'] = txt(bc)
     if (x := txt(f.get('sz')).strip()):  # - = xoá kích thước
         d['sz'] = None if x in ('-', '—') else _sz(x, 'sz')
     if txt(f.get('war')):
@@ -543,6 +581,8 @@ def _build(rows, old, cats, adefs, sm, mgr):
     d['units'] = _units(f, d.get('units'), single) or ([] if old else [{'n': 'cái', 'f': 1}])
     if not d['units']:
         raise RowErr('u1', 'Thiếu ĐV gốc')
+    if (x := txt(f.get('kg')).strip()):  # CN-1 cân nặng tịnh / ĐV gốc; - = xoá, trống = giữ
+        d['units'] = [{k: v for k, v in d['units'][0].items() if k != 'kg'} | ({} if x in ('-', '—') else {'kg': _kg(x, 'kg')}), *d['units'][1:]]  # danh sách mới: không đụng bản cũ để so khác
     names = [u['n'] for u in d['units']]
     own = bool(attrs) and (d.get('ch') or {}).get('u') is False  # Hồ sơ v3 U-1: đơn vị riêng từng loại → ĐV bán / ĐV nhập ghi ở từng dòng loại (D-2)
     for k, fld in (('su', 'saleUnit'), ('bu', 'buyUnit')):
@@ -563,6 +603,18 @@ def _build(rows, old, cats, adefs, sm, mgr):
             else:
                 gp[k[2:]] = {'p': num(money(v, k))}
     d['gp'] = gp
+    ts, kinds = dict(d.get('ts') or {}), {a['key']: a.get('kind') for a in setting('attrDefs')}  # TS-1
+    for k, v in f.items():
+        if k.startswith('t:') and txt(v):
+            x = txt(v).strip()
+            if x in ('-', '—'):
+                ts.pop(k[2:], None)
+            elif kinds.get(k[2:]) == 'so':
+                ts[k[2:]] = num(qty(re.sub(r'[^\d.,-]', '', x) or x, k))
+            else:
+                ts[k[2:]] = x[:80]
+    if ts or d.get('ts'):
+        d['ts'] = ts
     if (fl := money(f.get('floor'), 'floor')) is not None:
         d['floor'] = num(fl)
     opening = []
@@ -587,7 +639,9 @@ def _build(rows, old, cats, adefs, sm, mgr):
         seen = {}
         for r in rows:
             # Lát 0 · 0-5: 370w → 370W, 1.60 → 1.6 (giá trị hàng đang có viết khác vẫn khớp nguyên văn)
-            vals = [x if x in a['values'] else norm_val(x) for a, x in zip(attrs, (txt(r.get('v' + i)) for i in '123'), strict=False)]
+            # TT-1: ô giá trị ghi tên hiển thị / tên khác (vd "Phi 21 (DN15)", "DN15") → đúng giá trị của thuộc tính dùng chung
+            vals = [x if x in a['values'] else (val_find(adefs.get(_n(a['key'])) or a, x) or norm_val(x))
+                    for a, x in zip(attrs, (txt(r.get('v' + i)) for i in '123'), strict=False)]
             if not all(vals):
                 raise RowErr('v1', f'Thiếu giá trị cho {", ".join(a["label"] for a, x in zip(attrs, vals, strict=False) if not x)}')
             if any('-' in x for x in vals):
@@ -596,6 +650,10 @@ def _build(rows, old, cats, adefs, sm, mgr):
             if key in seen:
                 raise RowErr('v1', f'Loại {" · ".join(vals)} lặp lại (dòng {seen[key]})')
             seen[key] = r['r']
+            if (vno := r.get('_vno')) and old:  # NX-3: dòng có Mã số loại → đúng loại đó; đổi giá trị của loại đã có thì chặn (không tạo loại mới nhầm)
+                was = next((x for x in old.vars.all() if not x.gone and x.no and f'{old.no}-{x.no:02d}' == vno), None)
+                if was and was.key != key:
+                    raise RowErr('v1', f'Mã số {vno} là loại {was.key.replace("-", " · ")}, file ghi {" · ".join(vals)}: đổi giá trị loại ở Hàng hoá, không sửa trong file')
             r['_key'] = key  # RST · C5: cột Ảnh loại gắn đúng loại
             for a, x in zip(attrs, vals, strict=False):
                 if x not in a['values']:
@@ -630,7 +688,42 @@ def _build(rows, old, cats, adefs, sm, mgr):
             v['ov'] = ovs
         d['variants'] = v
         d['base'] = 0
+    _bars(d, f, rows, names)
     return d, opening
+
+
+def _bar_cell(v, col):
+    """MV: ô Mã vạch / Mã cũ → [(ĐV hoặc '', mã)]. Nhiều mã cách nhau ;, mã của đơn vị khác ghi ĐV=mã"""
+    if isinstance(v, float) or re.search(r'e\+', txt(v), re.I):
+        raise RowErr(col, f'Mã bị Excel đổi thành {txt(v)}: định dạng cột là Chữ rồi gõ lại')
+    out = []
+    for x in txt(v).split(';'):
+        u, _, c = x.strip().rpartition('=')
+        u, c = u.strip(), c.strip()
+        if not x.strip():
+            continue
+        if not c or len(c) > 40 or re.search(r'\s', c):
+            raise RowErr(col, f'Mã "{x.strip()}" sai dạng: không khoảng trắng, tối đa 40 ký tự; mã của đơn vị khác ghi ĐV=mã')
+        out.append((u, c))
+    return out
+
+
+def _bars(d, f, rows, names):
+    """MV: thêm mã vạch / mã cũ trong file vào danh sách mã của hàng (dòng hàng: mã của hàng · dòng loại file NX-3: mã của loại).
+    Chỉ thêm mã chưa có, không xoá mã (ô trống = giữ). Mã trùng hàng khác: catalog/bars.save chặn → dòng lỗi."""
+    have, add, ov = {b['c'] for b in d.get('bars') or []}, {}, (d.get('variants') or {}).get('ov') or {}
+    for k, r, pre in [('', f, ''), *((r['_key'], r, '_v') for r in rows if r.get('_key'))]:
+        us = names + [x['n'] for x in (ov.get(k) or {}).get('us') or []]
+        for col, src in (('barcode', 'hang'), ('old', 'cu')):
+            for u, c in _bar_cell(r.get(pre + col), col):
+                if u and u not in us:
+                    raise RowErr(col, f'Mã {c}: đơn vị "{u}" không có ở {"loại" if k else "hàng"} này ({", ".join(us)})')
+                if c in add:
+                    raise RowErr(col, f'Mã {c} ghi hai lần')
+                if c not in have:
+                    add[c] = {'c': c, 'u': u or names[0], 'k': k, 'src': src}
+    if add:
+        d['bars'] = [*(d.get('bars') or []), *add.values()]
 
 
 def _similar(names_idx, name):
@@ -667,7 +760,7 @@ def _sug_ctx(by_code):
     walk(cat_tree(), [])
     ps = [{'name': p.name, 'code': p.code, 'brand': p.brand, 'line': p.line, 'cat': path.get(p.cat_id, ''), 'keys': [v.key for v in p.vars.all()]}
           for p in by_code.values() if p.st != 'luu']
-    return {'products': ps, 'brands': sorted({p['brand'] for p in ps if p['brand']}), 'attrs': setting('attrDefs')}
+    return {'products': ps, 'brands': sorted({p['brand'] for p in ps if p['brand']}), 'attrs': attr_defs()}
 
 
 def _dm(rows, mode, user, picks, request, no, opts=None):
@@ -765,6 +858,8 @@ def _dm(rows, mode, user, picks, request, no, opts=None):
         prev = to_front(old, True, sm) if old else None
         if prev:
             diff = {lb: [prev.get(k), d.get(k)] for k, lb in DIFF if _strip(prev.get(k)) != _strip(d.get(k)) and not (prev.get(k) in (None, '', {}, []) and d.get(k) in (None, '', {}, []))}
+            if (bo := _codes(prev)) != (bn := _codes(d)):  # MV: mã thêm từ file
+                diff['Mã vạch'] = [bo, bn]
             if imgs is not None:
                 diff['Ảnh'] = [len(old.imgs or []), len(imgs)]
             if not diff and not op:
@@ -783,7 +878,7 @@ def _dm(rows, mode, user, picks, request, no, opts=None):
                 x['k'], x['err'] = 'err', {'col': col, 'm': e.message} if x is tgt else {'col': 'code', 'm': f'Cùng Mã SP với dòng {tgt["r"]} đang lỗi'}
             continue
         if imgs is not None:
-            Product.objects.filter(pk=p.pk).update(imgs=imgs)
+            Product.objects.filter(pk=p.pk).update(imgs=imgs, updated=timezone.now())  # chống ghi đè: máy khác nhận ngay (since)
         for x in res:
             x['k'] = 'upd' if old else 'new'
         if old:
@@ -842,10 +937,10 @@ def _ton(rows, user, request, no):
                 Variant.objects.filter(pk=var.pk).update(cost=cb)
                 CostLog.objects.create(product=p, key=key, o=None, v=cb, by=user, src='Tồn đầu kỳ')
             elif var is None and p.cost_fix is None:
-                Product.objects.filter(pk=p.pk).update(cost_fix=cb)
+                Product.objects.filter(pk=p.pk).update(cost_fix=cb, updated=timezone.now())
                 CostLog.objects.create(product=p, o=None, v=cb, by=user, src='Tồn đầu kỳ')
             if txt(r.get('shelf')):
-                Product.objects.filter(pk=p.pk).update(shelf=txt(r['shelf']))
+                Product.objects.filter(pk=p.pk).update(shelf=txt(r['shelf']), updated=timezone.now())
             x['k'] = 'new'
         except RowErr as e:
             x['k'], x['err'] = 'err', {'col': e.col, 'm': e.m}
@@ -871,9 +966,26 @@ def _backup(tag):
     return (r.stdout.strip().splitlines() or [tag])[-1]
 
 
+def _one_at_a_time():
+    """IMP-P1 C1 + C4: mỗi lúc một lần Kiểm tra / Nhập trên cả máy chủ. Lần bấm thêm báo bận ngay, không xếp hàng giữ chỗ xử lý
+    (trước đây 10 lần kiểm tra file 18.000 dòng chờ nhau làm máy quầy không tải được danh mục). Khoá theo giao dịch của yêu cầu (ATOMIC_REQUESTS)."""
+    if connection.vendor != 'postgresql':
+        return  # SQLite (chạy thử / kiểm thử): ghi đã nối tiếp nhau sẵn
+    with connection.cursor() as c:
+        c.execute('SELECT pg_try_advisory_xact_lock(%s)', [IMPORT_LOCK])
+        if not c.fetchone()[0]:
+            raise ApiError('busy', 'Máy chủ đang kiểm tra / nhập một file khác (file lớn có thể mất vài phút). Chờ xong rồi bấm lại.', status_code=409)
+
+
 def run(b: Batch, user, picks=None, write=False, only_ok=False, request=None, opts=None):
     """Kiểm tra (write=False) hoặc nhập. Luôn chạy cùng một đường ghi; không đạt điều kiện ghi thì hoàn tác toàn bộ.
     opts (danh mục): sug = {id gợi ý: {st, val}} (I2) · ren / drop = đổi tên / bỏ nhóm mới (IMP-14)."""
+    _one_at_a_time()
+    with memo.on():  # IMP-P1 C2: nghìn dòng đọc cài đặt / nhóm / Mã số một lần
+        return _run(b, user, picks, write, only_ok, request, opts)
+
+
+def _run(b, user, picks, write, only_ok, request, opts):
     from . import xlmap
     mp = b.map or None
     if not mp and (pr := xlmap.probe(bytes(b.file), b.fname, b.kind, user)):  # NX-2: file khác mẫu → bước Ghép cột trước
@@ -906,6 +1018,7 @@ def run(b: Batch, user, picks=None, write=False, only_ok=False, request=None, op
             ex['newattrs'] = tres['newattrs']
         else:
             out, created, before, doc, ex = _ton(rows, user, request, no)
+        memo.flush()
         c = counts(out)
         info = {k: ex[k] for k in ('sug', 'newcats', 'uncat', 'debt', 'newattrs') if k in ex}
         blocked = ('Còn dòng nghi trùng chưa chọn cách xử lý' if c['dup'] else 'Còn dòng lỗi (chọn "Chỉ nhập dòng đúng" hoặc sửa file)' if c['err'] and not only_ok
@@ -1026,6 +1139,13 @@ def _imgs(rs, d, old, owner):
     return None if new == cur else new
 
 
+def _cells(bars, k, u0, auto, pre=''):
+    """MV: mã của hàng (k '') / loại → ô Mã vạch + Mã cũ. Mã ĐV gốc ghi trơn, ĐV khác ĐV=mã. Chưa có mã hãng: ô Mã vạch = mã chính (thường là mã tự sinh)"""
+    one = lambda b: b['c'] if b['u'] == u0 else f"{b['u']}={b['c']}"  # noqa: E731
+    bs = [b for b in bars if b['k'] == k]
+    return {pre + 'barcode': '; '.join(one(b) for b in bs if b['src'] == 'hang') or auto, pre + 'old': '; '.join(one(b) for b in bs if b['src'] == 'cu') or None}
+
+
 def export_rows(kind, mgr, ids=None):
     """ids = chỉ những mã này (Excel từng danh mục: đã chọn / đang lọc); None = tất cả."""
     if kind in PEOPLE:
@@ -1041,8 +1161,9 @@ def export_rows(kind, mgr, ids=None):
             cat_path[n['id']] = ' > '.join(pre + [n['name']])
             walk(n.get('children') or [], pre + [n['name']])
     walk(cat_tree(), [])
-    gcols = [k for k, _ in cols('dm') if k.startswith('g:')]
-    dlab = {d['key']: d.get('label') for d in setting('attrDefs')}
+    gcols = [k for k, _ in cols('dm') if k[:2] in ('g:', 't:')]
+    dd = {d['key']: d for d in setting('attrDefs')}
+    dlab = {k: d.get('label') for k, d in dd.items()}
     qs = Product.objects.prefetch_related('vars', 'bars').exclude(st='luu')
     for p in (qs.filter(pk__in=ids) if ids is not None else qs).order_by('code'):
         o = to_front(p, mgr, sm)
@@ -1054,22 +1175,35 @@ def export_rows(kind, mgr, ids=None):
             continue
         us = p.units + [{}, {}]
         r = {'code': p.code, 'name': p.name, 'cat': cat_path.get(p.cat_id, p.cat_id), 'brand': p.brand, 'line': p.line, 'spec': p.spec, 'alias': p.alias,
-             'barcode': o['barcode'], 'no': p.no, 'u1': us[0].get('n'), 'u2': us[1].get('n'), 'f2': us[1].get('f'), 'p2': us[1].get('fixed'),
+             **_cells(o['bars'], '', p.units[0]['n'], o['barcode']), 'no': p.no, 'u1': us[0].get('n'), 'u2': us[1].get('n'), 'f2': us[1].get('f'), 'p2': us[1].get('fixed'),
              'u3': us[2].get('n'), 'f3': us[2].get('f'), 'p3': us[2].get('fixed'), 'su': p.sale_unit, 'bu': p.buy_unit, 'floor': num(p.floor),
-             'cm': {'bq': 'BQ', 'cd': 'CĐ'}.get(p.cost_mode, ''), 'min': num(p.min), 'shelf': p.shelf, 'sz': size.text(p.sz), 'war': p.warranty if p.warranty_own else '',
+             'cm': {'bq': 'BQ', 'cd': 'CĐ'}.get(p.cost_mode, ''), 'min': num(p.min), 'shelf': p.shelf, 'sz': size.text(p.sz), 'kg': p.units[0].get('kg'), 'war': p.warranty if p.warranty_own else '',
              'wn': p.war_note if p.war_note_own else '', 'img': _imgs_of(p, '')}
+        if mgr and prio_live(p.prio):  # UT-1 C4b
+            pr = p.prio
+            vs = ', '.join(' '.join(vlab(a, v, dd.get(a.get('key'))) for a, v in zip(p.attrs or [], k.split('-'), strict=False)) for k in pr.get('vs') or [])
+            r['ut'] = ' · '.join(x for x in ('Loại: ' + vs if vs else 'Có', pr.get('why'), pr.get('until') and 'tự gỡ ' + '/'.join(reversed(pr['until'].split('-')))) if x)
         for g in gcols:
+            if g.startswith('t:'):  # TS-1
+                r[g] = (p.ts or {}).get(g[2:])
+                continue
             x = (p.gp or {}).get(g[2:]) or {}
             r[g] = f'{x["pct"]}%' if x.get('pct') is not None else x.get('p')
         if p.attrs is None:
-            out.append(r | {'base': num(p.base), 'cost': o.get('costFix'), 'now': o['stock']})
+            out.append(r | {'base': num(p.base), 'cost': o.get('costFix'), 'now': o['stock'], '_vno': p.no, '_vcode': p.code, **_cells(o['bars'], '', p.units[0]['n'], o['barcode'], '_v'), '_fname': p.name})
             continue
+        vnos = o['variants'].get('no') or {}  # NX-3: khoá ẩn cho file "mỗi loại một dòng" (imports/flat.py); mẫu thường không có cột này
         for i, a in enumerate(p.attrs[:3]):  # tên thuộc tính dùng chung (theo mã): nhập lại / sau xoá sạch luôn khớp trang tính Thuộc tính
             r['a' + str(i + 1)] = (dlab.get(a.get('key')) or a['label'])
         for j, key in enumerate(sorted(o['variants']['price'], key=nat)):
             vals = key.split('-')
-            row = (r if j == 0 else {'code': p.code}) | {'v' + str(i + 1): v for i, v in enumerate(vals[:3])}
+            # TT-1: xuất ghi tên hiển thị khi đã đặt (nhập lại vẫn ra đúng giá trị)
+            row = (r if j == 0 else {'code': p.code}) | {'v' + str(i + 1): (((dd.get(a.get('key')) or {}).get('names') or {}).get(v) or v)
+                                                         for i, (a, v) in enumerate(zip(p.attrs[:3], vals[:3], strict=False))}
             row |= {'base': o['variants']['price'][key], 'cost': o['variants'].get('cost', {}).get(key), 'now': o['variants']['stock'].get(key), 'imgv': _imgs_of(p, key)}
+            row |= {'_vno': f'{p.no}-{vnos[key]:02d}' if p.no and vnos.get(key) else '', '_vcode': '-'.join([p.code, *(code_of(a, v) for a, v in zip(p.attrs, vals, strict=False))]),
+                    **_cells(o['bars'], key, p.units[0]['n'], next((b['c'] for b in o['bars'] if b['k'] == key), ''), '_v'),
+                    '_fname': ' '.join([p.name, *(vlab(a, v, dd.get(a.get('key'))) for a, v in zip(p.attrs, vals, strict=False))])}
             ov = (o['variants'].get('ov') or {}).get(key) or {}  # Lát V-9
             n2 = lambda x: str(x).replace('.', ',')  # noqa: E731
             own = (p.ch or {}).get('u') is False
@@ -1079,7 +1213,7 @@ def export_rows(kind, mgr, ids=None):
                     'gr': '; '.join(f'{g}={"-" if p == 0 else n2(p)}' for g, p in (ov.get('gp') or {}).items()) or None,
                     'nr': ', '.join(ov.get('gx') or []) or None, 'tr': tiers_cell(ov.get('tiers')),
                     **{c: (ov[f] or '-') for c, f in (('tp', 'alias'), ('ts', 'spec'), ('kr', 'shelf')) if ov.get(f) is not None},
-                    **({'kz': size.text(ov['sz'])} if ov.get('sz') else {})}
+                    **({'kz': size.text(ov['sz'])} if ov.get('sz') else {}), **({'kk': ov['kg']} if ov.get('kg') else {})}
             out.append(row)
     return out
 
@@ -1092,7 +1226,10 @@ def sheets_of(kind, user, sc):
     ids = sc.get('ids') if sc.get('sc') in ('sel', 'filt') else None
     data = export_rows(kind, user.mgr, ids)
     now = [NOW_COL] if kind == 'dm' else [DEBT_COL] if kind in PEOPLE else []
-    if kind == 'dm':  # NX-2: Cơ bản · Loại · Bổ sung (trang đầu = Cơ bản: số dòng = số hàng)
+    if kind == 'dm' and sc.get('flat'):  # NX-3: một trang, mỗi loại một dòng
+        from . import flat
+        out = [(flat.FL, flat.cols(user.mgr), flat.rows(data))]
+    elif kind == 'dm':  # NX-2: Cơ bản · Loại · Bổ sung (trang đầu = Cơ bản: số dòng = số hàng)
         from .xlmap import dm_pages
         out = dm_pages(user, data)
     else:
@@ -1140,7 +1277,7 @@ def workbook(kind, user, data=None, errors=None, extra=()):
     ws.append([h for _, h in cs])
     for c in ws[1]:
         c.font = BOLD
-    text_cols = [i + 1 for i, (k, _) in enumerate(cs) if k in ('code', 'no', 'barcode', 'vals', 'phone', 'ph2', 'ph3', 'mst', 'id', 'val', 'inv')]
+    text_cols = [i + 1 for i, (k, _) in enumerate(cs) if k in ('code', 'no', 'barcode', 'old', 'vals', 'phone', 'ph2', 'ph3', 'mst', 'id', 'val', 'inv')]
     if errors is not None:
         for e in errors:
             ws.append([e.get(k) for k, _ in cs])
@@ -1190,7 +1327,7 @@ def workbook(kind, user, data=None, errors=None, extra=()):
     if kind == 'kh':  # ô xổ nhóm giá / loại khách (danh sách ngắn ghi thẳng trong ô kiểm)
         letter = {k: ws.cell(1, i + 1).column_letter for i, (k, _) in enumerate(cs)}
         gs = ['Lẻ'] + [g if isinstance(g, str) else g.get('n', '') for g in setting('groups') if g]
-        for k, vals in (('grp', gs), ('type', ['Thân thiết'])):
+        for k, vals in (('grp', gs), ('type', ['Thân thiết']), ('kind', ['Cá nhân', 'Tổ chức'])):
             dv = DataValidation(type='list', formula1='"' + ','.join(v.replace(',', ' ') for v in vals)[:250] + '"', allow_blank=True, showErrorMessage=False)
             ws.add_data_validation(dv)
             dv.add(f'{letter[k]}2:{letter[k]}2000')

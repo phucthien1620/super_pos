@@ -10,7 +10,7 @@ const iso = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return `$
 const { call } = await asUser('Chủ');
 const sid = (await call('POST', 'purchase/suppliers', { name: 'NCC Lát D thử', phone: '0280000777', term: 30 })).id;
 const L = { pid: 'keo', vid: null, unit: 'thùng', qty: 1, price: 480000, dT: '%', dV: 0, upd: false };
-await call('POST', 'purchase/receipts', { uid: 'ld1', sid, lines: [L], dT: '%', dV: 0, fee: 0, feeTo: 'other', feeBy: 'value', pay: 0, payM: 'Tiền mặt', invD: iso(-5) });
+await call('POST', 'purchase/receipts', { uid: 'ld1' + Date.now(), sid, lines: [L], dT: '%', dV: 0, fee: 0, feeTo: 'other', feeBy: 'value', pay: 0, payM: 'Tiền mặt', invD: iso(-5) });
 
 const br = await chromium.launch(), pg = await br.newPage({ viewport: { width: 1440, height: 900 } }), errs = [];
 pg.on('pageerror', (e) => errs.push(e.message));
@@ -27,7 +27,7 @@ const ncc = async () => { await pg.evaluate(() => { location.hash = '#/mua-hang'
 await login('Chủ');
 await ncc();
 /* D-1 · T-8 */
-await pg.click('[data-nt=hs]'); await w();
+await pg.click('[data-nt=hs]'); await w(); if (await pg.getByTestId('sup-ed').count()) { await pg.getByTestId('sup-ed').click(); await w(300); } /* hồ sơ chỉ xem · bấm Sửa */
 await pg.fill('#nf-lb1', 'Kế toán'); await pg.fill('#nf-nm1', 'Chị Mai'); await pg.fill('#nf-n1', '0909 777 001'); await kb.press('Enter'); await w(600);
 const s1 = (await call('GET', 'purchase')).sup.find((x) => x.id === sid);
 ok(s1.phones.length === 2 && s1.phones[1].nm === 'Chị Mai' && s1.phone === '0280000777', 'Hồ sơ NCC: số 2 + tên người lưu máy chủ, số chính giữ nguyên');
@@ -36,16 +36,16 @@ ok(/khớp: Kế toán · Chị Mai/.test(await txt(`[data-sid="${sid}"]`)), 't�
 await pg.fill('#sup-q', 'lat d thu'); await w(); await pg.click(`[data-sid="${sid}"]`); await w();
 /* D-2 Chủ */
 await pg.click('[data-nt=no]'); await w();
-await pg.getByTestId('sup-adj').click(); await w();
+await pg.getByTestId('sup-more').click(); await w(200); await pg.getByTestId('sup-adj').click(); await w();
 await pg.fill('#adj-v', '400000'); await pg.fill('#adj-d', iso(-20)); await w();
-await pg.getByTestId('adj-ok').click(); await w(800);
+await pg.getByTestId('adj-ok').click(); await w(800); if (process.env.SHOT) await pg.screenshot({ path: process.env.SHOT + '/latd-adj.png' });
 const l1 = await call('GET', `purchase/suppliers/${sid}/ledger`);
-ok(l1.end === 400000 && l1.rows.some((x) => x.k === 'dc' && x.d === iso(-20) && x.dec === 80000), 'Chủ: Đặt nợ thành 400.000, lùi 20 ngày không hỏi PIN → máy chủ ghi phiếu DC giảm 80.000 đúng ngày');
+ok(l1.end === 400000 && l1.rows.some((x) => x.k === 'dc' && x.d === iso(-20) && x.dec === 80000), `Chủ: Đặt nợ thành 400.000, lùi 20 ngày không hỏi PIN → máy chủ ghi phiếu DC giảm 80.000 đúng ngày (nợ ${l1.end}, ${JSON.stringify(l1.rows.filter((x) => x.k === 'dc'))})`);
 ok(/Điều chỉnh nợ/.test(await txt('[data-testid=sup-adjs]')) || (await pg.getByTestId('sup-adjs').count()) === 1, 'Công nợ: mục Điều chỉnh nợ');
 /* Người nhà */
 await login('Cô Hoa');
 await ncc(); await pg.click('[data-nt=no]'); await w();
-await pg.getByTestId('sup-adj').click(); await w();
+await pg.getByTestId('sup-more').click(); await w(200); await pg.getByTestId('sup-adj').click(); await w();
 await modal().locator('[data-am=delta]').click(); await modal().locator('[data-am="1"]').click(); await pg.fill('#adj-v', '50000'); await w();
 await pg.getByTestId('adj-ok').click(); await w(500);
 if (await modal().getByRole('radio', { name: 'Chủ' }).count()) await modal().getByRole('radio', { name: 'Chủ' }).click();

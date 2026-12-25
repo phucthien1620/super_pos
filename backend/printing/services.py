@@ -2,6 +2,7 @@
 L3: máy in đích theo loại (k80 / a4 / tem) → tên máy in Windows do Chủ / Người nhà chọn (cấu hình printers)."""
 import hashlib
 import hmac
+import re
 import secrets
 from datetime import timedelta
 
@@ -51,6 +52,9 @@ def add(d, user, request):
     if not html or len(html) > MAX_HTML:
         raise ApiError('invalid', 'Nội dung in trống hoặc quá lớn')
     ref = str(d.get('ref') or '')[:40]
+    if re.fullmatch(r'T\d{1,6}-\d{4,8}', ref):  # OFF-1 Đợt 3: lệnh "In khi có mạng" của bill số tạm → đếm theo số HĐ chính thức
+        from sales.models import Invoice
+        ref = Invoice.objects.filter(tam=ref).values_list('no', flat=True).first() or ref
     n = Job.objects.filter(ref=ref).count() + 1 if ref else 1
     j = Job.objects.create(dev=dev, title=str(d.get('title') or 'Phiếu')[:120], ref=ref, n=n, html=html.replace('⟦n⟧', str(n)),
                            copies=max(1, min(5, int(d.get('copies') or 1))), by=user)
@@ -61,6 +65,9 @@ def add(d, user, request):
         done = set(map(str, d['temDone']))
         left = [k for k in setting('reprint') if k not in done and k.split('|')[0] + '|*' not in done]  # 'pid|*' = mọi loại của hàng
         Setting.objects.update_or_create(key='reprint', defaults={'value': left})
+    if d.get('temKm'):  # TKM-1 K5: tem kệ / bảng giá vừa in có KM hay không → nhớ nội dung KM đã in
+        from catalog.services import tem_km
+        tem_km(d['temKm'])
     return _front(j)
 
 
@@ -95,7 +102,8 @@ def next_job(a, d):
         return None
     j.st = 'in'
     j.save(update_fields=['st'])
-    return {'id': j.id, 'dev': j.dev, 'printer': setting('printers').get(j.dev) or '', 'title': j.title, 'html': j.html, 'copies': j.copies}
+    m = setting('printers') or {}
+    return {'id': j.id, 'dev': j.dev, 'printer': m.get(j.dev) or '', 'title': j.title, 'html': j.html, 'copies': j.copies, 'map': m}  # OFF-1 Đợt 3: Agent nhớ máy in theo loại để in khi mất máy chủ
 
 
 def again(jid, user):

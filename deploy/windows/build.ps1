@@ -1,0 +1,84 @@
+﻿# WIN-1 · Dựng thư mục Super POS cho Windows (đợt 1: zip chạy thử). Chạy trên Windows 10/11 64-bit có Node 22:
+#   powershell -ExecutionPolicy Bypass -File deploy\windows\build.ps1 [-Out C:\spos-out]
+# Kết quả: <Out>\SuperPOS\ (python, pgsql, caddy, app\backend, app\web, spos_win.py, Caddyfile, chay-thu.bat) + <Out>\SuperPOS-win.zip
+# File tải về giữ ở <Out>\dl (chạy lại không tải lại). In SHA256 từng file để ghim ở đợt 3.
+param(
+  [string]$Out = "$PSScriptRoot\..\..\out-win",
+  [string]$PyVer = "3.12.10",     # cùng dòng 3.12 với ảnh Docker python:3.12-slim
+  [string]$PgVer = "16.16-1",     # cùng dòng 16 với ảnh Docker postgres:16-alpine → file sao lưu dùng chung
+  [string]$CaddyVer = "2.11.9",
+  [switch]$NoZip
+)
+$ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"   # Invoke-WebRequest nhanh hơn nhiều khi tắt thanh tiến độ
+$Repo = (Resolve-Path "$PSScriptRoot\..\..").Path
+New-Item -ItemType Directory -Force $Out | Out-Null
+$Out = (Resolve-Path $Out).Path
+$Dst = Join-Path $Out "SuperPOS"
+$Dl = Join-Path $Out "dl"
+$Tar = "$env:SystemRoot\System32\tar.exe"   # bsdtar của Windows: giải nén zip nhanh hơn Expand-Archive
+if (Test-Path $Dst) { Remove-Item -Recurse -Force $Dst }
+New-Item -ItemType Directory -Force $Dst, $Dl, "$Dst\app" | Out-Null
+
+function Get-File([string]$Url, [string]$Name) {
+  $p = Join-Path $Dl $Name
+  if (-not (Test-Path $p)) { Write-Host "tải $Url"; Invoke-WebRequest $Url -OutFile "$p.part"; Move-Item "$p.part" $p }
+  Write-Host ("SHA256 {0} {1}" -f (Get-FileHash $p -Algorithm SHA256).Hash, $Name)
+  return $p
+}
+function Unzip([string]$Zip, [string]$To) {
+  if (Test-Path $To) { Remove-Item -Recurse -Force $To }
+  New-Item -ItemType Directory -Force $To | Out-Null
+  & $Tar -xf $Zip -C $To
+  if ($LASTEXITCODE -ne 0) { throw "giải nén lỗi: $Zip" }
+}
+
+# 1 · Python (gói nuget "python" = Python đầy đủ không cần trình cài, có pip) + thư viện backend
+$py = Get-File "https://api.nuget.org/v3-flatcontainer/python/$PyVer/python.$PyVer.nupkg" "python-$PyVer.zip"
+Unzip $py "$Dl\py"
+Move-Item "$Dl\py\tools" "$Dst\python"
+$Python = "$Dst\python\python.exe"
+& $Python -m ensurepip
+& $Python -m pip install -q --no-warn-script-location --disable-pip-version-check -r "$Repo\backend\requirements.txt"
+if ($LASTEXITCODE -ne 0) { throw "pip install lỗi" }
+
+# 2 · PostgreSQL (chỉ bin, lib, share; bỏ pgAdmin, tài liệu) + thư viện VC++ chép từ Python (postgres.exe cần VCRUNTIME140.dll)
+$pg = Get-File "https://get.enterprisedb.com/postgresql/postgresql-$PgVer-windows-x64-binaries.zip" "pg-$PgVer.zip"
+Unzip $pg "$Dl\pg"
+New-Item -ItemType Directory -Force "$Dst\pgsql" | Out-Null
+foreach ($d in "bin", "lib", "share") { Move-Item "$Dl\pg\pgsql\$d" "$Dst\pgsql\$d" }
+Remove-Item -Recurse -Force "$Dst\pgsql\bin\pgAdmin*", "$Dst\pgsql\bin\stackbuilder*" -ErrorAction SilentlyContinue
+Get-ChildItem "$Dst\python\vcruntime140*.dll" | ForEach-Object {
+  if (-not (Test-Path "$Dst\pgsql\bin\$($_.Name)")) { Copy-Item $_.FullName "$Dst\pgsql\bin\" }
+}
+
+# 3 · Caddy
+$cz = Get-File "https://github.com/caddyserver/caddy/releases/download/v$CaddyVer/caddy_${CaddyVer}_windows_amd64.zip" "caddy-$CaddyVer.zip"
+Unzip $cz "$Dl\caddy"
+New-Item -ItemType Directory -Force "$Dst\caddy" | Out-Null
+Move-Item "$Dl\caddy\caddy.exe" "$Dst\caddy\caddy.exe"
+
+# 4 · Giao diện (bản thật, không VITE_MOCK)
+Push-Location "$Repo\frontend"
+try {
+  if (-not (Test-Path node_modules)) { npm ci --no-audit --no-fund; if ($LASTEXITCODE -ne 0) { throw "npm ci lỗi" } }
+  npm run build; if ($LASTEXITCODE -ne 0) { throw "npm run build lỗi" }
+} finally { Pop-Location }
+Copy-Item -Recurse "$Repo\frontend\dist" "$Dst\app\web"
+
+# 5 · Mã backend (bỏ kiểm thử, CSDL thử, ảnh, bộ đệm)
+& $Python -c "import shutil,sys; shutil.copytree(sys.argv[1], sys.argv[2], ignore=shutil.ignore_patterns('__pycache__', 'test_*.py', 'conftest.py', 'settings_test.py', 'pytest.ini', 'requirements-dev.txt', 'ruff.toml', '*.sqlite3', 'media', '.pytest_cache', '.ruff_cache'))" "$Repo\backend" "$Dst\app\backend"
+if ($LASTEXITCODE -ne 0) { throw "chép backend lỗi" }
+
+# 6 · Tệp chạy
+foreach ($f in "spos_win.py", "Caddyfile", "chay-thu.bat") { Copy-Item "$PSScriptRoot\$f" "$Dst\$f" }
+
+$mb = [math]::Round(((Get-ChildItem -Recurse $Dst | Measure-Object Length -Sum).Sum) / 1MB)
+Write-Host "XONG: $Dst ($mb MB)"
+if (-not $NoZip) {
+  $zip = Join-Path $Out "SuperPOS-win.zip"
+  if (Test-Path $zip) { Remove-Item $zip }
+  & $Tar -a -c -f $zip -C $Out SuperPOS
+  if ($LASTEXITCODE -ne 0) { throw "nén zip lỗi" }
+  Write-Host ("ZIP: $zip ({0} MB)" -f [math]::Round((Get-Item $zip).Length / 1MB))
+}

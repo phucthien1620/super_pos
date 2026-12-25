@@ -29,7 +29,7 @@ try {
   ok((await pg.getAttribute('#pm-doc', 'aria-checked')) === 'true' && /1 PHIẾU · 40\.000đ/.test(await pg.textContent('[data-testid=pay-ok]')), 'Công nợ: tick phiếu mới hơn → hộp Theo phiếu, 1 PHIẾU · 40.000đ');
   await kb.press('Control+Enter');
   /* chờ theo điều kiện (thông báo tự tắt, bảng in vẽ sau): trước đây chờ cố định 2,5 giây thỉnh thoảng hụt */
-  const seen = await pg.waitForFunction(() => /gạch 1 phiếu/.test([...document.querySelectorAll('[role=status]')].map((x) => x.textContent).join(' ')), null, { timeout: 8000 }).then(() => true, () => false);
+  const seen = await pg.waitForFunction(() => /gạch 1 phiếu/.test([...document.querySelectorAll('[role=status], [data-testid=toast-err]')].map((x) => x.textContent).join(' ')), null, { timeout: 8000 }).then(() => true, () => false);
   const inGach = await pg.waitForFunction(() => /Gạch nợ/.test(document.body.innerText), null, { timeout: 8000 }).then(() => true, () => false);
   const r = await rc();
   ok(r[n2].paid === 40000 && r[n1].paid === 0, `máy chủ gạch đúng ${n2}, ${n1} (cũ hơn) không bị gạch`);

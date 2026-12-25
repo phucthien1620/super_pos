@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { attrDefs, byId, products } from '../data/mock';
 import type { AttrDef, Product } from './types';
-import { agoTxt, applyCh, avHas, sortBy, stMatch, bgNew, bkNew, HH, inherit, lowKs, lowOf, parseStk, parseVals, pasteParse, pinPids, qConv, qf, unitPx, P, spList, vHits } from './items';
+import { agoTxt, applyCh, avHas, sortBy, stMatch, bgNew, bkNew, HH, scaleUnits, inherit, lowKs, lowOf, parseStk, parseVals, pasteParse, pinTiles, qConv, qf, unitPx, P, spList, vHits } from './items';
 import { prlTable } from './variant';
 import { calc, gpOf, unitFixed } from './pricing';
 
@@ -64,6 +64,15 @@ describe('ITM-11 hàng loạt', () => {
     expect(bkNew(r, { how: 'vnd', val: '-1000', rnd: 100 })).toBe(byId('keo').base - 1000);
     expect(bgNew(byId('bl'), { g: 'Thợ', how: 'von', val: '30', rnd: 100 }).skip).toMatch(/nhiều loại/);
   });
+  it('lỗi 2026-12-05: giá nhỏ không bị làm tròn về giá cũ · hộp / thùng giá riêng đổi cùng tỷ lệ', () => {
+    const p = structuredClone(byId('keo')); p.base = 2000;
+    expect(bkNew({ p, k: null }, { how: 'pct', val: '5', rnd: 500 })).toBe(2100);
+    expect(bkNew({ p, k: null }, { how: 'pct', val: '1', rnd: 500 })).toBe(2000); /* +20đ: không đổi */
+    p.units = [{ n: 'lon', f: 1 }, { n: 'thùng', f: 24, fixed: 45000, gp: { Thợ: 44000 } }];
+    expect(scaleUnits(p, null, 2000, 2100, (v) => Math.round(v / 500) * 500)).toEqual(['thùng']);
+    expect(p.units[1].fixed).toBe(47500); expect(p.units[1].gp!['Thợ']).toBe(46000);
+    expect(scaleUnits(p, null, 2000, 2000, (v) => v)).toEqual([]);
+  });
 });
 
 describe('INV-05 sửa tồn → phiếu điều chỉnh', () => {
@@ -84,7 +93,7 @@ describe('kế thừa nhóm + bộ ghim', () => {
     expect(inherit('dn-ong', 'pre').v).toBe('phi|Ống PVC hệ mét');
   });
   it('ITM-10: mục ghim → hàng theo đúng thứ tự, cả nhóm tự cập nhật', () => {
-    expect(pinPids(['p:keo', 'v:ong|21-1.6', 'c:dn-van'])).toEqual(['keo', 'ong', ...products.filter((p) => p.cat === 'dn-van' && p.id !== 'keo').map((p) => p.id)]);
+    expect(pinTiles(['p:keo', 'v:ong|21-1.6', 'c:dn-van']).ids).toEqual(['keo', 'ong', ...products.filter((p) => p.cat === 'dn-van' && p.id !== 'keo').map((p) => p.id)]);
   });
 });
 
@@ -136,10 +145,17 @@ describe('ô giá "—" = chưa có giá', () => {
     expect(calc(ln('oc', 'bịch', 1), 'Thợ').total).toBe(50000);
     expect(unitFixed(p, p.units[1], 'Thợ', null)).toBe(50000);
   }));
-  it('ô Lẻ ĐV phụ "—" (không giá riêng): bán theo giá ĐV chính × hệ số', () => keep('oc', (p) => {
-    p.units[1].no = ['Lẻ']; delete p.units[1].fixed;
+  it('ô Lẻ ĐV phụ "—" (không giá riêng): chưa có giá (HHM-1: người bán gõ giá); có "= giá × hệ số" thì theo giá ĐV chính × hệ số', () => keep('oc', (p) => {
+    p.units[1].no = ['Lẻ']; delete p.units[1].fixed; delete p.units[1].mul;
+    expect(calc(ln('oc', 'bịch', 2), 'Lẻ')).toMatchObject({ total: 0, nop: true, rule: 'Chưa có giá bịch' });
+    p.units[1].mul = true;
     expect(calc(ln('oc', 'bịch', 2), 'Lẻ')).toMatchObject({ total: 140000, mainPrice: 700 });
     expect(unitPx(p, 1, 'Lẻ', null)).toEqual({ v: 70000, na: true });
+  }));
+  it('MH-14: hàng chưa có giá lẻ (tạo lúc nhập) → chưa có giá, người bán gõ giá; gõ giá thì tính bình thường', () => keep('oc', (p) => {
+    p.base = 0;
+    expect(calc(ln('oc', 'con', 2), 'Lẻ')).toMatchObject({ total: 0, nop: true, rule: 'Chưa có giá con' });
+    expect(calc({ ...ln('oc', 'con', 2), override: 900 }, 'Lẻ')).toMatchObject({ total: 1800, nop: false });
   }));
   it('sửa lỗi cũ: ĐV phụ chưa có giá riêng tính theo lượng quy đổi (1 bịch 50 con ≠ giá 1 con)', () => {
     const p = byId('bl'), k = Object.keys(p.variants!.stock)[0];
@@ -195,6 +211,13 @@ describe('A1 tìm cả loại (vHits)', () => {
     expect(vHits('binh minh 27 1.8', ong)).toEqual(['27-1.8']);
     expect(vHits('PVC-BM-21-16', ong)).toEqual(['21-1.6']);
     expect(vHits('binh minh 77', ong)).toEqual([]);
+  });
+  it('lỗi 2026-12-05: gõ Mã số loại (HH…-03) → đúng loại; gõ dở "HH…-" → các loại khớp đầu mã', () => {
+    const p = { ...ong, no: 'HH00012', variants: { ...ong.variants!, no: Object.fromEntries(Object.keys(ong.variants!.stock).map((k, i) => [k, i + 1])) } };
+    const k3 = Object.keys(p.variants.stock)[2];
+    expect(vHits('HH00012-03', p)).toEqual([k3]);
+    expect(vHits('hh00012-03', p)).toEqual([k3]);
+    expect(vHits('HH00012-', p)?.length).toBe(Object.keys(p.variants.stock).length);
   });
   it('số trùng ĐÚNG giá trị loại (lỗi "day xich 4" phải gõ 44): mã vạch hàng cha có chữ số 9 vẫn ra Ø9, không lẫn Ø90', () => {
     expect((ong.bars ?? []).some((b) => b.c.includes('9'))).toBe(true); /* H8: mã vạch các loại có chữ số 9, vẫn không khớp nhầm */

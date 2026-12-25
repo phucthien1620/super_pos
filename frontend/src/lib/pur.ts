@@ -1,13 +1,19 @@
 /* PUR (brd.md 4.23) · Mua hàng · Nhập hàng từ NCC. Chuyển từ docs/wireframes/_shared/pur.js (đã duyệt). Bản thật do backend xử lý. */
 import type { CkProg } from './ck';
-import { byId } from '../data/mock';
+import { byId, shop } from '../data/mock';
+import { kgRow } from './kg';
 import { dm, remain, isOpen, type Doc } from './docs';
-import { baseOf, buOf, costOf, fmt, gpOf, lastOf, over, pkey, r100, stockOf, unitOf } from './pricing';
+import { baseOf, buOf, costOf, fmt, gpOf, lastOf, over, pkey, r100, specV, stockOf, unitOf } from './pricing';
 import type { PrintDoc } from '../ui/Print';
 import { alTxt, fullName } from './variant';
-import { adjStock, cmOf, HH, inherit, lowKs, lowOf } from './items';
+import { adjStock, cmOf, HH, inherit, lowKs, lowOf, scaleUnits } from './items';
 import type { Product } from './types';
 import type { Phone } from './party';
+import * as Drafts from './drafts';
+/* NHK-1 ("đồng ý" 2026-12-02, wireframe nhk-1.html): mỗi đơn mua một phiếu tạm nhận hàng · dòng chưa đếm = có SL đặt, SL nhận 0, chưa bấm / gõ */
+export const chua = (l: { ord?: number; qty: number; cnt?: boolean }) => l.ord != null && !l.qty && !l.cnt;
+export const poDraft = (no: string) => Drafts.list<Draft>('pn').find((d) => d.data.from === no && !d.data.no);
+export const ckN = (ls: PLine[]) => { const o = ls.filter((l) => l.ord != null); return { n: o.filter((l) => !chua(l)).length, t: o.length }; };
 
 /* lim: hạn mức nợ NCC (PUR-19) · ck: chiết khấu mặc định % (PUR-23, nhập Excel I1) */
 export interface Sup { id: string; name: string; phone: string; phones?: Phone[] /* Lát D: tối đa 3 số (nhãn + tên người) */; bank: string; bank2?: string; bank3?: string; note?: string; term: number; lim?: number; ck?: number; mst?: string; addr?: string; contact?: string; cid?: string /* DT-1: NCC đồng thời là khách */;
@@ -24,18 +30,24 @@ export const memOf = (x?: Sup): Pick<Draft, 'vat' | 'dT' | 'dV'> => (x?.mem ? { 
 export type Dt = '%' | 'đ';
 const p2 = (n: number) => String(n).padStart(2, '0');
 export const offIso = (off: number) => { const d = new Date(); d.setDate(d.getDate() + off); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`; }; /* Lát C: độ lệch ngày → yyyy-mm-dd */
-export interface PLine { pid: string; vid: string | null; unit: string; qty: number; price: number; dT: Dt; dV: number; upd: boolean; ord?: number; net?: number; real?: number; ret?: number; cd?: boolean /* PUR-18 BQ → CĐ khi lưu */; pE?: boolean /* giá / CK đã gõ tay: đổi NCC không ghi đè */; km?: string /* MH-5: hàng tặng (giá 0) ghi chương trình / ghi chú KM */; ra?: boolean /* HH-5a combo: rã lẻ khi nhập */; vr?: number /* MH-9C4 VAT dòng % */ }
+export interface PLine { pid: string; vid: string | null; unit: string; qty: number; price: number; dT: Dt; dV: number; upd: boolean; ord?: number; net?: number; real?: number; ret?: number; cd?: boolean /* PUR-18 BQ → CĐ khi lưu */; pE?: boolean /* giá / CK đã gõ tay: đổi NCC không ghi đè */; km?: string /* MH-5: hàng tặng (giá 0) ghi chương trình / ghi chú KM */; ra?: boolean /* HH-5a combo: rã lẻ khi nhập */; vr?: number /* MH-9C4 VAT dòng % */; cnt?: boolean /* NHK-1: dòng đơn mua đã đếm (kể cả bấm Không giao / gõ 0) */; otg?: number /* NCT-1 tặng theo đơn mua */; tg?: number /* NCT-1 9a: SL tặng kèm (tồn + SL + tặng, tiền chỉ SL mua) */; tt?: number /* TTN-1: thành tiền chốt (gõ theo HĐ NCC) */; kg?: number; pk?: number /* NKG-1: NCC tính tiền theo kg — số kg cân · giá/kg (thành tiền = kg × giá/kg) */ }
 export interface Rc {
   no: string; sid: string | null; place?: string; /* PUR-14: sid null = mua lẻ / không NCC, place = nơi mua */
-  off: number; inv: string; invD?: string /* Lát C · B7: ngày HĐ của NCC (yyyy-mm-dd) */; pre?: boolean /* dữ liệu giả: đã trả lúc nhập, không phiếu chi */; st: 'Đã nhập' | 'Chờ nhập giá'; by: string; from?: string; note?: string; ph?: number;
+  off: number; at?: string /* lúc lưu phiếu (ISO) · gợi ý "đã nhập" ở Cần mua */; inv: string; invD?: string /* Lát C · B7: ngày HĐ của NCC (yyyy-mm-dd) */; pre?: boolean /* dữ liệu giả: đã trả lúc nhập, không phiếu chi */; st: 'Đã nhập' | 'Chờ nhập giá'; by: string; from?: string; note?: string; ph?: number;
   dT: Dt; dV: number; fee: number; feeTo: 'ncc' | 'other'; feeBy: 'value' | 'qty'; goods: number; od: number; payable: number; paid: number; dueOff?: number; lines: PLine[];
-  vat?: Vat & { amt: number }; dcn?: { no: string; why: string; by: string; dn: number; off: number }[] /* MH-9C4 · C6 */
+  vat?: Vat & { amt: number }; dcn?: { no: string; why: string; by: string; dn: number; off: number }[] /* MH-9C4 · C6 */;
+  gh?: { no: string; amt: number; why: string; by: string; off: number }[] /* NCT-1 NCC giảm giá HĐ */; late?: string /* NCT-1 phiếu nhận hàng tặng đến sau (chương trình) */
 }
 /* MH-7: xe = NCC đã gửi nhà xe (cuoc / cuocBy chỉ Chủ / Người nhà; lay = đã lấy, chờ nhập giá) */
-export interface PoXe { xe: string; xeName: string; xePhone?: string; ben?: string; d: string; k: number; bn?: string; cuoc?: number; cuocBy?: 'ch' | 'ncc'; prev?: string; lay?: boolean }
-export interface Po { no: string; sid: string; off: number; expOff: number; st: string; forDoc?: string; recs?: string[]; xe?: PoXe | null; lines: { pid: string; vid: string | null; unit: string; qty: number; rec: number; price: number }[] }
-export interface Need { pid: string; vid: string | null; qty: number; src: string; asks: number; by: string; note?: string; sid?: string; price?: number; buy?: number /* SRC-09: NCC, giá, SL dự kiến chọn tay */; sig?: string /* POS đợt 24/10 · C11: dấu tồn lúc Báo hết */;
-  typed?: { v: number; at: string } /* MH-4: tồn đã gõ ở Cần mua + lúc gõ (ISO) */ }
+export interface PoXe { xe: string; xeName: string; xePhone?: string; ben?: string; d: string; k: number; bn?: string; cuoc?: number; cuocBy?: 'ch' | 'ncc'; prev?: string; lay?: boolean;
+  hen?: string /* PTT-1 hẹn tới bến */; layBy?: string; layK?: number; layAt?: string /* PTT-1 đã nhận ở nhà xe */ }
+/* MH-11: x = SL đã xử lý (chuyển Cần mua / bỏ mua), xs = nhật ký từng lần (k = mã lần, để hoàn tác) */
+export type PoLine = { pid: string; vid: string | null; unit: string; qty: number; rec: number; price: number; tg?: number; rtg?: number /* NCT-1 tặng đặt / đã nhận */; x?: number; xs?: { k: string; a: 'need' | 'bo'; q: number; by: string; at: string; why?: string }[] };
+export const poLeft = (l: PoLine) => Math.max(0, l.qty - l.rec - (l.x ?? 0));
+export interface Po { no: string; sid: string; off: number; expOff: number; st: string; forDoc?: string; recs?: string[]; xe?: PoXe | null; lines: PoLine[];
+  pre?: [number, number] /* PTT-1 [đã trả trước, đã trừ vào phiếu nhập] (Chủ / Người nhà) */ }
+export interface Need { at?: string /* mốc thêm dòng (máy chủ giữ, ISO) */; tg?: number /* NCT-1 SL tặng kèm khi đặt (đơn vị mua) */; pid: string; vid: string | null; qty: number; src: string; asks: number; by: string; note?: string; sid?: string; price?: number; buy?: number /* SRC-09: NCC, giá, SL dự kiến chọn tay */; sig?: string /* POS đợt 24/10 · C11: dấu tồn lúc Báo hết */; osid?: string /* MH-12: NCC cũ đã giao thiếu */;
+  typed?: { v: number; at: string; by?: string } /* MH-4: tồn đã gõ ở Cần mua + lúc gõ (ISO); CM-3: by = người đếm, có mốc thì ô Tồn khoá */ }
 /* SRC-04 báo giá NCC theo đơn vị mua; off = ngày ghi, exp = hạn tính từ hôm nay (âm = hết hạn) */
 export interface Quote { sid: string; pid: string; vid: string | null; unit: string; price: number; off: number; exp: number; by: string }
 /* SRC-11 phiếu báo kho / INV-15 duyệt tồn: sys = tồn máy lúc đếm */
@@ -48,17 +60,24 @@ export interface PayAl { no: string; amt: number }
 /* MH-2 (DUYỆT WIREFRAME 2026-11-01): st gom → goi (giữ hàng) → giao (trừ kho, chờ NCC xác nhận) → xong · huy; thiếu st = phiếu cũ (xong).
    items = hàng đang gom; lines chốt lúc giao (src = phiếu nhập, acc = SL NCC nhận). Nhân viên: không có val / price */
 export type TnSt = 'gom' | 'goi' | 'giao' | 'xong' | 'huy';
-export interface TnItem { pid: string; vid: string | null; unit: string; qty: number }
+export interface TnItem { pid: string; vid: string | null; unit: string; qty: number; np?: number /* MH-15: giá trả phần chưa có phiếu nhập (Chủ / Người nhà sửa; trống = giá vốn hiện tại) */ }
 export interface Tn { no: string; sid: string | null; off: number; d?: number; from: string; val: number; how: 'debt' | 'cash' | 'none' | ''; why: string;
-  lines: (TnItem & { price: number; src?: string; acc?: number })[]; st?: TnSt; stOff?: number; items?: TnItem[]; gBy?: string; rej?: string;
+  kind?: TnKind /* MH-15 đợt 2 (thiếu = tra) */; fee?: number; feeHow?: 'debt' | 'cash'; log?: { st: string; at: string; by: string; got?: number; fee?: number; rest?: string }[];
+  lines: (TnItem & { price: number; src?: string; acc?: number; back?: number /* MH-15 đợt 2: SL đã nhận về */ })[]; st?: TnSt; stOff?: number; items?: TnItem[]; gBy?: string; rej?: string;
   ship?: { how?: 'lay' | 'mang' | 'xe'; xe?: number; xeName?: string; xePhone?: string; ben?: string; bn?: string; cuoc?: number; cuocBy?: 'ch' | 'ncc'; lay?: boolean } /* MH-6 cách giao */ }
 export const tnSt = (t: Tn): TnSt => t.st ?? 'xong';
+/* MH-15 đợt 2 (DUYỆT WIREFRAME mh-15b.html): cách xử lý Trả / NCC đổi / NCC sửa */
+export type TnKind = 'tra' | 'doi' | 'sua';
+export const tnKind = (t: Tn): TnKind => t.kind ?? 'tra';
+export const TN_KIND: [TnKind, string, string][] = [['tra', 'Trả hàng', 'NCC nhận lại → trừ nợ / hoàn tiền'], ['doi', 'NCC đổi', 'NCC đưa hàng mới về, không tính tiền'], ['sua', 'NCC sửa', 'Sửa xong mang về bán tiếp']];
+export const tnLeft = (t: Tn) => t.lines.reduce((a, l) => a + l.qty - (l.back ?? 0), 0);
 /* Lát D · D-2: phiếu điều chỉnh nợ NCC (d: độ lệch ngày trên phiếu, null = nợ đầu kỳ) */
 export interface SupAdj { no: string; sid: string; off: number; d: number | null; amt: number; why: string; by: string }
 /* MH-8: st sau (mặc định, chưa làm gì) | ap (bấm Áp / sửa giá) | giu (giữ giá cũ) · nbm = giá lẻ gõ tay · gs = giá nhóm gõ tay · below = đồng ý dưới vốn */
-export interface Sug { k: string; pid: string; vid: string | null; nm: string; oc: number; nc: number; ob: number; nb: number; on?: boolean; no: string; st?: 'sau' | 'ap' | 'giu'; nbm?: boolean; gs?: Record<string, number>; below?: boolean }
+export interface Sug { k: string; pid: string; vid: string | null; nm: string; oc: number; nc: number; ob: number; nb: number; on?: boolean; no: string; st?: 'sau' | 'ap' | 'giu'; nbm?: boolean; gs?: Record<string, number>; below?: boolean; at?: string /* MHG-1 A3: ngày nhập */; rep?: string /* MHG-1 A2: thay dòng của phiếu này */ }
 export interface PurState {
-  n: Record<string, number>; sup: Sup[]; open: Record<string, number>; credit: Record<string, number>; open0?: Record<string, number> /* dữ liệu giả: nợ đầu kỳ gốc */;
+  n: Record<string, number>; sup: Sup[]; open: Record<string, number>; credit: Record<string, number>; debt?: Record<string, number> /* NCT-1 sổ nợ máy chủ (âm = NCC nợ cửa hàng) */;
+  pre?: { w: Record<string, number>; h: Record<string, number> } /* PTT-1 trả trước chờ hàng · NCC đang giữ tiền */; open0?: Record<string, number> /* dữ liệu giả: nợ đầu kỳ gốc */;
   rc: Rc[]; po: Po[]; need: Need[]; pc: Voucher[]; pt: Voucher[]; tn: Tn[]; adj?: SupAdj[]; last: Record<string, { price: number; dT: Dt; dV: number; d: string }>; sug: Sug[];
   quotes: Quote[]; counts: Count[]; recount: { pid: string; vid: string | null; note: string; by: string; from: string }[]; bk: { shelf: string; items: BkItem[] } | null;
   ck?: CkProg[]; /* MH-5 chương trình CK NCC theo kỳ (chỉ Chủ / Người nhà, bản thật) */
@@ -67,10 +86,11 @@ export interface PurState {
 /* phiếu đang lập trong hộp Nhập hàng */
 export interface Draft {
   no: string | null; from: string | null; sid: string | null; noSup?: boolean; place?: string; inv: string; invD: string; ph: number; note: string; lines: PLine[];
-  dT: Dt; dV: number; fee: number; feeTo: 'ncc' | 'other'; feeBy: 'value' | 'qty'; pay: number; payM: 'Tiền mặt' | 'Chuyển khoản'; short: 'open' | 'close';
+  dT: Dt; dV: number; fee: number; feeTo: 'ncc' | 'other'; feeBy: 'value' | 'qty'; pay: number; payM: 'Tiền mặt' | 'Chuyển khoản'; short: 'open' | 'close' | 'need' /* need: đóng đơn, phần thiếu vào Cần mua */;
   odBack?: { dT: Dt; dV: number; at: number }; /* PUR-20 */
   dAppr?: string; /* Lát C · C-2: mã duyệt PIN Chủ khi ngày HĐ lùi quá 7 ngày */
   vat?: Vat | null; /* MH-9C4: VAT cả HĐ (r) hoặc từng dòng (PLine.vr) */
+  late?: string; /* NCT-1: nhận hàng tặng đến sau (phiếu 0đ, chương trình) → vốn tồn hiện có chia lại */
 }
 
 /* HH-9C1: hàng sắp hết → Cần mua: SL gợi ý = tối thiểu × 2 − tồn (đơn vị nhỏ nhất), SL dự kiến làm tròn lên theo ĐV nhập; hàng / loại đã có trong Cần mua không thêm */
@@ -88,6 +108,10 @@ export function lowToNeed(need: Need[], ps: Product[], by: string) {
 /* phương pháp giá vốn: một nguồn duy nhất = cài đặt ở Hàng hoá (hàng → nhóm → cửa hàng, ITM-19 · PUR-15) */
 export const method = (pid: string) => (cmOf(byId(pid)) === 'cd' ? 'fixed' : 'avg');
 export const nameOf = (l: { pid: string; vid: string | null }) => fullName(l);
+/* MHG-1 C2: dòng phiếu nhập / đơn mua / Cần mua / tin gửi NCC = tên + thông số (thông số riêng của loại nếu có), không tên phụ */
+export const nameSp = (l: { pid: string; vid: string | null }) => { const p = byId(l.pid), sp = p ? specV(p, l.vid) : ''; return nameOf(l) + (sp ? ' · ' + sp : ''); };
+/* MHG-1 C1: tên phụ của loại (riêng) hoặc của hàng */
+export const aliasV = (p: Product, vid: string | null) => (vid && p.variants?.ov?.[vid]?.alias) || p.alias || '';
 const f = (pid: string, u: string, vid?: string | null) => unitOf(byId(pid), u, vid).f; /* Lát V: hệ số theo loại (1 kg = ? m) */
 
 /* PUR-13: phiếu nhập cũ (đã trả đủ) làm lịch sử "hàng từng mua của NCC" (dữ liệu giả) */
@@ -178,7 +202,7 @@ export const dmy = (v?: string | null) => { if (!v) return '—'; const y = Stri
 export const invOff = (r: Rc) => isoOff(r.invD) ?? r.off;
 /* '' = được · 'pin' = cần PIN Chủ · còn lại = lỗi */
 export function dateChk(v: string, role: string) { const o = isoOff(v); return o == null ? 'Ngày không đúng dạng' : o > 0 ? 'Không chọn ngày sau hôm nay' : o < -7 && role !== 'chu' ? 'pin' : ''; }
-export type LedRow = { d: string | null; k: 'dau' | 'dc' | 'pn' | 'tt' | 'tn'; ref: string; inv?: string; inD?: string; inc: number; dec: number; bal: number; why?: string };
+export type LedRow = { d: string | null; k: 'dau' | 'dc' | 'pn' | 'tt' | 'tn' | 'thu' | 'gh' | 'dn'; ref: string; inv?: string; inD?: string; inc: number; dec: number; bal: number; why?: string };
 export type Led = { from: string | null; to: string; head: number; rows: LedRow[]; end: number };
 const KR: Record<string, number> = { dau: 0, pn: 1, tn: 2, tt: 3, dc: 4 };
 export function ledgerMock(s: PurState, sid: string, from?: string | null, to?: string | null): Led {
@@ -195,8 +219,12 @@ export function ledgerMock(s: PurState, sid: string, from?: string | null, to?: 
   let bal = head; const rows = all.filter((x) => !lo(x)).map((x) => ({ ...x, bal: (bal += x.inc - x.dec) }));
   return { from: from || null, to: t, head, rows, end: bal };
 }
-export const debtOf = (s: PurState, sid: string) =>
-  (s.open[sid] ?? 0) - (s.credit[sid] ?? 0) + s.rc.filter((r) => r.sid === sid && r.st === 'Đã nhập').reduce((a, r) => a + r.payable - r.paid, 0);
+/* PTT-1: tiền trả trước chưa trừ vào phiếu nhập (chờ hàng + NCC đang giữ) — giảm nợ như máy chủ (sổ nợ đã ghi phiếu chi) */
+export const preW = (s: PurState, sid: string) => s.pre?.w[sid] ?? 0;
+export const preH = (s: PurState, sid: string) => s.pre?.h[sid] ?? 0;
+export const preLeft = (o: Po) => (o.pre ? o.pre[0] - o.pre[1] : 0);
+export const debtOf = (s: PurState, sid: string) => s.debt ? s.debt[sid] ?? 0 :
+  (s.open[sid] ?? 0) - (s.credit[sid] ?? 0) - preW(s, sid) - preH(s, sid) + s.rc.filter((r) => r.sid === sid && r.st === 'Đã nhập').reduce((a, r) => a + r.payable - r.paid, 0);
 export const overdue = (s: PurState, sid: string) => s.rc.filter((r) => r.sid === sid && r.st === 'Đã nhập' && r.payable > r.paid && (r.dueOff ?? 0) < 0).length;
 const OPEN_PO = ['Đã gửi', 'NCC xác nhận', 'Nhận một phần', 'Hàng ở nhà xe'];
 export const poOpen = (o: Po) => OPEN_PO.includes(o.st);
@@ -206,7 +234,7 @@ export const xeWaits = (S: PurState) => S.po.filter((o) => o.xe && !o.xe.lay && 
 /* hàng đã đặt NCC chưa nhận ("đang về", đơn vị gốc) */
 export function incoming(s: PurState, pid: string, vid: string | null) {
   let q = 0, po: Po | null = null;
-  for (const o of s.po.filter(poOpen)) for (const l of o.lines) if (l.pid === pid && l.vid === vid && l.qty > l.rec) { q += (l.qty - l.rec) * f(pid, l.unit, vid); po = o; }
+  for (const o of s.po.filter(poOpen)) for (const l of o.lines) if (l.pid === pid && l.vid === vid && poLeft(l) > 0) { q += poLeft(l) * f(pid, l.unit, vid); po = o; }
   return po ? { q, po } : null;
 }
 /* đơn đặt khách đang mở thiếu hàng này (ORD-05): chỉ khi tồn không đủ cho các đơn */
@@ -218,6 +246,22 @@ export function waitingOrders(docs: Doc[], pid: string, vid: string | null) {
 /* PUR-21: giá + CK lần trước điền sẵn: (1) đúng NCC + đơn vị; (2) cùng NCC, đơn vị khác (quy đổi hệ số);
    (3) lần mua gần nhất của NCC khác (giá TRÊN HOÁ ĐƠN + CK, ghi nguồn, không phải giá nhập thực đã trừ CK tổng); (4) chưa từng mua: giá nhập gần nhất.
    PUR-23: NCC có CK mặc định và chưa từng mua NCC này (3, 4) thì CK dòng = CK mặc định */
+/* NKG-1 ("duyệt cả 2 và code thẳng" 2026-12-17): hàng "NCC tính tiền theo kg" (cờ units[0].nkg) — dòng phiếu nhập gõ SL · kg · giá/kg,
+   thành tiền = kg × giá/kg (làm tròn đồng), đơn giá = thành tiền ÷ SL, CK dòng 0 (= máy chủ purchase._pline) */
+export const nkgOf = (pid: string) => !!byId(pid)?.units[0]?.nkg;
+export const kgFix = (l: Pick<PLine, 'qty' | 'kg' | 'pk'>): Partial<PLine> => { const tt = Math.round((l.kg ?? 0) * (l.pk ?? 0)); return l.qty > 0 && tt > 0 ? { price: Math.round(tt / l.qty), dT: 'đ', dV: 0, tt, pE: true } : {}; };
+/* lần nhập theo cân gần nhất của hàng / loại (cùng NCC trước): giá/kg, kg / 1 đơn vị gốc, ngày */
+export function lastKg(s: PurState, sid: string | null, pid: string, vid: string | null) {
+  let mine: { pk: number; kpb: number; d: string } | undefined, any: typeof mine;
+  for (const r of s.rc.filter((y) => y.st === 'Đã nhập').sort((a, b) => b.off - a.off))
+    for (const l of r.lines) {
+      if (l.pid !== pid || l.vid !== vid || !l.pk || !l.kg || !l.qty) continue;
+      const v = { pk: l.pk, kpb: l.kg / (l.qty * f(pid, l.unit, vid)), d: dm(r.off) };
+      if (sid && r.sid === sid) mine ??= v;
+      any ??= v;
+    }
+  return mine ?? any ?? null;
+}
 export function lastBuy(s: PurState, sid: string | null, pid: string, vid: string | null, unit: string) {
   const x = sid ? s.last[`${sid}|${pkey(pid, vid)}|${unit}`] : undefined, p = byId(pid);
   if (x) return { price: x.price, dT: x.dT, dV: x.dV, d: x.d };
@@ -252,10 +296,15 @@ export const newLine = (s: PurState, sid: string | null, pid: string, vid: strin
 export const netOf = (l: Pick<PLine, 'price' | 'dT' | 'dV'>) => (l.dT === '%' ? l.price * (1 - l.dV / 100) : Math.max(0, l.price - l.dV));
 /* gõ thẳng giá sau CK thì tính ngược CK dòng */
 export const discFromNet = (l: Pick<PLine, 'price' | 'dT'>, net: number) => (l.dT === '%' ? (l.price ? Math.round((1 - net / l.price) * 10000) / 100 : 0) : Math.max(0, l.price - net));
+/* TTN-1 (= máy chủ purchase.calc): thành tiền chốt chỉ nhận khi khớp đơn giá × SL trong phần làm tròn */
+export const ttOk = (l: PLine) => !!l.tt && l.qty > 0 && Math.abs(netOf(l) * l.qty - l.tt) <= l.qty / 2 + 1;
+/* TTN-1: gõ thành tiền dòng → có đơn giá NCC (≥ thành tiền ÷ SL) thì tính CK dòng (đ); chưa có / thấp hơn → đơn giá = thành tiền ÷ SL, CK 0. Hàng tặng không chia */
+export const fromTt = (l: PLine, tt: number): Partial<PLine> => { const per = tt / l.qty;
+  return l.price > 0 && per <= l.price ? { dT: 'đ', dV: l.price - per, tt, pE: true } : { price: per, dT: 'đ', dV: 0, tt, pE: true }; };
 /* MH-9C4 (= máy chủ purchase.calc): VAT tính trên giá trị dòng sau CK phiếu (chia CK phiếu theo giá trị), cộng vào giá nhập thực và phải trả */
-export function calc(e: Pick<Draft, 'lines' | 'dT' | 'dV' | 'fee' | 'feeTo' | 'feeBy' | 'vat'>) {
-  const rows = e.lines.map((l) => { const net = Math.round(netOf(l)), qb = l.qty * f(l.pid, l.unit, l.vid), bq = method(l.pid) === 'avg';
-    return { net, amt: Math.round(net * l.qty), qb, real: 0, realBase: 0, realUnit: 0, odU: 0, feeU: 0, vat: 0, vatU: 0, old: 0, neu: 0, chg: 0, bq, m: (l.cd || !bq ? 'fixed' : 'avg') as 'fixed' | 'avg' }; });
+export function calc(e: Pick<Draft, 'lines' | 'dT' | 'dV' | 'fee' | 'feeTo' | 'feeBy' | 'vat' | 'late'>) {
+  const rows = e.lines.map((l) => { const net = Math.round(netOf(l)), qb = (l.qty + (l.tg ?? 0)) * f(l.pid, l.unit, l.vid), bq = method(l.pid) === 'avg';
+    return { net, amt: ttOk(l) ? l.tt! : Math.round(net * l.qty), qb, real: 0, realBase: 0, realUnit: 0, odU: 0, feeU: 0, vat: 0, vatU: 0, old: 0, neu: 0, chg: 0, bq, m: (l.cd || !bq ? 'fixed' : 'avg') as 'fixed' | 'avg' }; });
   const goods = rows.reduce((a, r) => a + r.amt, 0), tq = rows.reduce((a, r) => a + r.qb, 0);
   const od = Math.round(e.dT === '%' ? (goods * e.dV) / 100 : Math.min(goods, e.dV));
   rows.forEach((r, i) => {
@@ -268,6 +317,21 @@ export function calc(e: Pick<Draft, 'lines' | 'dT' | 'dV' | 'fee' | 'feeTo' | 'f
     r.neu = !l.upd || !l.price ? r.old : r.m === 'fixed' ? r.realBase : (r.old * st + r.realBase * r.qb) / (st + r.qb || 1);
     r.chg = r.old ? r.neu / r.old - 1 : 0;
   });
+  /* NH-1 (= backend _grp / _use): dòng cùng món tính vốn chung; hàng tặng (0đ) cùng món chia vào vốn khi phiếu có dòng mua món đó */
+  const g = new Map<string, number[]>();
+  e.lines.forEach((l, i) => { const k = pkey(l.pid, l.vid); g.set(k, [...(g.get(k) ?? []), i]); });
+  for (const is of g.values()) {
+    const paid = is.filter((i) => e.lines[i].upd && e.lines[i].price);
+    if (!paid.length) { /* NCT-1 9a tặng đến sau (= máy chủ): vốn bình quân tồn hiện có chia lại cho cả phần tặng */
+      if (e.late && is.every((i) => rows[i].m === 'avg')) { const r1 = rows[is[0]], st = Math.max(0, stockOf(byId(e.lines[is[0]].pid), e.lines[is[0]].vid)), q = is.reduce((a, i) => a + rows[i].qb, 0);
+        for (const i of is) { rows[i].neu = (r1.old * st) / (st + q || 1); rows[i].chg = rows[i].old ? rows[i].neu / rows[i].old - 1 : 0; } }
+      continue;
+    }
+    const use = is.filter((i) => paid.includes(i) || !e.lines[i].price), r1 = rows[use[0]], p = byId(e.lines[use[0]].pid), st = Math.max(0, stockOf(p, e.lines[use[0]].vid));
+    const q = use.reduce((a, i) => a + rows[i].qb, 0), v = use.reduce((a, i) => a + rows[i].real, 0);
+    const neu = use.some((i) => rows[i].m === 'fixed') ? (q ? v / q : r1.old) : (r1.old * st + v) / (st + q || 1);
+    for (const i of use) { rows[i].neu = neu; rows[i].chg = rows[i].old ? neu / rows[i].old - 1 : 0; }
+  }
   const vat = Math.round(rows.reduce((a, r) => a + r.vat, 0));
   return { rows, goods, od, fee: e.fee, vat, payable: goods - od + (e.feeTo === 'ncc' ? e.fee : 0) + vat };
 }
@@ -286,7 +350,7 @@ export function applyEff(effs: Eff[], today = dm(0)) {
       if (e.toCd) p.costMode = inherit(p.cat || 'khac', 'cost').v === 'cd' ? '' : 'cd'; /* PUR-18 */
       p.costAt = today;
     }
-    if (e.last != null) { over.last[k] = e.last; p.lastAt = today; p.lastNcc = e.ncc ?? p.lastNcc; }
+    if (e.last != null) { over.last[k] = e.last; delete over.buy[k]; /* GN-1: bản giả chỉ có một giá */ p.lastAt = today; p.lastNcc = e.ncc ?? p.lastNcc; }
   }
 }
 
@@ -305,10 +369,10 @@ export function confirm(s: PurState, e: Draft, docs: Doc[], by = 'Lan') {
     if (l.upd && l.price > 0) {
       eff.cost = r.neu;
       if (l.cd && r.bq) { eff.toCd = true; cds.push(nameOf(l)); }
-      if (Math.abs(r.chg) > 0.05 && baseOf(p, l.vid)) { const ob = baseOf(p, l.vid); sug.push({ k: pkey(l.pid, l.vid), pid: l.pid, vid: l.vid, nm: nameOf(l), oc: r.old, nc: r.neu, ob, nb: r100((ob * r.neu) / r.old), st: 'sau', no: no! }); }
+      if (Math.abs(r.chg) > 0.05 && baseOf(p, l.vid) && !sug.some((g) => g.k === pkey(l.pid, l.vid))) { /* NH-1: món nhiều dòng → một gợi ý */ const ob = baseOf(p, l.vid); sug.push({ k: pkey(l.pid, l.vid), pid: l.pid, vid: l.vid, nm: nameOf(l), oc: r.old, nc: r.neu, ob, nb: r100((ob * r.neu) / r.old), st: 'sau', no: no!, at: offIso(0) }); }
     }
     /* L4: hàng chưa có giá lẻ → luôn vào bảng đặt giá (giá gợi ý = vốn mới + NEW_PCT%, làm tròn theo bảng; sửa được) */
-    if (l.price > 0 && !baseOf(p, l.vid) && !sug.some((g) => g.k === pkey(l.pid, l.vid))) sug.push({ k: pkey(l.pid, l.vid), pid: l.pid, vid: l.vid, nm: nameOf(l), oc: r.old, nc: r.neu || r.realBase, ob: 0, nb: rnd((r.neu || r.realBase) * (1 + NEW_PCT / 100), sugCfg()), st: 'sau', no: no! });
+    if (l.price > 0 && !baseOf(p, l.vid) && !sug.some((g) => g.k === pkey(l.pid, l.vid))) sug.push({ k: pkey(l.pid, l.vid), pid: l.pid, vid: l.vid, nm: nameOf(l), oc: r.old, nc: r.neu || r.realBase, ob: 0, nb: rnd((r.neu || r.realBase) * (1 + NEW_PCT / 100), sugCfg()), st: 'sau', no: no!, at: offIso(0) });
     if (l.price > 0) { eff.last = r.realBase; eff.ncc = sp.name; if (e.sid) last[`${e.sid}|${pkey(l.pid, l.vid)}|${l.unit}`] = { price: l.price, dT: l.dT, dV: l.dV, d: today }; }
     effs.push(eff);
   });
@@ -324,7 +388,7 @@ export function confirm(s: PurState, e: Draft, docs: Doc[], by = 'Lan') {
   const po = s.po.map((o) => {
     if (o.no !== e.from) return o;
     const lines = o.lines.map((pl) => ({ ...pl, rec: pl.rec + e.lines.filter((l) => l.pid === pl.pid && l.vid === pl.vid && l.unit === pl.unit).reduce((a, l) => a + l.qty, 0) }));
-    const done = lines.every((x) => x.rec >= x.qty);
+    const done = lines.every((x) => poLeft(x) <= 0);
     return { ...o, lines, st: done ? 'Hoàn tất' : e.short === 'open' ? 'Nhận một phần' : 'Hoàn tất (thiếu)', recs: [...(o.recs ?? []), no!] };
   });
   const st: PurState = {
@@ -345,6 +409,18 @@ export function submit(s: PurState, e: Draft, by = 'Hùng') {
 }
 /* PUR-14: gán NCC sau cho phiếu mua lẻ: chỉ đổi trường NCC, không đổi số liệu */
 export const assignSup = (s: PurState, no: string, sid: string): PurState => ({ ...s, rc: s.rc.map((r) => (r.no === no ? { ...r, sid, place: undefined } : r)) });
+/* MHG-1 A1: gợi ý giá theo vốn cũ → mới máy chủ trả khi nhập kho (máy có thể chưa tải hồ sơ vừa sửa ở máy khác).
+   Giữ dòng hàng chưa có giá lẻ (L4); dòng có giá lẻ: lệch > 5% theo số máy chủ mới gợi ý */
+export type SrvCost = { pid: string; vid: string | null; oc: number; nc: number };
+export function sugSrv(loc: Sug[], cs: SrvCost[], no: string): Sug[] {
+  const at = offIso(0), out = loc.filter((g) => !g.ob).map((g) => ({ ...g, no }));
+  for (const c of cs) {
+    const k = pkey(c.pid, c.vid), p = byId(c.pid), ob = p ? baseOf(p, c.vid) : 0;
+    if (out.some((g) => g.k === k) || !ob || !c.oc || Math.abs(c.nc / c.oc - 1) <= 0.05) continue;
+    out.push({ k, pid: c.pid, vid: c.vid, nm: nameOf(c), oc: c.oc, nc: c.nc, ob, nb: r100((ob * c.nc) / c.oc), st: 'sau', no, at });
+  }
+  return out;
+}
 /* MH-8 gợi ý giá bán (PUR-06): giá lẻ giữ biên lãi rồi làm tròn; giá nhóm theo nhóm đang khai (% mặc định của nhóm | giữ chênh lệch cũ); giá sàn đổi cùng tỉ lệ */
 export interface SugCfg { step: number; up: boolean; keep: boolean }
 export const NEW_PCT = 30; /* L4: % lãi gợi ý cho hàng chưa có giá bán (ponytail: cố định; đưa vào Cài đặt / theo nhóm khi cần) */
@@ -366,10 +442,19 @@ export function sugCalc(g: Sug, c: SugCfg) {
   return { nb, gs, bad: gs.some((x) => x.bad), pct: nb ? Math.round((1 - g.nc / nb) * 100) : 0 };
 }
 /* áp các dòng "Áp": giá lẻ (+ giá sàn), giá nhóm chỉ ghi khi khác giá tự suy ra theo giá lẻ mới. Trả về mã hàng đã đổi (để gửi máy chủ). ponytail: sửa thẳng danh mục ở máy rồi đồng bộ */
+/* giá lẻ riêng của đơn vị phụ (hộp, thùng…) sẽ đổi theo khi Áp (cùng tỷ lệ với giá lẻ, làm tròn như giá lẻ) */
+export function sugUnits(g: Sug, c = sugCfg()): { n: string; o: number; v: number }[] {
+  const p = byId(g.pid), ob = (g.vid ? p.variants!.price[g.vid] : p.base) || 0, nb = sugCalc(g, c).nb;
+  if (!ob || ob === nb) return [];
+  const us = g.vid ? Object.entries(p.variants!.ov?.[g.vid]?.ugp ?? {}).map(([n, m]) => [n, m['Lẻ']] as const) : p.units.slice(1).map((u) => [u.n, u.fixed] as const);
+  return us.filter(([, o]) => !!o).map(([n, o]) => ({ n, o: o!, v: rnd((o! * nb) / ob, c) }));
+}
 export function applySug(list: Sug[], c = sugCfg()) {
   const ids = new Set<string>();
   for (const g of list.filter((x) => x.st === 'ap')) {
-    const p = byId(g.pid), r = sugCalc(g, c);
+    const p = byId(g.pid), r = sugCalc(g, c), ob = (g.vid ? p.variants!.price[g.vid] : p.base) || 0;
+    /* lỗi 2026-12-03: Áp chỉ đổi đơn vị chính → đơn vị phụ có giá riêng (hộp, thùng…) giữ giá cũ. Giá riêng đơn vị phụ (lẻ + nhóm) đổi cùng tỷ lệ, làm tròn như giá lẻ */
+    scaleUnits(p, g.vid, ob, r.nb, (v) => rnd(v, c));
     if (g.vid) p.variants!.price[g.vid] = r.nb; else { p.floor = p.base ? r100((p.floor * r.nb) / p.base) : p.floor; p.base = r.nb; } /* L4: hàng chưa có giá: giữ giá sàn */
     for (const x of r.gs) {
       if (x.na || x.ro || x.v == null || x.v === gpOf(p, g.vid, x.n)) continue;
@@ -455,10 +540,12 @@ export function docPN(s: PurState, no: string, old?: number /* B7: nợ cũ trư
   return {
     type: 'Phiếu nhập', title: 'PHIẾU NHẬP HÀNG', no: r.no, date: D(r.off), def: 'A5', opts: ['sub', 'al', 'notes', 'sign', 'store'],
     parties: [['Nhà cung cấp', sp ? `${sp.name} · ${sp.phone}` : supName(s, r)], ['Số HĐ NCC', (r.inv || '—') + (r.invD ? ' · ' + dmy(r.invD) : '')], ['Người nhập', r.by], ...(r.from ? [['Theo đơn mua', r.from] as [string, string]] : [])],
-    cols: [{ k: 'name', t: 'Hàng', main: true }, { k: 'q', t: 'SL' }, { k: 'price', t: 'Đơn giá', m: true }, { k: 'ck', t: 'CK', r: true }, { k: 'net', t: 'Giá sau CK', m: true }, { k: 'amt', t: 'Thành tiền', m: true, tot: true }],
-    lines: rows(r.lines),
+    cols: [{ k: 'name', t: 'Hàng', main: true }, { k: 'q', t: 'SL' }, ...(r.lines.some((l) => l.tg) ? [{ k: 'tg', t: 'Tặng' }] : []), { k: 'price', t: 'Đơn giá', m: true }, { k: 'ck', t: 'CK', r: true }, { k: 'net', t: 'Giá sau CK', m: true }, { k: 'amt', t: 'Thành tiền', m: true, tot: true }],
+    lines: rows(r.lines).map((x, i) => { const l = r.lines[i], kg = l.kg && l.pk ? `Cân ${String(l.kg).replace('.', ',')} kg × ${fmt(l.pk)}đ/kg` : ''; /* NKG-1: đối chiếu HĐ NCC tính theo kg */
+      return { ...x, tg: l.tg ? `${l.tg} ${l.unit}` : '', ...(l.tg ? { l80: x.l80 + ` + tặng ${l.tg}` } : {}), ...(kg ? { sub: x.sub ? x.sub + ' · ' + kg : kg } : {}) }; }),
     totals: [['Tiền hàng (sau CK dòng)', r.goods], ['CK tổng đơn', r.od ? -r.od : 0], ...(r.feeTo === 'ncc' && r.fee ? [['Phí vận chuyển (NCC)', r.fee] as [string, number]] : []), [sp ? 'PHẢI TRẢ NCC' : 'PHẢI TRẢ (mua lẻ)', r.payable, 'big'], ['Đã trả', r.paid], ['Còn nợ', r.payable - r.paid],
-      ...(sp ? [[`Nợ cũ (trước ${dmy(r.invD ?? offIso(r.off))})`, o], ['Phát sinh', r.payable], ['NỢ SAU HĐ', o + r.payable, 'big']] as NonNullable<PrintDoc['totals']> : [])],
+      ...(sp ? [[`Nợ cũ (trước ${dmy(r.invD ?? offIso(r.off))})`, o], ['Phát sinh', r.payable], ['NỢ SAU HĐ', o + r.payable, 'big']] as NonNullable<PrintDoc['totals']> : []),
+      ...kgRow(shop.kgShow, 'pn', r.lines.map((l) => ({ pid: l.pid, vid: l.vid || null, unit: l.unit, qty: l.qty })))], /* CN-1: đối chiếu cước xe */
     notes: r.note || (r.fee && r.feeTo !== 'ncc' ? `Phí vận chuyển ${fmt(r.fee)}đ trả xe ngoài, đã phân bổ vào giá vốn.` : ''), signs: ['Người giao hàng', 'Người nhận hàng'],
   };
 }
@@ -468,19 +555,37 @@ export function docDM(s: PurState, no: string): PrintDoc {
     type: 'Đơn mua NCC', title: 'ĐƠN MUA HÀNG', no: o.no, date: D(o.off), def: 'A5', opts: ['sub', 'al', 'notes', 'sign', 'store'],
     parties: [['Gửi', `${sp.name} · ${sp.phone}`], ['Ngày cần hàng', dm(o.expOff)]],
     cols: [{ k: 'name', t: 'Hàng', main: true }, { k: 'q', t: 'SL' }, { k: 'price', t: 'Đơn giá dự kiến', m: true }, { k: 'amt', t: 'Thành tiền', m: true, tot: true }],
-    lines: o.lines.map((l) => ({ name: nameOf(l), al: l.vid ? alTxt(byId(l.pid), l.vid) : '', sub: byId(l.pid).spec, q: `${l.qty} ${l.unit}`, price: l.price, amt: l.qty * l.price, l80: `${l.qty} ${l.unit} × ${fmt(l.price)}` })),
-    totals: [['TỔNG DỰ KIẾN', o.lines.reduce((a, l) => a + l.qty * l.price, 0), 'big']], notes: 'Vui lòng xác nhận số lượng và ngày giao qua Zalo/điện thoại.', signs: ['Người lập đơn'],
+    lines: o.lines.map((l) => ({ name: nameOf(l), al: l.vid ? alTxt(byId(l.pid), l.vid) : '', sub: byId(l.pid).spec, q: `${l.qty} ${l.unit}${l.tg ? ` + tặng ${l.tg}` : ''}`, price: l.price, amt: l.qty * l.price, l80: `${l.qty} ${l.unit} × ${fmt(l.price)}` })),
+    totals: [['TỔNG DỰ KIẾN', o.lines.reduce((a, l) => a + l.qty * l.price, 0), 'big'], ...kgRow(shop.kgShow, 'pn', o.lines.map((l) => ({ pid: l.pid, vid: l.vid || null, unit: l.unit, qty: l.qty })))], notes: 'Vui lòng xác nhận số lượng và ngày giao qua Zalo/điện thoại.', signs: ['Người lập đơn'],
   };
 }
 export function docTN(s: PurState, no: string): PrintDoc {
   const t = s.tn.find((x) => x.no === no)!;
   return {
-    type: 'Phiếu trả NCC', title: 'PHIẾU TRẢ HÀNG NHÀ CUNG CẤP', no: t.no, date: D(t.off), def: 'A5', opts: ['sub', 'notes', 'sign', 'store'],
+    type: 'Phiếu trả NCC', title: ({ tra: 'PHIẾU TRẢ HÀNG NHÀ CUNG CẤP', doi: 'PHIẾU GỬI NCC ĐỔI HÀNG', sua: 'PHIẾU GỬI NCC SỬA HÀNG' } as const)[tnKind(t)], no: t.no, date: D(t.off), def: 'A5', opts: ['sub', 'notes', 'sign', 'store'],
     parties: [['Nhà cung cấp', supName(s, t)], ['Theo phiếu nhập', t.from || '—'], ['Lý do', t.why]],
     cols: [{ k: 'name', t: 'Hàng', main: true }, { k: 'q', t: 'SL' }, { k: 'price', t: 'Giá nhập thực', m: true }, { k: 'amt', t: 'Thành tiền', m: true, tot: true }],
     lines: (t.lines.length ? t.lines : (t.items ?? []).map((x) => ({ ...x, price: 0 }))).map((l) => ({ name: nameOf(l), q: `${l.qty} ${l.unit}`, price: l.price, amt: l.qty * l.price, l80: `${l.qty} ${l.unit}${l.price ? ' × ' + fmt(l.price) : ''}` })),
-    totals: [['GIÁ TRỊ TRẢ', t.val ?? 0, 'big'], [tnSt(t) !== 'xong' ? 'Chờ NCC xác nhận' : t.how === 'debt' ? 'Trừ vào nợ NCC' : t.how === 'none' ? 'Đổi hàng / không tính tiền' : 'NCC hoàn tiền', t.val ?? 0]], signs: ['Bên NCC', 'Cửa hàng'],
+    totals: [tnKind(t) === 'tra' ? ['GIÁ TRỊ TRẢ', t.val ?? 0, 'big'] : ['GIÁ TRỊ HÀNG GỬI', t.lines.reduce((a, l) => a + l.qty * l.price, 0), 'big'], [tnSt(t) !== 'xong' ? (tnKind(t) === 'tra' ? 'Chờ NCC xác nhận' : 'Chờ NCC ' + (tnKind(t) === 'doi' ? 'đổi' : 'sửa') + ' · nhận về không tính tiền') : t.how === 'debt' ? 'Trừ vào nợ NCC' : t.how === 'none' ? 'Đổi hàng / không tính tiền' : 'NCC hoàn tiền', t.val ?? 0]], signs: ['Bên NCC', 'Cửa hàng'],
   };
+}
+/* NCT-1 7a phiếu thu NCC trả tiền (NCC nợ cửa hàng) */
+export function docPT(s: PurState, x: { no: string; sid: string; amt: number; m: string; d: number; note: string; left: number; by: string }): PrintDoc {
+  const sp = sup(s, x.sid)!;
+  return { type: 'Phiếu thu', title: 'PHIẾU THU', no: x.no, date: D(x.d), def: 'A5', opts: ['notes', 'sign', 'store'],
+    parties: [['Người nộp', `${sp.name} · ${sp.phone}`], ['Nội dung', 'Thu NCC trả tiền (NCC nợ cửa hàng)' + (x.note ? ' · ' + x.note : '')], ['Hình thức', x.m], ['Người lập', x.by]],
+    totals: [['SỐ TIỀN', x.amt, 'big'], ['NCC còn nợ cửa hàng', x.left]], signs: ['Người lập', 'Người nộp'] };
+}
+/* NCT-1 8a phiếu NCC giảm giá HĐ: phần giảm chia theo tiền từng dòng (vốn chỉ in cho Chủ / Người nhà — chỉ họ lập được phiếu này) */
+export type GhRes = { no: string; pn: string; amt: number; hd: number; debt: number; ls: { i: number; s: number; o?: number; n?: number; x?: string }[] };
+export function docGH(s: PurState, r: GhRes, why: string): PrintDoc {
+  const pn = s.rc.find((x) => x.no === r.pn)!, sp = sup(s, pn.sid);
+  return { type: 'Phiếu giảm giá HĐ', title: 'PHIẾU NCC GIẢM GIÁ HOÁ ĐƠN', no: r.no, date: D(0), def: 'A5', opts: ['notes', 'sign', 'store'],
+    parties: [['Nhà cung cấp', sp ? `${sp.name} · ${sp.phone}` : supName(s, pn)], ['Phiếu nhập', pn.no + (pn.inv ? ` · HĐ ${pn.inv}` : '')], ['Lý do', why]],
+    cols: [{ k: 'name', t: 'Hàng', main: true }, { k: 'amt', t: 'Phần giảm', m: true, tot: true }, { k: 'q', t: 'Vốn / đv cũ → mới' }],
+    lines: r.ls.map((x) => { const l = pn.lines[x.i]; return { name: l ? nameOf(l) : '—', amt: x.s, q: x.o != null && x.n != null ? `${fmt(x.o)} → ${fmt(x.n)}${x.x ? ' · ' + x.x : ''}` : x.x ?? '', l80: fmt(x.s) + (x.x ? ' · ' + x.x : '') }; }),
+    totals: [['TỔNG GIẢM', r.amt, 'big'], ['Trừ vào nợ HĐ', r.hd], ...(r.amt > r.hd ? [['Trừ nợ khác / NCC nợ cửa hàng', r.amt - r.hd] as [string, number]] : []), [r.debt < 0 ? 'NCC NỢ CỬA HÀNG' : 'CÒN NỢ NCC', Math.abs(r.debt), 'big']],
+    notes: 'Không phát sinh thu / chi tiền. Phần giảm tính vào giá vốn hàng còn tồn.', signs: ['Người lập', 'Chủ cửa hàng'] };
 }
 export function docPC(s: PurState, no: string): PrintDoc {
   const v = [...s.pc, ...s.pt].find((x) => x.no === no)!, sp = sup(s, v.sid), thu = no.startsWith('PT');
@@ -492,7 +597,7 @@ export function docPC(s: PurState, no: string): PrintDoc {
   };
 }
 /* B7: đối chiếu công nợ theo kỳ, theo ngày chứng từ (sổ từ máy chủ hoặc sổ giả) */
-const KN: Record<string, string> = { dau: 'Nợ đầu kỳ', dc: 'Điều chỉnh', pn: 'Phiếu nhập', tt: 'Đã trả', tn: 'Trả hàng' };
+const KN: Record<string, string> = { dau: 'Nợ đầu kỳ', dc: 'Điều chỉnh', pn: 'Phiếu nhập', tt: 'Đã trả', tn: 'Trả hàng', thu: 'NCC trả tiền', gh: 'NCC giảm giá HĐ', dn: 'Điều chỉnh phiếu nhập' };
 export const ledName = (x: LedRow) => (x.k === 'dau' ? KN.dau : KN[x.k] + ' · ' + x.ref);
 export function docRecon(s: PurState, sid: string, led: Led = ledgerMock(s, sid)): PrintDoc {
   const sp = sup(s, sid)!;
@@ -530,7 +635,7 @@ export function offers(s: PurState, x: { pid: string; vid: string | null }): Off
 export const needSug = (s: PurState, x: Need) => { const inc = incoming(s, x.pid, x.vid); return Math.ceil(Math.max(0, x.qty - (inc?.q ?? 0)) / f(x.pid, buOf(byId(x.pid), x.vid), x.vid)); };
 /* NCC chọn: chọn tay → rẻ nhất có giá → không có; giá dự kiến theo NCC đó (gõ tay thì theo ô) */
 export function needPick(s: PurState, x: Need) {
-  const of = offers(s, x), sid = x.sid ?? (of[0]?.cmp != null ? of[0].sid : ''), o = of.find((y) => y.sid === sid);
+  const of = offers(s, x), o0 = of.find((y) => y.cmp != null && y.sid !== x.osid) /* MH-12: NCC cũ giao thiếu không gợi ý trước */, sid = x.sid ?? o0?.sid ?? '', o = of.find((y) => y.sid === sid);
   const src = x.price != null ? { price: x.price, dT: '%' as Dt, dV: 0 } : o?.ok ? { price: o.q!.price, dT: '%' as Dt, dV: 0 } : o?.last ? { price: o.last.price, dT: o.last.dT, dV: o.last.dV } : { price: 0, dT: '%' as Dt, dV: 0 };
   return { sid, of, src, net: netOf(src), buy: x.buy ?? needSug(s, x) };
 }
@@ -541,7 +646,7 @@ export function orderNeeds(s: PurState, xs: Need[]) {
   let st = s; const nos: string[] = [];
   for (const [sid, ls] of g) {
     const x = nextNo(st, 'DM');
-    st = { ...st, n: x.n, po: [{ no: x.no, sid, off: 0, expOff: 3, st: 'Đã gửi', lines: ls.map((n) => { const k = needPick(s, n); return { pid: n.pid, vid: n.vid, unit: buOf(byId(n.pid), n.vid), qty: k.buy, rec: 0, price: Math.round(k.net) }; }) }, ...st.po] };
+    st = { ...st, n: x.n, po: [{ no: x.no, sid, off: 0, expOff: 3, st: 'Đã gửi', lines: ls.map((n) => { const k = needPick(s, n); return { pid: n.pid, vid: n.vid, unit: buOf(byId(n.pid), n.vid), qty: k.buy, rec: 0, price: Math.round(k.net), ...(n.tg ? { tg: n.tg } : {}) }; }) }, ...st.po] };
     nos.push(`${x.no} (${sup(s, sid)!.name})`);
   }
   const done = new Set([...g.values()].flat());
@@ -572,15 +677,28 @@ export const BIG = 200000;
 /* tồn sau duyệt = đếm được + biến động từ lúc đếm đến bây giờ (bán / nhập / điều chỉnh), không ghi đè bằng số đếm */
 export function tCalc(c: Count) {
   const p = byId(c.pid), cur = stockOf(p, c.vid), d = c.cnt - c.sys, mv = cur - c.sys, val = Math.round(d * costOf(p, c.vid));
-  return { cur, d, mv, neu: c.cnt + mv, val, big: Math.abs(val) >= BIG };
+  /* bán sau lúc đếm nhiều hơn số đếm (hàng rời kệ trước lúc đếm, bill ghi sau) → tồn sau duyệt không âm; neg = có chặn (= máy chủ count_act) */
+  return { cur, d, mv, neu: Math.max(0, c.cnt + mv), neg: c.cnt + mv < 0, val, big: Math.abs(val) >= BIG };
 }
 /* duyệt: một phiếu điều chỉnh gộp (người đếm + người duyệt); lần báo cũ hơn cùng món ghi "thay" */
 export function approveCounts(s: PurState, idx: number[], by: string) {
   const cs = idx.map((i) => s.counts[i]);
   const who = [...new Set(cs.map((c) => c.by))].join(', '), nos = [...new Set(cs.map((c) => c.no))].join(', ');
-  const adj = adjStock(cs.map((c) => ({ pid: c.pid, vid: c.vid, v: tCalc(c).neu })), 'Kiểm kho · ' + nos, `${who} (duyệt: ${by})`);
+  const neu = cs.map((c) => tCalc(c).neu), adj = adjStock(cs.map((c, j) => ({ pid: c.pid, vid: c.vid, v: neu[j] })), 'Kiểm kho · ' + nos, `${who} (duyệt: ${by})`);
   const counts = s.counts.map((c, i) => (idx.includes(i) ? { ...c, st: 'duyet' as const, adj } : c.st === 'cho' && cs.some((y) => y.pid === c.pid && y.vid === c.vid) ? { ...c, st: 'thay' as const } : c));
-  return { st: { ...s, counts }, adj };
+  const at = new Date().toISOString(), need = s.need.map((x) => { const j = cs.findIndex((y) => y.pid === x.pid && (y.vid ?? null) === (x.vid ?? null)); return j >= 0 ? { ...x, typed: { v: neu[j], at, by: cs[j].by } } : x; }); /* đã duyệt tồn → ô Tồn ở Cần mua khoá */
+  return { st: { ...s, counts, need }, adj };
+}
+/* người dùng 2026-12-08: món Cần mua đã có phiếu nhập (đã nhập / chờ nhập giá) sau lúc thêm dòng — nhập thẳng không qua Cần mua dễ mua thêm nhầm.
+   Dòng chưa có mốc (cũ): phiếu 14 ngày gần đây. rc mới nhất trước → phiếu gần nhất; q = tổng SL các dòng của món trên phiếu đó */
+export function gotAfter(s: PurState, x: Need) {
+  const t = x.at ? Date.parse(x.at) : NaN, same = (l: PLine) => l.pid === x.pid && (l.vid ?? null) === (x.vid ?? null);
+  /* rã lẻ khi nhập (HH-5a): dòng là bộ, món thành phần trong cb.items cũng đã nhập */
+  const kid = (l: PLine) => !!l.ra && !!byId(l.pid)?.cb?.items.some((k) => k.pid === x.pid && (k.vid || null) === (x.vid ?? null));
+  const r = s.rc.find((r) => (Number.isNaN(t) || !r.at ? r.off >= -14 : Date.parse(r.at) > t) && r.lines.some((l) => same(l) || kid(l)));
+  if (!r) return null;
+  const ls = r.lines.filter(same), l = ls[0] ?? r.lines.find(kid)!;
+  return { r, q: ls.length ? ls.reduce((a, y) => a + y.qty, 0) : l.qty, unit: l.unit, ra: ls.length ? undefined : nameOf(l) };
 }
 /* bỏ qua (giữ tồn máy) / yêu cầu đếm lại (về đầu phiếu báo kho của nhân viên) */
 export function markCounts(s: PurState, idx: number[], st: 'bo' | 'lai', why: string, by: string) {
@@ -588,3 +706,20 @@ export function markCounts(s: PurState, idx: number[], st: 'bo' | 'lai', why: st
   const counts = s.counts.map((c, i) => (idx.includes(i) || (c.st === 'cho' && cs.some((y) => y.pid === c.pid && y.vid === c.vid)) ? { ...c, st, why } : c));
   return { ...s, counts, recount: st === 'lai' ? [...s.recount, ...cs.map((c) => ({ pid: c.pid, vid: c.vid, note: why, by, from: c.no }))] : s.recount };
 }
+
+/* CM-1 gợi ý SL dự tính (đơn vị nhỏ nhất) = bán 30 ngày − tồn − đang về (≥ 0); có tồn tối thiểu → lấy số lớn hơn với (tối thiểu − tồn); làm tròn lên theo
+   đơn vị mua (f). null = không đủ dữ liệu (chưa bán, không có tối thiểu) */
+export function cmSug(x: { sold30: number | null; stock: number; inc: number; min: number; f: number }) {
+  const a = x.sold30 != null && x.sold30 > 0 ? x.sold30 - Math.max(0, x.stock) - x.inc : null, b = x.min > 0 ? x.min - Math.max(0, x.stock) - x.inc : null;
+  if (a == null && b == null) return null;
+  const q = Math.max(0, a ?? 0, b ?? 0), f = x.f > 0 ? x.f : 1;
+  return Math.ceil(q / f - 1e-9) * f || 0; /* -0 → 0 */
+}
+
+/* NG-1: mã lô in trên tem = L + số phiếu nhập (≥ 4 số) + ngày nhập yymmdd (= máy chủ purchase/src.py lot_of) */
+/* TEM-2 ("đồng ý" 2026-11-28): In tem từ phiếu nhập — SL tem theo đơn vị đã nhập (pid:loại*SL@đơn vị), mã lô của phiếu; in lại phiếu cũ: d = ngày nhập */
+export const temOf = (no: string, lines: { pid: string; vid: string | null; qty: number; unit: string; free?: boolean }[], d?: Date) => {
+  const rows = lines.filter((l) => l.pid && l.qty > 0 && !l.free).map((l) => ({ pid: l.pid, k: l.vid, n: l.qty, u: l.unit }));
+  return rows.length ? { rows, lot: lotCode(no, d), from: no } : null; /* mở hộp In tem ngay tại chỗ (người dùng 2026-11-28: không chuyển sang Hàng hoá) */
+};
+export const lotCode = (no: string, d = new Date()) => `L${String(+no.replace(/\D/g, '') || 0).padStart(4, '0')}·${String(d.getFullYear()).slice(2)}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;

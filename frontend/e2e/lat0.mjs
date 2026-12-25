@@ -13,7 +13,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
   const pg = await br.newPage({ viewport: { width: W, height: H } }), errs = [];
   pg.on('pageerror', (e) => errs.push(e.message));
   const kb = pg.keyboard, w = (t = 250) => pg.waitForTimeout(t), ev = (f, a) => pg.evaluate(f, a);
-  const toast = async () => (await pg.locator('[role=status]').allTextContents()).join(' ');
+  const toast = async () => (await pg.locator('[role=status], [data-testid=toast-err]').allTextContents()).join(' ');
   const noH = () => ev(() => document.documentElement.scrollWidth <= innerWidth + 1 && [...document.querySelectorAll('[data-modal]')].every((m) => m.getBoundingClientRect().right <= innerWidth + 1));
   const act = () => ev(() => document.activeElement?.id || document.activeElement?.dataset.col || '');
   await pg.goto(URL); await ev(() => localStorage.clear()); await pg.goto(URL + '#/hang-hoa'); await w(600);

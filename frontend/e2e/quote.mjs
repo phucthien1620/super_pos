@@ -13,7 +13,7 @@ for (const [W, H] of [[1440, 900]]) {
   const pg = await br.newPage({ viewport: { width: W, height: H } });
   const errs = []; pg.on('pageerror', (e) => errs.push(e.message));
   const kb = pg.keyboard, w = (t = 150) => pg.waitForTimeout(t), modal = () => pg.locator('[data-modal]').last();
-  const toast = () => pg.locator('[role=status]').innerText();
+  const toast = () => pg.locator('[role=status], [data-testid=toast-err]').innerText();
   await pg.goto(URL + '?fresh'); await pg.waitForSelector('[data-pid]');
 
   /* D2: hộp phiếu Alt+Q ngay trên POS — gia hạn tại chỗ, không chuyển trang */
@@ -43,16 +43,16 @@ for (const [W, H] of [[1440, 900]]) {
   const nb = await pg.locator('button[aria-label^="Xoá bill"]').count();
   await pg.click('#b-conv'); await w(300);
   ok(await pg.locator('#qe-k-order').getAttribute('aria-checked') === 'true', 'hộp mở sẵn chế độ Đơn đặt');
-  await pg.click('#qe-b1-now'); await pg.click('#qe-s-none'); await w();
+  await pg.click('#qe-take-yes'); await pg.click('#qe-s-none'); await w();
   await pg.locator('#e-note').focus(); await kb.press('Control+Enter'); await w(400);
-  ok(!(await pg.locator('[data-modal]').count()) && /DH-0004 · đợt 1/.test(await pg.getByTestId('bill-src').innerText()), 'Ctrl+Enter lưu DH-0004, đợt 1 "lấy ngay" → bill đợt 1 nạp sẵn');
+  ok(!(await pg.locator('[data-modal]').count()) && /DH-0004 · lần 1/.test(await pg.getByTestId('bill-src').innerText()), 'Ctrl+Enter lưu DH-0004, đợt 1 "lấy ngay" → bill đợt 1 nạp sẵn');
   ok(await pg.locator('button[aria-label^="Xoá bill"]').count() === nb, 'lỗi 2026-10-31: giỏ vừa lưu thành đơn được dọn, không nạp lại cạnh bill đợt 1');
   await pg.locator('button[aria-label^="Xoá bill"]').last().click(); await w(); if (await yes.count()) await yes.click(); await w();
 
   /* C4: In = đã gửi khách; gửi báo giá hết hạn → nhắc gia hạn trước */
   await pg.evaluate(() => { location.hash = '#/bao-gia'; }); await pg.waitForSelector('[aria-label="Danh sách phiếu"]');
   await pg.locator('[aria-label="Danh sách phiếu"] > button', { hasText: 'BG-0003' }).click(); await w();
-  await pg.click('#q-print'); await w();
+  await pg.getByTestId('q-more').click(); await pg.click('#q-print'); await w();
   ok(await pg.getByTestId('call').isVisible(), 'hộp In có Hẹn gọi lại (C4)');
   await modal().getByRole('button', { name: /^IN / }).click(); await w(300);
   ok(/Đã gửi khách · In/.test(await pg.getByTestId('q-fu').innerText()) && /Đã gửi lệnh in BG-0003/.test(await toast()), 'C4 In = đã gửi khách, ghi Theo dõi');

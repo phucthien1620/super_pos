@@ -1,0 +1,26 @@
+# WIN-1 · Caddy trên Windows (spos_win.py đặt các biến). Giống deploy/Caddyfile, khác: backend ở 127.0.0.1, giao diện ở thư mục app/web.
+# SITE_ADDRESS: "IP, localhost" · tls internal = chứng chỉ nội bộ (chứng chỉ gốc trong <dữ liệu>/caddy/caddy/pki/authorities/local/root.crt)
+{
+	default_sni {$DEFAULT_SNI:localhost}
+	http_port {$HTTP_PORT:80}
+	https_port {$HTTPS_PORT:443}
+	auto_https disable_redirects
+}
+
+{$SITE_ADDRESS:localhost} {
+	tls internal
+	encode gzip
+	handle /api/* {
+		reverse_proxy {$SPOS_API:127.0.0.1:8000}
+	}
+	handle {
+		root * "{$SPOS_WEB}"
+		try_files {path} /index.html
+		file_server
+	}
+}
+
+# http://… → https:// đúng cổng (tự chuyển của Caddy bỏ mất cổng khi HTTPS_PORT khác 443). Đợt 2: thêm trang /chung-chi ở đây.
+http:// {
+	redir https://{host}{$HTTPS_SUFFIX}{uri} 308
+}

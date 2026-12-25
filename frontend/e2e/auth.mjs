@@ -34,7 +34,7 @@ await pg.screenshot({ path: join(shots, 'real-pos.png') });
 await pg.reload();
 await pg.waitForSelector('[data-pid]');
 ok(!(await pg.locator('[data-testid=login]').count()), 'tải lại trang: vẫn đăng nhập (refresh cookie HttpOnly)');
-await pg.click('[data-pid=keo]'); await w();
+await pg.click('[data-pid=keo]', { position: { x: 24, y: 16 } }); await w(); /* giữa ô là ô chọn đơn vị (lon ▾): bấm vào tên */
 ok(await lines() === 1, 'thêm keo vào giỏ');
 await pg.click('[aria-label="Mở menu chức năng"]'); await w(250);
 ok(await pg.locator('#d-lock').isVisible() && !(await pg.locator('#d-users').count()) && !(await pg.locator('aside[aria-label="Menu chức năng"] select').count()), 'menu: Khoá máy / Đổi người; nhân viên không có Người dùng; không còn ô đổi vai trò giả');

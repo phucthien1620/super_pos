@@ -39,7 +39,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     await kb.press('Enter'); await w(600);
     if (ph && await pg.getByLabel('Xem giỏ').count() && await pg.getByLabel('Xem giỏ').isVisible()) { await pg.getByLabel('Xem giỏ').click(); await w(); }
     const ln = pg.locator('[data-testid=line]').filter({ hasText: NA });
-    ok(!(await pop().count()) && await ln.count() === 1 && await ln.getByTestId('ln-tot').innerText() === '1.080.000' && !/lít/.test(await ln.innerText()), `${W}: Enter → dòng 1 thùng 1.080.000, không đong`);
+    ok(!(await pop().count()) && await ln.count() === 1 && await ln.getByTestId('ln-tot').inputValue() === '1.080.000' && !/lít/.test(await ln.innerText()), `${W}: Enter → dòng 1 thùng 1.080.000, không đong`);
     if (ph && await pg.getByRole('button', { name: 'Thu giỏ' }).count()) { await pg.getByRole('button', { name: 'Thu giỏ' }).click(); await w(); }
     await kb.press('F9'); await pg.waitForSelector('#py-ok'); await w();
     await pg.locator('#py-ok').click(); await pg.waitForSelector('[data-testid=rcp-saved]'); await w(600);

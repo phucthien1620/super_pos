@@ -5,6 +5,7 @@ import { chromium } from 'playwright';
 import { asUser, BASE } from './seed.mjs';
 
 let fail = 0;
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
 const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fail++; };
 const { call } = await asUser('Chủ');
 const T = Date.now() % 100000, iso = (n) => new Date(Date.now() + n * 864e5).toLocaleDateString('sv');
@@ -49,8 +50,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     await login('Chủ');
     /* C5 · Mẫu in › Dịch vụ: quy định giữ hàng + hỏi hãng */
     await pg.evaluate(() => { location.hash = '#/mau-in'; }); await w(1000);
-    if (W < 768) await pg.locator('[data-t=svc]').scrollIntoViewIfNeeded();
-    await pg.click('[data-t=svc]'); await w(300);
+    await pg.evaluate(() => { location.hash = '#/cai-dat?m=hold'; }); await w(1000); /* HT-2: điện thoại không có menu trên trang con → mở thẳng */
     for (const [id, v] of [['#sp-r0', '20'], ['#sp-r1', '60'], ['#sp-r2', '10'], ['#sp-ask', '5']]) { await pg.fill(id, v); await kb.press('Tab'); }
     ok(/Quá 20 ngày.*Quá 60 ngày.*10 ngày/.test(await txt('[data-testid=sp-rule-prev]')), `${W}: xem trước câu quy định giữ hàng theo số mới`);
     await kb.press('Control+s'); await w(900);
@@ -66,10 +66,10 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     /* C1 · gửi thợ ngoài (ngày gửi lùi 8 ngày → quá 5 ngày: Hỏi hãng) → nhận về */
     await open();
     await it(0, '[data-go=kiem]').click(); await w(800);
+    await pg.setInputFiles(`[data-it="${C(0)}"] [data-testid=it-ph-0-file]`, [{ name: 'a.png', mimeType: 'image/png', buffer: PNG }]).catch(() => {}); await w(1500); /* SN-1: gửi ngay cần ảnh */
     await it(0, '[data-go=gui]').click(); await w(500);
-    await pg.selectOption('#g-to', xid); await pg.click('[data-c6=gui]'); /* DV-10C6: thử đường gửi ngay */ await pg.fill('#g-d', iso(-8));
-    await pg.locator('[data-how=tay][aria-checked=true]').focus(); await kb.press('ArrowRight'); await w(150);
-    await pg.fill('#g-xe', 'Xe Phương Trang'); await pg.fill('#g-note', 'gấp');
+    await pg.click('[data-gk=tho]'); await pg.selectOption('#g-to', xid); await pg.fill('#g-d', iso(-8)); /* SN-1: Gửi ngay mặc định, kèm phần gửi đi */
+    await pg.fill('#c6-nx', 'Xe Phương Trang'); await pg.fill('#c6-nxp', '0909 123 456'); await pg.fill('#g-note', 'gấp');
     ok(await noX('[data-testid=sc-det]') && await oneLine('[data-testid=g-form] [role=radio], #g-ok'), `${W}: hộp Gửi đi không tràn, nút / cách gửi không ngắt dòng`);
     await shot('gui');
     jobs.length = 0; await pg.focus('#g-note'); await kb.press('Control+Enter'); await w(2200);
@@ -83,6 +83,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     ok(/Không phải món/.test(await txt('[data-testid=v-msg]')), `${W}: nhận về: quét nhầm tem → báo`);
     await pg.fill('#v-q', C(0)); await kb.press('Enter'); await w(200);
     await pg.locator('[data-kq=sua][aria-checked=true]').focus(); await kb.press('ArrowRight'); await w(150);
+    await pg.click('[data-ck=co]'); await w(150); /* SN-1: chọn Có tính tiền */
     await pg.fill('#v-cost', '150000'); await kb.press('Tab'); await shot('ve');
     await pg.focus('#v-cost'); await kb.press('Control+Enter'); await w(1800);
     x = await item(0);

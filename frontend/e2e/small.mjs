@@ -74,11 +74,11 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
   if (phone) { await pg.getByLabel('Xem giỏ').click(); await w(); }
   const ln = pg.locator('[data-testid=line]').first();
   await ln.getByRole('button', { name: 'Tăng' }).click(); await w();
-  ok(await ln.locator('[aria-label="Số lượng"]').inputValue() === '2' && await ln.locator('[data-testid=ln-tot]').innerText() === '18.000', '＋ trên dòng xị → cắt liền 2 xị = 18.000 (chặn bằng ½ lít)');
+  ok(await ln.locator('[aria-label="Số lượng"]').inputValue() === '2' && await ln.locator('[data-testid=ln-tot]').inputValue() === '18.000', '＋ trên dòng xị → cắt liền 2 xị = 18.000 (chặn bằng ½ lít)');
   await ln.locator('[aria-label="Số lượng"]').fill('1'); await ln.locator('[aria-label="Số lượng"]').press('Enter'); await w();
-  ok(await ln.locator('[data-testid=ln-tot]').innerText() === '10.000', 'gõ 1 vào ô SL dòng xị → 1 xị = 10.000');
+  ok(await ln.locator('[data-testid=ln-tot]').inputValue() === '10.000', 'gõ 1 vào ô SL dòng xị → 1 xị = 10.000');
   await ln.locator('[aria-label="Đơn giá"]').fill('8500'); await ln.locator('[aria-label="Đơn giá"]').press('Enter'); await w();
-  ok(await ln.locator('[data-testid=ln-tot]').innerText() === '8.500', 'sửa giá 8.500 đ/xị → dòng 8.500');
+  ok(await ln.locator('[data-testid=ln-tot]').inputValue() === '8.500', 'sửa giá 8.500 đ/xị → dòng 8.500');
   if (phone) { await pg.getByRole('button', { name: 'Thu giỏ' }).click(); await w(); }
 
   /* gõ nhanh lượng*tên, mốc theo nhóm, Alt+M */

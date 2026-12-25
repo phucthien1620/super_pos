@@ -1,7 +1,14 @@
 /* Hệ thống › Mẫu in · máy in (PRT-11..13, wireframe duyệt: docs/wireframes/mau-in.html): mọi mẫu × 3 khổ, khổ mặc định, khối hiển thị áp chung.
    Bước 8: nhóm Thiết lập chung (Thông tin cửa hàng · Máy in) đứng đầu cột trái, nhân viên ngoài không thấy (sys/PrintSetup.tsx). */
-import { KeysBtn } from '../ui/Keys';
-import { Menu, Printer, ShoppingCart } from 'lucide-react';
+import { UdPanel } from './UdPanel';
+import { OffPanel } from './OffPanel';
+import { vcDoc } from '../pos/prdocs';
+import { runDoc, type Ship } from '../ship/ShipPage';
+import { ChevronDown, ChevronRight, Printer } from 'lucide-react';
+import { norm } from '../lib/search';
+import { useMq } from '../ui/useMq';
+import { SysShell } from './SysShell';
+import { PhotoBox } from './DataPage';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { shop } from '../data/mock';
@@ -14,13 +21,14 @@ import { products } from '../data/mock';
 import { totals } from '../lib/pricing';
 import type { Customer, Invoice } from '../lib/types';
 import type { Receipt } from '../pos/PayModal';
-import { billDoc, debtDoc, depDoc, invDoc, pickDoc, shipDoc, tmpDoc, warDoc } from '../pos/prdocs';
+import { billDoc, debtDoc, depDoc, HI0, HI_T, invDoc, pickDoc, shipDoc, tmpDoc, warDoc } from '../pos/prdocs';
 import { carry, sampleBill } from '../pos/usePos';
-import { Drawer } from '../pos/TopBar';
 import { usePos } from '../pos/usePos';
-import { agentChip, PrinterPanel, PRN0, ShopPanel, type PrnState } from './PrintSetup';
+import { PrinterPanel, PRN0, ShopPanel, type PrnState } from './PrintSetup';
 import { SvcPanel } from './SvcPanel';
-import { DEF, FZS, loadCfg, OPT, optsOf, PrintModal, saveCfg, Sheet, SIZES, type Col, type PrintDoc, type Size } from '../ui/Print';
+import { CostCodeModal } from '../pos/CostCodeModal';
+import * as Drafts from '../lib/drafts';
+import { DEF, FZS, loadCfg, OPT, optsOf, PrintModal, saveCfg, Sheet, SIZES, type Col, type Opt, type PrintDoc, type Size } from '../ui/Print';
 
 const D0 = '07/10/2026 09:30';
 /* hàng mẫu cố định: bản máy chủ thật có danh mục của tiệm, không có hàng mẫu (co, van…) → không đọc danh mục (trước đây trang trắng "Không có hàng co") */
@@ -36,11 +44,14 @@ const safe = (f: () => PrintDoc, type: string, title: string, def: Size): PrintD
    hàng lấy từ danh mục của tiệm; danh mục trống thì dùng phiếu giữ chỗ (safe) */
 const CUST = { id: 'mau', name: 'Anh Tùng – thợ điện', type: 'than', member: true, group: 'Thợ', phone: '0903 412 555', debt: 3800000, limit: 10000000, points: 340, notes: [],
   billOpts: { oldDebt: true, newDebt: true, curDebt: true, earn: true, curPts: true } } as unknown as Customer;
+/* BKH-1: xem trước phiếu đưa khách với khách lẻ (dòng chào) hay khách có hồ sơ (mặc định, như cũ) */
+const PV = { walk: false };
 const rcpt = (ship = false, dl = ship): Receipt => { /* dl: bill có giao trả tiền mặt (mẫu Bill khách, IN-2) */
   const ok = products.filter((p) => !p.variants && p.units?.length), w = products.find((p) => p.units?.length && p.warranty && p.warranty !== 'Không'); /* có món bảo hành: xem trước dòng BH */
   const ps = [...ok.filter((p) => p !== w).slice(0, 2), ...(w ? [w] : ok.slice(2, 3))];
   if (!ps.length) throw new Error('chưa có hàng');
   const b = sampleBill(); b.cust = CUST; b.group = 'Thợ';
+  if (PV.walk) { b.cust = { ...CUST, id: 'walk', type: 'walk', name: '' } as never; b.walkName = 'Anh Ba'; b.walkPhone = '0912 345 678'; b.group = 'Lẻ'; } /* BKH-1: xem trước khách lẻ */
   b.lines = ps.map((p, i) => carry({ pid: p.id, vid: p.variants ? Object.keys(p.variants.stock)[0] ?? null : null, unit: p.saleUnit, qty: [10, 20, 2][i] }));
   b.note = 'Giao trước 17h.';
   if (dl) b.delivery = { on: true, name: 'Anh Tùng', phone: '0903 412 555', addr: 'Công trình 45 Nguyễn Thị Thập, P. Tân Phú, Q.7', note: 'Gọi trước khi giao.', driver: '', fee: 30000, feeBy: 'Khách', cod: ship, when: new Date().toLocaleDateString('sv') + ' 14:30', drvName: 'Anh Sáu · 0908 111 222' };
@@ -60,6 +71,9 @@ const bill: PrintDoc = { type: 'Bill khách', title: 'HOÁ ĐƠN BÁN HÀNG', no
 /* [nhóm, tên, mẫu] · khổ mặc định theo bảng PRT-12 trong brd.md */
 const T: [string, string, () => PrintDoc][] = [
   ['Bán hàng', 'Bill khách', () => safe(() => billDoc(rcpt(false, true)), 'Bill khách', 'HOÁ ĐƠN BÁN HÀNG', 'K80')],
+  ['Bán hàng', 'Phiếu mua hàng', () => vcDoc({ code: 'PMH4XQ9TC', v: 100000, min: 200000, exp: '2027-01-08', st: 'con', prog: 'Ưu đãi T12', prn: 0, inv: 'HD000123', used: '', cid: 'k1', cn: 'Anh Tâm', at: '2026-12-09' })], /* UD-1 đợt 2 */
+  ['Bán hàng', 'Phiếu quà tặng (KM)', () => ({ type: 'Phiếu quà tặng', title: 'PHIẾU QUÀ TẶNG / KM', no: 'KM-HD000123', date: D0, def: 'K80', opts: ['sub', 'notes', 'sign', 'store'], parties: [['Khách', 'Anh Tâm · 0909 123 456'], ['Hoá đơn', 'HD000123']],
+    cols: [{ k: 'name', t: 'Quà tặng', main: true }, { k: 'q', t: 'SL', tot: true }], lines: [{ name: 'Ổ cắm 4 lỗ', sub: 'Mua quạt tặng ổ cắm', q: '2 cái' }, { name: 'Băng keo điện', sub: '', q: '1 cuộn' }], signs: ['Khách đã nhận quà', 'Người giao'] })],
   ['Bán hàng', 'Bill tạm (phiếu tạm tính)', () => safe(() => tmpDoc(rcpt().bill), 'Bill tạm', 'TẠM TÍNH – CHƯA THANH TOÁN', 'K80')],
   ['Bán hàng', 'Bản in lại', () => safe(() => ({ ...invDoc(invOf()), foot: '*** BẢN IN LẠI lần 2 · 07/10 10:02 · Lan ***' }), 'Bản in lại', 'HOÁ ĐƠN BÁN HÀNG', 'K80')],
   ['Bán hàng', 'Phiếu đổi/trả hàng', () => ({ type: 'Phiếu đổi/trả', title: 'PHIẾU TRẢ HÀNG', no: 'TH-0004', date: D0, def: 'K80', opts: ['sub', 'notes', 'sign', 'store'], parties: [['Theo hoá đơn', '25100609'], ['Khách', 'Anh Tùng – thợ điện'], ['Lý do', 'Dư hàng']], cols: cSale, lines: [ln('co', null, 5, 'cái', 3000, { l80: '5 cái × 3.000 (giá tính lại theo bậc)' })], totals: [['Giá trị trả', 15000], ['Phần giữ lại tính lại giá (CRM-05)', -1500], ['HOÀN KHÁCH', 13500, 'big']], signs: ['Khách', 'Thu ngân'] })],
@@ -71,6 +85,8 @@ const T: [string, string, () => PrintDoc][] = [
   ['Báo giá · Đặt hàng', 'Biên nhận cọc / hoàn cọc', () => depDoc({ tc: 'TC000011', doc: 'DH000003', who: CUST.name, amt: 500000, m: 'Tiền mặt', total: 2720000, left: 500000 })],
   ['Giao nhận', 'Phiếu soạn hàng', () => safe(() => { const r = rcpt(true); r.cuts = { [r.bill.lines.at(-1)!.key]: 'Cắt 20 m từ đoạn D-03 (đoạn 25 m) → dư 5 m' }; /* IN-6: xem trước dòng cách cắt (ví dụ) */ return pickDoc(r); }, 'Phiếu soạn', 'PHIẾU SOẠN HÀNG', 'K80')],
   ['Giao nhận', 'Phiếu giao hàng', () => safe(() => shipDoc(rcpt(true)), 'Phiếu giao', 'PHIẾU GIAO HÀNG', 'K80')],
+  ['Giao nhận', 'Phiếu chạy (giao theo lượt)', () => runDoc(([['Anh Tùng', '0903 *** 412', '12 Lê Lợi', 'Nội ô', 188000], ['Chị Lan', '0908 *** 172', '103 Lê Lợi', 'Nội ô', 0]] as const).map(([name, phone, addr, zone, cod], i) =>
+    ({ no: 'PG-002' + i, name, phone, addr, zone, cod, need: cod, when: '', n: 2, note: '' }) as unknown as Ship), 'Minh', 3)], /* GN-8 W3 (ví dụ) */
   ['Giao nhận', 'Biên bản nộp tiền COD', () => ({ type: 'Nộp COD', title: 'BIÊN BẢN NỘP TIỀN THU HỘ', no: 'PT-0012', date: D0, def: 'K80', opts: ['sign', 'store'], parties: [['Người giao', 'Anh Sáu · xe ngoài']], cols: [{ k: 'name', t: 'Phiếu giao', main: true }, { k: 'amt', t: 'COD', m: true, tot: true }], lines: [{ name: 'PG-0021', amt: 286000, l80: '' }, { name: 'PG-0022', amt: 154000, l80: '' }], totals: [['Tổng thu hộ', 440000], ['Trừ phí xe', -60000], ['NỘP', 380000, 'big']], signs: ['Người nộp', 'Thu ngân'] })],
   ['Mua hàng', 'Đơn mua NCC', () => safe(() => docDM(pur0, 'DM-0004'), 'Đơn mua NCC', 'ĐƠN MUA HÀNG', 'A5')],
   ['Mua hàng', 'Phiếu nhập', () => safe(() => docPN(pur0, 'PN-0010'), 'Phiếu nhập', 'PHIẾU NHẬP HÀNG', 'A5')],
@@ -92,38 +108,56 @@ const T: [string, string, () => PrintDoc][] = [
 ];
 const ZOOM: Record<Size, number> = { K80: 0.85, A5: 0.6, A4: 0.46 };
 
-export function PrintPage() {
+/* MNU-1 (DUYỆT WIREFRAME mnu-1.html, "đồng ý" 2026-11-24): #/cai-dat = Hệ thống › Cài đặt cửa hàng (Thông tin cửa hàng · Máy in · Dịch vụ / quy định BH ·
+   Mã chữ giá vốn · hạn đổi / trả · Hạn lưu nháp) dùng chung khung trang này; #/mau-in chỉ còn mẫu phiếu + 3 lối tắt sang Cài đặt (giữ data-t cũ). */
+type SetK = 'shop' | 'pay' | 'look' | 'rule' | 'prn' | 'svc' | 'hold' | 'anh' | 'ud' | 'off'; /* HT-2 đợt 2: tách trang · cc, drf cũ → rule */
+const SETS: [SetK, string][] = [['off', 'Bán khi mất kết nối'], ['ud', 'Ưu đãi theo đơn'], ['shop', 'Thông tin cửa hàng'], ['pay', 'Thanh toán'], ['rule', 'Quy định bán hàng'], ['prn', 'Máy in'], ['look', 'Giao diện phiếu'], ['svc', 'Quy định BH & phí'], ['hold', 'Giữ hàng & hỏi hãng'], ['anh', 'Ảnh sửa chữa']];
+export function PrintPage({ set = false }: { set?: boolean }) {
   const pos = usePos();
-  const [sel, setSel] = useState<number | 'shop' | 'prn' | 'svc'>(0), [cfg, setCfg] = useState(loadCfg), [drawer, setDrawer] = useState(false), [test, setTest] = useState(false);
+  const m1 = /[?&]m=(\w+)/.exec(location.hash)?.[1] ?? '', m0 = (m1 === 'cc' || m1 === 'drf' ? 'rule' : m1) as SetK; /* đường dẫn cũ */
+  const [mq, setMq] = useState(''), [opn, setOpn] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem('mau-gap') || '[]') as string[]; } catch { return []; } }); /* HT-2 C7: nhóm đã gập (máy nhớ; mặc định mở hết) */
+  const togG = (x: string) => { const n = opn.includes(x) ? opn.filter((y) => y !== x) : [...opn, x]; setOpn(n); try { localStorage.setItem('mau-gap', JSON.stringify(n)); } catch { /* máy chặn lưu */ } };
+  const ph = useMq(), [pvz, setPvz] = useState<Size | ''>('');
+  const [tsel, setTsel] = useState(0), [cc, setCc] = useState(false), [cfg, setCfg] = useState(loadCfg), [test, setTest] = useState(false);
+  const sel: number | SetK = set ? (SETS.some((x) => x[0] === m0) && (pos.role !== 'nv' || m0 === 'svc' || m0 === 'hold') ? m0 : pos.role === 'nv' ? 'svc' : 'shop') : tsel; /* HT-2: mục cài đặt theo đường dẫn (menu khung chung) */
   const mgr = pos.role !== 'nv', ti = typeof sel === 'number' ? sel : 0;
   /* trạng thái máy in: hỏi lại mỗi 3 giây khi đang mở mục Máy in (cột trái luôn hiện chạy / mất kết nối) */
-  const prn = useQuery({ queryKey: ['print'], queryFn: () => api.get<PrnState>('print/jobs'), enabled: mgr && !MOCK, refetchInterval: sel === 'prn' ? 3000 : 20000 });
+  const prn = useQuery({ queryKey: ['print'], queryFn: () => api.get<PrnState>('print/jobs'), enabled: mgr && !MOCK, refetchInterval: 300_000 /* RT-1: Agent in xong / lệnh in mới → mảng in (~3 giây) */ });
   const ps = prn.data ?? PRN0;
   const d = T[ti][2](), c = cfg[d.type] ?? {}, def = c.def ?? d.def, show = c.show ?? {};
   const put = (x: typeof c) => { const n = { ...cfg, [d.type]: { ...c, ...x } }; setCfg(n); saveCfg(n); };
   let g = '';
   return (
-    <div className="flex flex-col h-dvh">
-      <header className="flex items-center gap-2 h-12 px-2.5 bg-surface border-b border-line flex-none">
-        <button className="btn ghost ib" onClick={() => setDrawer(true)} aria-label="Mở menu chức năng"><Menu /></button><KeysBtn />
-        <span className="grid place-items-center size-7 rounded-lg bg-primary text-primary-fg text-[11px] font-extrabold">SP</span>
-        <b className="text-[13px]">Hệ thống · Mẫu in</b><span className="flex-1" />
-        <a className="btn" href="#/"><ShoppingCart /><span className="max-sm:hidden">Bán hàng</span></a>
-      </header>
-      <main className="flex-1 min-h-0 grid md:grid-cols-[250px_minmax(0,1fr)]">
-        <nav className="overflow-auto border-r border-line p-2 max-md:max-h-48" aria-label="Danh sách mẫu in">
-          {<><div className="text-[11px] font-semibold text-muted uppercase mt-1 mb-0.5 px-1">Thiết lập chung</div>
-            {(mgr ? [['shop', 'Thông tin cửa hàng'], ['prn', 'Máy in'], ['svc', 'Dịch vụ (quy định BH, phí)']] as const : [['svc', 'Dịch vụ (quy định BH, phí)']] as const).map(([k, name]) => <button key={k} aria-current={sel === k} data-t={k} onClick={() => setSel(k)}
-              className={`flex w-full items-center gap-2 h-8 touch-44 px-2 rounded-md text-left text-[12.5px] cursor-pointer ${sel === k ? 'bg-primary/12 font-semibold' : 'hover:bg-surface-2'}`}>
-              <span className="flex-1 truncate">{name}</span>{k === 'prn' && <span className={`tag ${ps.agent.on ? 'ok' : ''}`} data-testid="ag-chip">{agentChip(ps)}</span>}</button>)}</>}
+    <SysShell title={set ? SETS.find((x) => x[0] === sel)?.[1] ?? '' : 'Mẫu phiếu'}>
+      <div className={`flex-1 min-h-0 grid ${set ? '' : 'md:grid-cols-[250px_minmax(0,1fr)]'}`}>
+        {!set && <nav className="overflow-auto border-r border-line p-2 max-md:max-h-56" aria-label="Danh sách mẫu in">
+          <input id="mau-q" className="fld !h-8 mb-1 w-full" placeholder="Lọc phiếu…" aria-label="Lọc mẫu phiếu" autoComplete="off" value={mq} onChange={(e) => setMq(e.target.value)} />
           {T.map(([grp, name, mk], i) => {
-            const head = grp !== g ? <div className="text-[11px] font-semibold text-muted uppercase mt-2 mb-0.5 px-1">{grp}</div> : null; g = grp;
-            return <div key={name}>{head}<button aria-current={i === sel} data-t={name} onClick={() => setSel(i)}
+            if (mq.trim() && !norm(name).includes(norm(mq.trim()))) return null;
+            const on = !!mq.trim() || !opn.includes(grp) || T[ti][0] === grp, n = T.filter((x) => x[0] === grp).length;
+            const head = grp !== g ? <button type="button" aria-expanded={on} data-grp={grp} onClick={() => togG(grp)} className="flex w-full items-center gap-1 text-[11px] font-semibold text-muted uppercase mt-2 mb-0.5 px-1 min-h-7 touch-44 cursor-pointer rounded hover:bg-surface-2">
+              {on ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}<span className="flex-1 text-left">{grp} ({n})</span></button> : null; g = grp;
+            if (!on) return <div key={name}>{head}</div>;
+            return <div key={name}>{head}<button aria-current={i === sel} data-t={name} onClick={() => setTsel(i)}
               className={`flex w-full items-center gap-2 h-8 touch-44 px-2 rounded-md text-left text-[12.5px] cursor-pointer ${i === sel ? 'bg-primary/12 font-semibold' : 'hover:bg-surface-2'}`}>
               <span className="flex-1 truncate">{name}</span><span className="tag">{cfg[mk().type]?.def ?? mk().def}</span></button></div>;
           })}
-        </nav>
-        {sel === 'svc' ? <SvcPanel mgr={mgr} toast={pos.toast} /> : sel === 'shop' ? <ShopPanel key="shop" bill={bill} quote={T.find((t) => t[1] === 'Báo giá')![2]()} /> : sel === 'prn' ? <PrinterPanel s={ps} reload={() => void prn.refetch()} /> :
+        </nav>}
+        {sel === 'rule' ? <ShopPanel key="rule" part="rule" bill={bill} quote={T.find((t) => t[1] === 'Báo giá')![2]()}>
+            <section className="flex flex-col gap-2 min-w-0 rounded-lg border border-line p-2.5" data-testid="set-cc"><h2 className="text-[14px] font-semibold m-0">Mã chữ giá vốn · hạn đổi / trả</h2>
+            <p className="text-[12.5px] text-muted m-0">Bảng mã chữ thay số giá vốn (nhân viên ngoài chỉ thấy chữ) và số ngày khách được đổi / trả. Chỉ Chủ sửa.</p>
+            <button className="btn self-start" data-testid="open-cc" onClick={() => setCc(true)}>Mở bảng mã chữ · hạn đổi / trả…</button>
+            {cc && <CostCodeModal onClose={() => setCc(false)} />}</section>
+            <section className="flex flex-col gap-2 min-w-0 rounded-lg border border-line p-2.5" data-testid="set-drf-box"><h2 className="text-[14px] font-semibold m-0">Hạn lưu nháp</h2>
+            <label className="flex items-center gap-2 text-[13px]" title="Nháp sắp hết hạn (còn ≤ 3 ngày) có nhãn nhắc (DRF-07)">Nháp (phiếu nhập, báo giá, bill giữ…) tự xoá sau
+              <select id="set-drf" className="fld !w-auto" defaultValue={Drafts.days()} onChange={(e) => { Drafts.setDays(+e.target.value); pos.toast('Hạn lưu nháp: ' + e.target.selectedOptions[0].text); }}>
+                {([[30, '30 ngày (mặc định)'], [60, '60 ngày'], [90, '90 ngày'], [0, 'Không hết hạn']] as const).map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select></label></section></ShopPanel>
+        : sel === 'pay' || sel === 'look' ? <ShopPanel key={sel} part={sel === 'pay' ? 'pay' : 'look'} bill={bill} quote={T.find((t) => t[1] === 'Báo giá')![2]()} />
+        : sel === 'off' ? <OffPanel chu={pos.role === 'chu'} toast={pos.toast} />
+        : sel === 'ud' ? <UdPanel toast={pos.toast} />
+        : sel === 'anh' ? <section className="overflow-auto p-3 flex flex-col gap-2 min-w-0 max-w-3xl" data-testid="set-anh"><h1 className="text-[16px] font-bold m-0">Ảnh sửa chữa</h1>
+            <p className="text-[12.5px] text-muted m-0">Thời hạn tự xoá ảnh tình trạng, ảnh người nhận, giấy xác nhận; dung lượng đang dùng.</p>{MOCK ? <p className="text-muted m-0">Cần máy chủ.</p> : <PhotoBox toast={pos.toast} />}</section>
+        : sel === 'svc' || sel === 'hold' ? <SvcPanel key={sel} part={sel} mgr={mgr} toast={pos.toast} /> : sel === 'shop' ? <ShopPanel key="shop" bill={bill} quote={T.find((t) => t[1] === 'Báo giá')![2]()} /> : sel === 'prn' ? <PrinterPanel s={ps} reload={() => void prn.refetch()} /> :
         <section className="overflow-auto p-3 flex flex-col gap-2 min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="text-[16px] font-bold m-0 flex-1">{T[ti][1]}</h1>
@@ -131,12 +165,14 @@ export function PrintPage() {
             <div className="flex gap-1" role="radiogroup" aria-label="Khổ mặc định">{SIZES.map((s) => <button key={s} role="radio" aria-checked={def === s} className={`btn sm ${def === s ? 'pri' : ''}`} onClick={() => put({ def: s })}>{s}</button>)}</div>
             <button className="btn pri" onClick={() => setTest(true)}><Printer />In thử</button>
           </div>
-          <div className="flex flex-wrap gap-x-3 gap-y-1 text-[12px] text-muted">Khối hiển thị (áp chung 3 khổ, PRT-13):
-            {optsOf(d).map((o) => <label key={o} className="flex items-center gap-1"><input type="checkbox" checked={show[o] ?? DEF[o]} onChange={(e) => put({ show: { ...show, [o]: e.target.checked } })} />{OPT[o]}</label>)}</div>
+          <OptBox os={optsOf(d)} show={show} set={(o, v) => put({ show: { ...show, [o]: v } })} />
+          {HI_T.includes(d.type) && <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0"><HiBox key={d.type} t={d.type} can={pos.role === 'chu'} onSaved={() => setCfg({ ...cfg })} toast={pos.toast} />
+            <span className="inline-flex items-center gap-1 text-[12px]" role="radiogroup" aria-label="Xem trước với">Xem trước:{([[false, 'Khách có hồ sơ', 'hs'], [true, 'Khách lẻ', 'le']] as const).map(([v, n, id]) => <button key={id} id={'hi-pv-' + id} role="radio" aria-checked={PV.walk === v} className={`btn sm ${PV.walk === v ? 'pri' : ''}`} onClick={() => { PV.walk = v; setCfg({ ...cfg }); }}>{n}</button>)}</span></div>}
           <p className="text-[11.5px] text-muted m-0" data-testid="fz-note">Cỡ chữ: {SIZES.map((s) => `${s} ${FZS.find(([v]) => v === (shop.store?.fz?.[s] ?? 1))?.[1] ?? Math.round((shop.store?.fz?.[s] ?? 1) * 100) + '%'}`).join(' · ')} · logo: {shop.store?.logo ? 'có' : 'chưa có'}
-            {mgr && <> — đổi ở <button className="underline cursor-pointer" onClick={() => setSel('shop')}>Thông tin cửa hàng</button></>}</p>
+            {mgr && <> — đổi ở <button className="underline cursor-pointer" onClick={() => { location.hash = '#/cai-dat?m=shop'; }}>Thông tin cửa hàng</button></>}</p>
+          {ph && <div className="flex gap-1 items-center text-[12px]" role="radiogroup" aria-label="Xem trước khổ">Xem trước:{SIZES.map((z) => <button key={z} role="radio" aria-checked={(pvz || def) === z} data-pvz={z} className={`btn sm max-sm:min-h-11 ${(pvz || def) === z ? 'pri' : ''}`} onClick={() => setPvz(z)}>{z}</button>)}</div>}
           <div className="flex gap-3 items-start overflow-x-auto p-2 bg-surface-2 border border-line rounded-lg" data-testid="previews">
-            {SIZES.map((s) => (
+            {SIZES.filter((z) => !ph || z === (pvz || def)).map((s) => (
               <div key={s} className="flex-none">
                 <p className="text-center font-semibold text-[12px] m-0 mb-1">{s} · {{ K80: '72 mm, cuộn', A5: '148 × 210 mm', A4: '210 × 297 mm' }[s]}{s === def && ' ★ mặc định'}</p>
                 <div style={{ zoom: ZOOM[s] }}><Sheet d={d} size={s} opt={show} /></div>
@@ -145,9 +181,48 @@ export function PrintPage() {
           </div>
           <p className="text-[11.5px] text-muted m-0">Xem trước thu nhỏ để so 3 khổ cạnh nhau; "In thử" xem đúng tỉ lệ. Máy in: K80 → máy in Bill K80; A5/A4 → máy in Chứng từ (chọn ở Thiết lập chung › Máy in).</p>
         </section>}
-      </main>
-      <Drawer open={drawer} onClose={() => setDrawer(false)} />
+      </div>
       {test && <PrintModal d={d} onClose={() => setTest(false)} onPrint={pos.toast} />}
-    </div>
+    </SysShell>
   );
+}
+
+/* BKH-1 ("đồng ý" 2026-11-24): dòng chào khách lẻ của phiếu đưa khách (Bill khách / Bill tạm / Phiếu bảo hành) — lưu chung cửa hàng (mọi máy in giống nhau),
+   chỉ Chủ sửa; Enter / rời ô = lưu, xem trước đổi theo. Trống = không in dòng chào */
+function HiBox({ t, can, onSaved, toast }: { t: string; can: boolean; onSaved: () => void; toast: (m: string) => void }) {
+  const cur = shop.store?.hi?.[t] ?? HI0, [v, setV] = useState(cur), [busy, setBusy] = useState(false);
+  const save = async () => {
+    const x = v.trim().slice(0, 40);
+    if (x === cur.trim() || busy) return;
+    const st = { ...shop.store, hi: { ...shop.store?.hi, [t]: x } };
+    setBusy(true);
+    try {
+      if (!MOCK) await api.put('catalog/settings/shop', { ...shop, store: st });
+      shop.store = st; onSaved(); toast(x ? `Đã lưu dòng chào "${x}" (${t}, mọi máy)` : `Đã tắt dòng chào (${t})`);
+    } catch (e) { setV(cur); toast('Chưa lưu được dòng chào: ' + (e instanceof Error ? e.message : String(e))); } finally { setBusy(false); }
+  };
+  return <label className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] min-w-0">Dòng chào khách lẻ
+    <input id="hi-in" className="fld !h-8 flex-[1_1_200px] max-w-[320px] min-w-0" maxLength={40} value={v} disabled={!can || busy} onChange={(e) => setV(e.target.value)} onBlur={() => void save()}
+      onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void save(); } else if (e.key === 'Escape' && v !== cur) { e.preventDefault(); e.stopPropagation(); setV(cur); } }} />
+    <span className="text-[11px] text-muted">{can ? 'tối đa 40 ký tự · trống = không in · Enter lưu chung cửa hàng' : 'chỉ Chủ sửa'}</span></label>;
+}
+
+/* Khối hiển thị (PRT-13, áp chung 3 khổ) — người dùng 2026-12-01 "tích chọn nhiều, dài, nối liền nhau khó nhìn": chia nhóm, nhãn ngắn + giải thích dòng nhỏ, lưới thẳng cột */
+const OG: [string, Opt[]][] = [['Đầu phiếu', ['store', 'logo', 'thu', 'may', 'ph']], ['Dòng hàng', ['sub', 'kids', 'who', 'al', 'cut', 'warl']], ['Cuối phiếu', ['notes', 'sign', 'debt', 'kmg', 'kmq', 'img']], ['Khi in', ['pv']]];
+const OS: Record<Opt, [string, string?]> = { store: ['Tên, địa chỉ, SĐT cửa hàng'], logo: ['Logo', 'trên tên cửa hàng'], thu: ['Thu ngân'], may: ['Máy', 'tên máy / quầy'], ph: ['SĐT khách', 'dòng riêng dưới tên'],
+  sub: ['Thông số / tên phụ', 'dưới tên hàng'], kids: ['Thành phần combo'], who: ['Người làm', 'dòng công'], al: ['Tên gọi khác của loại', 'VD Ø21 (DN15)'], cut: ['Cách cắt', 'hàng cắt lẻ'], warl: ['Dòng bảo hành trên bill', 'đổi được lúc in'],
+  notes: ['Ghi chú'], sign: ['Chỗ ký'], debt: ['Nợ / điểm'], kmg: ['Giá trị quà 0đ', 'tắt: ghi "Quà tặng" 0đ'], kmq: ['Câu "được tặng quà trị giá …"', 'tự tắt khi tắt giá trị quà'], img: ['Ảnh chính', 'chỉ A4'],
+  pv: ['Xem trước khi in', 'hộp Hoàn tất, Enter mới in'] };
+function OptBox({ os, show, set }: { os: Opt[]; show: Partial<Record<Opt, boolean>>; set: (o: Opt, v: boolean) => void }) {
+  const gs = OG.map(([t, xs]) => [t, xs.filter((o) => os.includes(o))] as const).filter(([, xs]) => xs.length);
+  if (!gs.length) return null;
+  return <div className="rounded-lg border border-line p-2 flex flex-col gap-2 min-w-0" data-testid="opt-box">
+    <span className="text-[12px] font-semibold">Khối hiển thị <span className="font-normal text-muted">· áp chung 3 khổ</span></span>
+    {gs.map(([t, xs]) => <fieldset key={t} className="m-0 p-0 border-0 min-w-0"><legend className="text-[11px] uppercase tracking-wide text-muted mb-0.5">{t}</legend>
+      <div className="grid gap-x-3 gap-y-0.5 [grid-template-columns:repeat(auto-fill,minmax(128px,1fr))] sm:[grid-template-columns:repeat(auto-fill,minmax(210px,1fr))]">
+        {xs.map((o) => <label key={o} className="flex items-start gap-2 min-w-0 py-1 max-sm:min-h-11 cursor-pointer text-[12.5px]" title={OPT[o]}>
+          <input type="checkbox" className="mt-0.5 shrink-0" data-o={o} aria-label={OPT[o]} checked={show[o] ?? DEF[o]} onChange={(e) => set(o, e.target.checked)} />
+          <span className="min-w-0">{OS[o][0]}{OS[o][1] && <span className="block text-[11px] text-muted leading-tight">{OS[o][1]}</span>}</span></label>)}
+      </div></fieldset>)}
+  </div>;
 }

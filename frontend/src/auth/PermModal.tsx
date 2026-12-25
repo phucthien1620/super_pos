@@ -1,7 +1,7 @@
 /* QNV ("đồng ý QNV-C1…C5", wireframe quyen-nv.html · t131): hộp tick quyền một nhân viên — nhóm · mẫu nhanh Mới vào / Tin cậy / Tuỳ chỉnh ·
    khoá cứng (không tick được) · dòng "Sẽ đổi" · Space tick, ↑↓ chuyển ô, Ctrl+Enter lưu, Esc huỷ. Chỉ Chủ mở; máy chủ kiểm mã + ghi nhật ký. */
 import { useEffect, useRef, useState } from 'react';
-import { Modal } from '../ui/Modal';
+import { Modal, K } from '../ui/Modal';
 import { LOCK, PERMS, PG, PNAME, TIN, type Perm } from '../lib/perms';
 
 const eq = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
@@ -25,7 +25,7 @@ export function PermModal({ name, perms, onSave, onClose }: { name: string; perm
       onClick={() => { if (v === 'moi') setW([]); else if (v === 'tin') setW(TIN); }}>{t}</button>);
   return (
     <Modal size="md" title={`Quyền của ${name} · Nhân viên`} onClose={onClose}
-      footer={<><span className="text-[11.5px] text-muted mr-auto">Space tick · ↑↓ chuyển ô · Ctrl+Enter lưu</span><button className="btn" onClick={onClose}>Huỷ (Esc)</button>
+      footer={<><span className="text-[11.5px] text-muted mr-auto max-sm:hidden">Space tick · ↑↓ chuyển ô · Ctrl+Enter lưu</span><button className="btn" onClick={onClose}>Huỷ<K>Esc</K></button>
         <button className="btn pri" data-testid="q-ok" onClick={save}>LƯU QUYỀN (Ctrl+Enter)</button></>}>
       <div ref={box} onKeyDown={keys} data-testid="q-dlg" className="text-[13px]">
         <div className="flex items-center gap-2 flex-wrap mb-2">Mẫu nhanh:

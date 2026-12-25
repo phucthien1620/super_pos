@@ -31,8 +31,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     await login('Chủ');
     /* C3 · Mẫu in › Dịch vụ */
     await pg.evaluate(() => { location.hash = '#/mau-in'; }); await w(1000);
-    if (W < 768) await pg.locator('[data-t=svc]').scrollIntoViewIfNeeded();
-    await pg.click('[data-t=svc]'); await w(300);
+    await pg.evaluate(() => { location.hash = '#/cai-dat?m=svc'; }); await w(1000); /* HT-2: điện thoại không có menu trên trang con → mở thẳng */
     await pg.fill('#sp-war', 'Không BH khi rơi vỡ, vào nước ' + T); await pg.fill('#sp-ck', '50000'); await kb.press('Tab');
     ok(await pg.locator('[data-how=mien][aria-checked=true]').count() === 1, `${W}: mặc định "Miễn phí kiểm tra" khi khách đồng ý sửa`);
     await kb.press('Control+s'); await w(900);
@@ -44,7 +43,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     const cat = (await call('GET', 'catalog')).products.find((p) => p.id === 'keo').cat;
     if (W === 1440) {
       await pg.evaluate(() => { location.hash = '#/hang-hoa'; }); await w(1200);
-      await pg.getByRole('tab', { name: /^Nhóm hàng/ }).click(); await w(500);
+      await (await pg.getByTestId('tab-dm').isVisible() ? pg.getByTestId('tab-dm') : pg.getByTestId('tab-ph')).click(); await pg.getByTestId('tab-nhom').click(); await w(500);
       const inp = pg.locator(`tr[data-cat="${cat}"] input[aria-label^="Điều kiện BH riêng"]`);
       await inp.fill(WN); await kb.press('Enter'); await w(2500); /* đồng bộ danh mục lên máy chủ */
       ok(((await call('GET', 'catalog')).cats.flatMap(function f(c) { return [c, ...(c.children ?? []).flatMap(f)]; }).find((c) => c.id === cat)?.cfg?.warN) === WN, `${W}: Nhóm hàng: gõ điều kiện BH riêng → máy chủ lưu`);
@@ -97,7 +96,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     await esc();
     /* nhân viên: Mẫu in › Dịch vụ chỉ xem */
     if (W === 1440) {
-      await pg.evaluate(() => { location.hash = '#/mau-in'; }); await w(1000); await pg.click('[data-t=svc]'); await w(300);
+      await pg.evaluate(() => { location.hash = '#/cai-dat?m=svc'; }); await w(1000); /* HT-2: điện thoại không có menu trên trang con → mở thẳng */
       ok(await pg.getByTestId('sp-view').isVisible() && !(await pg.locator('#sp-save').count()), `${W}: nhân viên: Mẫu in › Dịch vụ chỉ xem`);
     }
   } catch (e) { ok(false, `${W}: lỗi ${e.message.split('\n').slice(0, 6).join(' | ')}`); await shot('err'); }

@@ -11,7 +11,7 @@ const w = (t = 250) => pg.waitForTimeout(t), kb = pg.keyboard, modal = () => pg.
 await pg.goto(URL + '?fresh'); await pg.waitForSelector('[data-pid]');
 await pg.locator('[data-pid=keo]').click(); await w();
 await kb.press('F9'); await pg.waitForSelector('#py-ok'); await w();
-ok(/LƯU · không in/.test(await pg.locator('#py-save').innerText()) && /HOÀN TẤT & IN/.test(await pg.locator('#py-ok').innerText()), 'Thanh toán: "LƯU · không in" cạnh "HOÀN TẤT & IN"');
+ok(!await pg.locator('#py-save').count() && /^HOÀN TẤT · Enter/.test((await pg.locator('#py-ok').innerText()).replace(/\s+/g, ' ')), 'Thanh toán: không còn nút "LƯU · không in", nút chính "HOÀN TẤT · Enter"');
 await kb.press('Control+Enter'); await w(600);
 ok(/Phiếu sẽ in:\s*không in/.test(await modal().innerText()), 'Ctrl+Enter → lưu HĐ, phiếu in: không in');
 while (await pg.locator('[data-modal]').count()) { await kb.press('Escape'); await w(200); }
@@ -26,7 +26,7 @@ await pg.getByRole('tab', { name: /Đơn đặt/ }).click(); await w(); await pg
 await pg.click('#o-dep'); await w(300);
 ok(/LƯU · không in/.test(await pg.locator('#dp-save').innerText()) && /THU CỌC & IN/.test(await pg.locator('#dp-ok').innerText()), 'Thu cọc: 2 nút');
 await pg.locator('#dp').fill('100.000'); await kb.press('Control+Enter'); await w(500);
-ok(/Đã thu cọc 100\.000đ.* · không in/.test(await pg.locator('[role=status]').innerText()), 'Ctrl+Enter → thu cọc, không in');
+ok(/Đã thu cọc 100\.000đ.* · không in/.test(await pg.locator('[role=status], [data-testid=toast-err]').innerText()), 'Ctrl+Enter → thu cọc, không in');
 ok(!errs.length, 'không lỗi JS ' + errs.join(' | '));
 await br.close();
 console.log(fail ? `FAILS: ${fail}` : 'ALL PASS');

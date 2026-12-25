@@ -18,6 +18,7 @@ class User(AbstractBaseUser):
     must_change = models.BooleanField(default=False)  # PIN do Chủ đặt lại: bắt buộc đổi ở lần đăng nhập kế
     soan = models.BooleanField(default=False)  # P20 chỉ soạn đơn, không thu tiền (chỉ nhân viên): máy chủ chỉ cho gọi lệnh soan_ok
     pv = models.BooleanField(default=False)
+    kt = models.BooleanField(default=False)  # NV-5 nhân viên kỹ thuật: soạn đơn + sửa chữa / BH, không báo giá, không thu tiền, không thấy tiền (máy chủ chỉ cho lệnh kt_ok / soan_ok)
     perms = models.JSONField(default=list, blank=True)  # QNV: mã quyền Chủ tick cho nhân viên (core/perm.PERMS) — làm thẳng không PIN
     wage = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)  # DV-12C2 lương / giờ tính vốn công (chỉ Chủ); None = mức chung
     phone = models.CharField(max_length=20, blank=True)  # GN2-3: SĐT (người giao hàng hiện trên phiếu giao)  # người soạn đơn được xem giá bán niêm yết
@@ -36,8 +37,8 @@ class User(AbstractBaseUser):
     def mgr(self):  # Chủ / Người nhà: thấy vốn, lãi, giá nhập (backend lọc trường, không tin frontend)
         return self.role in ('chu', 'nha')
 
-    def can(self, k):  # QNV: Chủ / Người nhà luôn được; nhân viên khi Chủ đã tick mã k
-        return self.mgr or (self.role == 'nv' and k in (self.perms or []))
+    def can(self, k):  # QNV: Chủ / Người nhà luôn được; nhân viên khi Chủ đã tick mã k (NV-5 kỹ thuật: không mã nào)
+        return self.mgr or (self.role == 'nv' and not self.kt and k in (self.perms or []))
 
     def __str__(self):
         return self.name
@@ -171,3 +172,46 @@ class Ver(models.Model):
     n = models.BigIntegerField(default=0)
     by = models.CharField(max_length=60, blank=True)
     at = models.DateTimeField(auto_now=True)
+
+
+class Tpl(models.Model):
+    """GM-1 ("đồng ý GM-1" 2026-11-18): giỏ mẫu dùng chung các máy (trước: localStorage từng máy → Xoá tất cả không xoá được).
+    Chỉ lưu hàng / loại / đơn vị / SL, không lưu giá. scope chung (Chủ / Người nhà sửa) · khach (cust) · rieng (người lập)."""
+    id = models.CharField(primary_key=True, max_length=40)
+    name = models.CharField(max_length=200)
+    note = models.CharField(max_length=200, blank=True)
+    scope = models.CharField(max_length=6)
+    cust = models.CharField(max_length=40, blank=True)
+    by = models.CharField(max_length=60)
+    used = models.IntegerField(default=0)
+    lines = models.JSONField(default=list)
+    at = models.DateTimeField(auto_now=True)
+
+
+# ---------- OFF-1 · bán khi mất kết nối (docs/OFF-1.md) ----------
+class OffCfg(models.Model):
+    """Một dòng (pk=1): công tắc chung (mặc định tắt), mã mất kết nối (PBKDF2, gửi bản băm cho máy đã bật để kiểm lúc không có máy chủ),
+    gen = mã thế hệ dữ liệu (xoá làm lại → đổi → máy chép lại từ đầu)."""
+    on = models.BooleanField(default=False)
+    code = models.CharField(max_length=64, blank=True)
+    salt = models.CharField(max_length=32, blank=True)
+    code_at = models.DateTimeField(null=True, blank=True)
+    gen = models.CharField(max_length=32)
+    ban = models.BooleanField(default=False)  # Đợt 2: cho thanh toán khi mất kết nối (công tắc riêng, mặc định tắt)
+    # OFF-2 mật khẩu xem vốn: khoá AES rút từ mật khẩu (không giữ mật khẩu). Không bao giờ gửi vk ra API
+    vk = models.CharField(max_length=64, blank=True)
+    vsalt = models.CharField(max_length=32, blank=True)
+    vk_at = models.DateTimeField(null=True, blank=True)
+
+
+class OffMay(models.Model):
+    """Máy được bán khi mất kết nối: Chủ bật từng máy. Giữ băm SHA-256 của khoá ngẫu nhiên 256 bit (như Print Agent). no không dùng lại (số bill tạm T<no>-…)."""
+    no = models.PositiveIntegerField(unique=True)
+    name = models.CharField(max_length=40)
+    may = models.CharField(max_length=20, db_index=True)
+    key = models.CharField(max_length=64, unique=True)
+    at = models.DateTimeField(auto_now_add=True)
+    seen = models.DateTimeField(null=True, blank=True)
+    pend = models.PositiveIntegerField(default=0)  # số bill chờ gửi máy báo lần cuối
+    gone = models.DateTimeField(null=True, blank=True)
+    von = models.BooleanField(default=False)  # OFF-2: Chủ cho máy này giữ giá vốn (đã mã hoá)

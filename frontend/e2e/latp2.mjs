@@ -87,7 +87,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
   ok(/—/.test(await pg.locator('[data-testid=ln-spec]').first().textContent()), 'quy cách nằm cuối tên');
   const pi = pg.locator('[data-testid=line] [aria-label="Đơn giá"]').first(); await pi.fill('23000'); await pi.press('Enter'); await w(300);
   if (await pg.locator('[data-modal]').count()) { await kb.press('Escape'); await w(); }
-  { const sub = pg.locator('[data-testid=ln-r3]').first(); ok(/^Giá (sửa tay|theo phiếu)/.test(await sub.textContent()) && !/Luật/.test(await sub.textContent()), 'Dòng giỏ v3: giá sửa tay ghi đủ chữ ở hàng 3: ' + await sub.textContent()); }
+  { const sub = (await pg.locator('[data-testid=line]').first().getByTestId('ln-r3').textContent().catch(() => '')) ?? ''; ok(!/sửa tay|Luật/.test(sub) && await pg.locator('[data-testid=line]').first().getByTestId('ln-back').count() === 1, 'GG-1: giá sửa tay không ghi chữ, có ↺ trong ô giá: ' + sub); }
   ok(await noH(), 'không cuộn ngang (giỏ)');
   if (!D) { await pg.mouse.click(W / 2, 20); await w(300); } /* chạm nền mờ phía trên để đóng ngăn giỏ */
 

@@ -11,7 +11,7 @@ from core.models import audit
 from core.perm import Mgr
 
 from . import services as sv
-from . import xlmap
+from . import flat, xlmap
 from .models import Batch
 
 XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
@@ -67,6 +67,7 @@ class Export(APIView):
         _kind(kind, out=True)
         d = request.data or {}
         sc = {k: d.get(k) for k in ('sc', 'ids', 'per', 'from', 'to', 'sup', 'fn')}
+        sc['flat'] = kind == 'dm' and d.get('flat') is True  # NX-3
         if sc['ids'] is not None and not (isinstance(sc['ids'], list) and all(isinstance(x, str) for x in sc['ids']) and len(sc['ids']) <= 20000):
             raise ApiError('invalid', 'Danh sách dòng cần xuất sai dạng', {'field': 'ids'})
         try:
@@ -77,12 +78,17 @@ class Export(APIView):
         cnt = sv.purdoc.count_txt(kind, sheets) if kind in sv.DOCS else f'{n} dòng'
         if d.get('preview'):
             pv = [{'name': nm, 'cols': [h for _, h in cs], 'n': len(rs), 'rows': [[r.get(k) for k, _ in cs] for r in rs[:6]]} for nm, cs, rs in sheets]
-            return Response({'count': cnt, 'n': n, 'sheets': pv})
+            return Response({'count': cnt, 'n': n, 'sheets': pv, **({'warn': flat.clash(sheets[0][2])} if sc['flat'] else {})})
         if not n:
             raise ApiError('invalid', 'Không có dòng nào trong phạm vi này')
         by = use_appr(d.get('appr'), request.user, 'Người nhà xuất file Excel', chu=True)
-        audit(request, 'export', kind, None, {'sc': sc['sc'] or 'all', 'n': n, 'count': cnt, 'appr': by.name if by != request.user else ''})
-        data = xlmap.dm_book(request.user, extra=sheets[3:], pg=sheets[:3]) if kind == 'dm' else sv.workbook(kind, request.user, sheets[0][2], extra=sheets[1:])
+        audit(request, 'export', kind, None, {'sc': sc['sc'] or 'all', 'n': n, 'count': cnt, 'appr': by.name if by != request.user else '',
+                                              **({'flat': True} if sc['flat'] else {})})
+        if sc['flat']:
+            data = flat.book(request.user, sheets)
+        else:
+            data = (xlmap.dm_book(request.user, extra=sheets[3:], pg=sheets[:3]) if kind == 'dm'
+                    else sv.workbook(kind, request.user, sheets[0][2], extra=sheets[1:]))
         return _file(data, f'{FNAME[kind]}-{timezone.localdate():%Y-%m-%d}.xlsx')
 
 

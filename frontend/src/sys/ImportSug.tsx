@@ -1,6 +1,7 @@
 /* Bước 6 · Phần A (DUYỆT WIREFRAME Hệ thống · Nhập/xuất dữ liệu 2026-10-11, he-thong-nhap-xuat.html · _tests/t50.js):
    IMP-14 khung "Nhóm mới sẽ tạo" (sửa tên / bỏ) · I2 tab "Gợi ý sắp xếp": thẻ trong file → sẽ thành, Đồng ý (Enter) · Sửa (E) · Bỏ qua (Del).
    Máy chủ tính gợi ý + áp khi kiểm tra lại / ghi; ở đây chỉ giữ quyết định. Chưa quyết = giữ như file. */
+import { K } from '../ui/Modal';
 import { useEffect, useRef, useState } from 'react';
 
 export interface Sug { id: number; t: number; rows: number[]; names: string[]; prices: string[]; val: string; ref?: string; note?: string; none?: boolean; grid?: { cells: Record<string, string>; day: boolean } }
@@ -115,7 +116,7 @@ export function SugTab({ sug, dec, setDec, edit, setEdit, paths }: { sug: Sug[];
                   : <input ref={ev} className="fld max-w-[380px]" id="sge" defaultValue={val} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); set(s.id, 'ok', e.currentTarget.value.trim() || s.val); } if (e.key === 'Escape') { e.stopPropagation(); setEdit(null); focus(s.id); } }} />}
                 <button className="btn pri sm" onClick={() => set(s.id, 'ok', ev.current?.value.trim() || s.val)}>Lưu sửa</button><button className="btn sm" onClick={() => { setEdit(null); focus(s.id); }}>Huỷ</button></div>
                 : <div className="flex gap-1.5 flex-wrap">{d ? <button className="btn sm" onClick={() => set(s.id, null)}>Hoàn lại</button> : <>
-                  <button className="btn pri sm" id={'sgo-' + s.id} onClick={() => set(s.id, 'ok')}>Đồng ý · Enter</button>
+                  <button className="btn pri sm" id={'sgo-' + s.id} onClick={() => set(s.id, 'ok')}>Đồng ý<K>Enter</K></button>
                   <button className="btn sm" onClick={() => setEdit(s.id)}>Sửa · E</button>
                   <button className="btn sm" onClick={() => set(s.id, 'skip')}>Bỏ qua · Del</button></>}</div>}
             </div>;

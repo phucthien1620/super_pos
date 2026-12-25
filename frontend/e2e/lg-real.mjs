@@ -40,12 +40,13 @@ try {
   ok(!!a && a[0] === 576, 'In thử K80 trước khi đổi: ảnh 576 chấm ' + JSON.stringify(a));
   await pg.locator('[data-t=shop]').click(); await w();
   const png = Buffer.from((await pg.evaluate(() => { const c = document.createElement('canvas'); c.width = 600; c.height = 200; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 600, 200); x.fillStyle = '#000'; x.fillRect(0, 0, 600, 200); return c.toDataURL('image/png'); })).split(',')[1], 'base64');
-  await pg.fill('#s-name', 'Ngũ kim Minh Phát');
+  if ((await pg.inputValue('#s-name')) !== 'Ngũ kim Minh Phát') { await pg.fill('#s-name', 'Ngũ kim Minh Phát'); await pg.click('#shop-save'); await w(800); }
+  await pg.locator('[data-t=look]').click(); await w(); /* HT-2: logo, phông, cỡ chữ ở trang Giao diện phiếu */
   await pg.setInputFiles('#s-logo', { name: 'logo.png', mimeType: 'image/png', buffer: png }); await w(600);
   await pg.selectOption('#s-logow', 'l'); await pg.selectOption('#s-fz-K80', '1.3'); await pg.click('#shop-save'); await w(800);
   const st = (await call('GET', 'catalog')).shop.store;
   ok(/^data:image\/png;base64,/.test(st.logo ?? '') && st.logoW === 'l' && st.fz?.K80 === 1.3 && st.fz?.A4 === 1, 'LƯU: máy chủ lưu logo PNG, cỡ logo Lớn, cỡ chữ K80 130%');
-  await pg.reload(); await w(500); await login(); await pg.locator('[data-t=shop]').click(); await w();
+  await pg.reload(); await w(500); await login(); await pg.locator('[data-t=look]').click(); await w();
   ok((await pg.getByTestId('logo-th').count()) === 1 && (await pg.inputValue('#s-fz-K80')) === '1.3' && (await pg.inputValue('#s-logow')) === 'l', 'tải lại: logo, cỡ logo, cỡ chữ còn');
   const b = await testK80();
   ok(!!b && b[0] === 576 && a && b[1] > a[1] * 1.3, 'In thử K80 sau khi đổi: vẫn 576 chấm (giấy giữ khổ), phiếu dài ra (logo + chữ 130%) ' + JSON.stringify([a, b]));

@@ -11,6 +11,7 @@ from . import party as pt
 from . import services as sv
 from . import ship as sh
 from . import short as bt
+from . import ud
 from . import work as wk
 from .models import Customer
 
@@ -29,7 +30,8 @@ class CustomerOne(APIView):
         return Response(sv.customer_one(cid))
 
     def put(self, request, cid):
-        return Response(sv.save_customer({**request.data, 'id': cid}, request.user, request))
+        r, lost = sv.put_customer(cid, request.data, request.user, request)
+        return Response({**r, 'lost': lost} if lost else r)  # chống ghi đè: ô trùng đã giữ bản máy khác → máy báo người dùng
 
 
 class Card(APIView):
@@ -71,6 +73,18 @@ class Invoices(APIView):
         return Response(sv.sell(request.data, request.user, request), status=201)
 
 
+class InvoiceSn(APIView):
+    """BH-5 W5 ghi model / serial sau khi bán {i, m, sn}."""
+    def post(self, request, no):
+        return Response(sv.set_sn(no, request.data, request.user, request))
+
+
+class InvoiceCust(APIView):
+    """HD-DK1 đổi khách của HĐ {cid, why, appr}."""
+    def post(self, request, no):
+        return Response(sv.set_cust(no, request.data, request.user, request))
+
+
 class Returns(APIView):
     def post(self, request):
         return Response(sv.give_back(request.data, request.user, request), status=201)
@@ -90,9 +104,19 @@ class Adjs(APIView):
 class Ships(APIView):
     """Giao nhận: GET phiếu giao (chưa xong + xong trong ?days ngày) + người giao · POST {no, do: start | done | fail, …}."""
     def get(self, request):
+        if request.query_params.get('no'):  # LS-1 quét tem chờ lấy
+            return Response(sh.one(request.query_params['no']))
+        if request.query_params.get('hd'):  # DTR-1 hộp Đổi / Trả: HĐ còn chưa giao / chưa thu?
+            return Response(sh.cho_tra(request.query_params['hd']))
+        if request.query_params.get('ph'):  # POS-1 A1 địa chỉ đã giao theo SĐT
+            return Response(sh.by_phone(request.query_params['ph']))
         return Response(sh.state(request.query_params.get('days') or 7))
 
     def post(self, request):
+        if request.data.get('do') == 'luot':  # GN-8 giao theo lượt
+            return Response(sh.luot(request.data, request.user, request))
+        if request.data.get('do') == 've':  # GN-9 người giao về: quét nhiều phiếu, một lần ghi
+            return Response(sh.ve(request.data, request.user, request))
         return Response(sh.act(str(request.data.get('no') or ''), request.data, request.user, request))
 
 
@@ -166,7 +190,51 @@ class Pick(APIView):
 class Roles(APIView):
     """KH-1C6 tab "Mua hộ / Giới thiệu" của hồ sơ khách (nhân viên ngoài: không có hoa hồng)."""
     def get(self, request, cid):
-        return Response(hh.roles(cid, request.user))
+        return Response(hh.roles(cid, request.user, request.query_params))
+
+
+class Hhr(APIView):
+    """MHH-1 B1 mức hưởng (Chủ / Người nhà)."""
+    permission_classes = [Mgr]
+
+    def put(self, request, cid):
+        from .hhr import save
+        return Response(save(cid, request.data, request.user, request))
+
+
+class HhQuote(APIView):
+    """MHH-1 B2 POS xem hưởng bill đang bán."""
+    def post(self, request):
+        from .hhr import quote
+        return Response(quote(request.data, request.user))
+
+
+class HhLines(APIView):
+    """MHH-1 B3 bậc dòng (Chủ / Người nhà)."""
+    permission_classes = [Mgr]
+
+    def get(self, request):
+        return Response(hh.lines(request.query_params.get('cid'), request.query_params.get('no'), request.user))
+
+
+class HhAdd(APIView):
+    """MHH-1 B3 hưởng thêm (Chủ / Người nhà)."""
+    permission_classes = [Mgr]
+
+    def post(self, request):
+        return Response(hh.add(request.data, request.user, request), status=201)
+
+
+class CustHd(APIView):
+    """MHH-1 A2 tab Hoá đơn lọc người mua hộ."""
+    def get(self, request, cid):
+        return Response(pt.hd(cid, request.query_params))
+
+
+class RolesInv(APIView):
+    """MHH-1 A1 HĐ của một dòng (tự mua / mua hộ / giới thiệu một khách), 50 HĐ mỗi lần."""
+    def get(self, request, cid):
+        return Response(hh.roles_inv(cid, request.user, request.query_params))
 
 
 class Hh(APIView):
@@ -195,3 +263,117 @@ class Merge(APIView):
         if request.data.get('preview'):
             return Response(mg.preview(request.data, request.user))
         return Response(mg.merge(request.data, request.user, request))
+
+
+class Free(APIView):
+    """LV-2 món ngoài danh mục: GET ?q=&w= (mọi người; nhân viên không nhận vốn) · POST thêm (Chủ / Người nhà)."""
+    def get(self, request):
+        from . import free
+        q = request.query_params
+        return Response(free.listing(request.user, q.get('q', ''), q.get('w', '')))
+
+    def post(self, request):
+        from . import free
+        if not request.user.mgr:
+            raise ApiError('forbidden', 'Chỉ Chủ / Người nhà thêm vào danh sách', status_code=403)
+        return Response(free.add(request.data, request.user, request), status=201)
+
+
+class FreeOne(APIView):
+    """LV-2: PUT sửa · DELETE xoá (Chủ / Người nhà; bill cũ giữ nguyên)."""
+    permission_classes = [Mgr]
+
+    def put(self, request, fid):
+        from . import free
+        return Response(free.edit(fid, request.data, request.user, request))
+
+    def delete(self, request, fid):
+        from . import free
+        return Response(free.drop(fid, request.user, request))
+
+
+class FreeHist(APIView):
+    """LV-2: khách này mua cùng tên lần trước (3 lần) + giá chung gần nhất."""
+    def get(self, request):
+        from . import free
+        q = request.query_params
+        return Response(free.hist(q.get('cid', ''), q.get('name', ''), request.user))
+
+
+class Names(APIView):
+    """BDH-1 C4: lịch sử đổi tên · ?k=kh|ncc&id=…"""
+    def get(self, request):
+        return Response(sv.names(request.query_params.get('k', 'kh'), request.query_params.get('id', '')))
+
+
+class HotV(APIView):
+    """LCH-1: GET loại hay bán {pid: [khoá loại…]} (mọi vai trò: chỉ là thứ tự, không có giá / vốn)."""
+    def get(self, request):
+        from .hotv import hotv
+        return Response(hotv())
+
+
+class Ud(APIView):
+    """UD-1 POST {lines} → ưu đãi đơn này {id, n, giao, next} (không có lãi / % / quỹ — nhân viên cũng gọi được)"""
+    def post(self, request):
+        return Response(ud.quote(request.data))
+
+
+class Vc(APIView):
+    """UD-1 đợt 2 phiếu mua hàng. GET ?code=&cid=&sub= → một phiếu + why (lý do không dùng được) · ?cid= → phiếu của khách · không tham số → sổ (mới nhất, ≤ 500, ?st=)
+    POST {code} → ghi một lần in (in lại ghi "IN LẠI lần n")"""
+    def get(self, request):
+        from decimal import Decimal
+        from .models import Customer, Voucher
+        p, qs = request.query_params, Voucher.objects.select_related('inv', 'used', 'customer').order_by('-id')
+        if p.get('soon'):  # UD-1 đợt 3 Việc cần làm "Phiếu sắp hết hạn" (Chủ / Người nhà)
+            if not request.user.mgr:
+                raise ApiError('forbidden', 'Chỉ Chủ / Người nhà', status_code=403)
+            return Response({'vouchers': ud.soon()})
+        if p.get('code'):
+            v = qs.filter(code=p['code'].strip().upper()[:12]).first()
+            if not v:
+                raise ApiError('not_found', f'Không có phiếu mua hàng {p["code"].strip().upper()[:12]}', status_code=404)
+            c = Customer.objects.filter(pk=p.get('cid')).first() if p.get('cid') not in (None, '', 'walk') else None
+            try:
+                sub = Decimal(p.get('sub') or 0)
+            except Exception:  # noqa: BLE001
+                sub = Decimal(0)
+            return Response({**ud.vc_out(ud.ready(v)), 'why': ud.why_not(v, c, sub)})
+        if p.get('cid'):
+            qs = qs.filter(customer_id=p['cid'])
+        if p.get('st') in ('cho', 'con', 'dung', 'huy'):
+            qs = qs.filter(st=p['st'])
+        return Response({'vouchers': [ud.vc_out(ud.ready(v)) for v in qs[:500]]})
+
+    def post(self, request):
+        from django.db.models import F
+        from .models import Voucher
+        k = str(request.data.get('code') or '').strip().upper()[:12]
+        if request.data.get('bao'):  # UD-1 đợt 3: đã báo khách phiếu sắp hết hạn → ẩn nhắc
+            from django.utils import timezone
+            if not request.user.mgr:
+                raise ApiError('forbidden', 'Chỉ Chủ / Người nhà', status_code=403)
+            if not Voucher.objects.filter(code=k).update(bao=timezone.now()):
+                raise ApiError('not_found', f'Không có phiếu mua hàng {k}', status_code=404)
+            return Response({'ok': True})
+        if not Voucher.objects.filter(code=k).update(prn=F('prn') + 1):
+            raise ApiError('not_found', f'Không có phiếu mua hàng {k}', status_code=404)
+        return Response(ud.vc_out(Voucher.objects.select_related('inv', 'used', 'customer').get(code=k)))
+
+
+class OffSales(APIView):
+    """OFF-1 Đợt 2: GET bill cần xem · POST gửi bù một bill bán lúc mất kết nối (kèm X-Off-Key)."""
+    def get(self, request):
+        from . import offline
+        return Response(offline.xem(request))
+
+    def post(self, request):
+        from . import offline
+        return Response(offline.put(request.data, request), status=201)
+
+
+class OffSaleOne(APIView):
+    def post(self, request, oid):
+        from . import offline
+        return Response(offline.act(oid, request.data, request))

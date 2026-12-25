@@ -12,7 +12,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
   const pg = await br.newPage({ viewport: { width: W, height: H } }), errs = [];
   pg.on('pageerror', (e) => errs.push(e.message));
   const w = (t = 200) => pg.waitForTimeout(t), ev = (f, a) => pg.evaluate(f, a);
-  const toast = async () => (await pg.locator('[role=status]').allTextContents()).join(' ');
+  const toast = async () => (await pg.locator('[role=status], [data-testid=toast-err]').allTextContents()).join(' ');
   const role = async (r) => { await pg.getByRole('button', { name: 'Mở menu chức năng' }).click(); await w(); await pg.locator('label:has-text("Vai trò") select').selectOption(r); await pg.getByRole('button', { name: 'Đóng menu' }).click(); await w(400); };
   const shop = async () => { await ev(() => { location.hash = '#/'; }); await w(300); await ev(() => { location.hash = '#/mau-in'; }); await w(500); await pg.locator('[data-t=shop]').click(); await w(); };
   await pg.goto(URL + '?fresh'); await pg.waitForSelector('[data-pid]');
@@ -35,11 +35,11 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
   /* mẫu phiếu */
   await pg.locator('[data-t="Bill khách"]').click(); await w();
   ok(/K80 Rất lớn/.test(await pg.getByTestId('fz-note').innerText()) && /logo: có/.test(await pg.getByTestId('fz-note').innerText()) && (await pg.locator('[data-testid=previews] [data-testid=prt-logo]').count()) === 3, 'mẫu Bill khách: ghi chú cỡ chữ + logo, 3 khổ có logo');
-  await pg.locator('label', { hasText: 'Logo (trên tên cửa hàng)' }).locator('input').uncheck(); await w();
+  await pg.locator('[data-testid=opt-box] [data-o=logo]').uncheck(); await w();
   ok((await pg.locator('[data-testid=previews] [data-testid=prt-logo]').count()) === 0, 'tắt khối Logo cho mẫu Bill khách: 3 khổ không còn logo');
-  await pg.locator('label', { hasText: 'Logo (trên tên cửa hàng)' }).locator('input').check(); await w();
+  await pg.locator('[data-testid=opt-box] [data-o=logo]').check(); await w();
   await pg.locator('[data-t="Phiếu soạn hàng"]').click(); await w();
-  ok(!(await pg.locator('label', { hasText: 'Logo (trên tên cửa hàng)' }).count()), 'mẫu không có đầu phiếu cửa hàng (Phiếu soạn): không có khối Logo');
+  ok(!(await pg.locator('[data-testid=opt-box] [data-o=logo]').count()), 'mẫu không có đầu phiếu cửa hàng (Phiếu soạn): không có khối Logo');
   await pg.locator('[data-t="Bill khách"]').click(); await w(); await pg.getByRole('button', { name: 'In thử' }).click(); await w();
   ok((await pg.locator('[data-modal] [data-testid=prt-logo]').count()) === 1 && (await pg.locator('[data-modal] label', { hasText: 'Logo (trên tên cửa hàng)' }).count()) === 1, 'hộp In: phiếu có logo, có ô bật / tắt Logo');
   await pg.keyboard.press('Escape'); await w();

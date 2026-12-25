@@ -20,9 +20,9 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
   const ph = W < 800, ctx = await br.newContext({ viewport: { width: W, height: H } }), pg = await ctx.newPage(), kb = pg.keyboard, w = (t = 400) => pg.waitForTimeout(t);
   pg.on('pageerror', (e) => errs.push(e.message));
   const esc = async () => { while (await pg.locator('[data-modal]').count()) { await kb.press('Escape'); await w(200); } };
-  const toast = async () => (await pg.locator('[role=status]').allTextContents()).join(' ');
+  const toast = async () => (await pg.locator('[role=status], [data-testid=toast-err]').allTextContents()).join(' ');
   const tile = () => pg.locator(`[data-pid="${PID}"]`).first(), lines = () => pg.locator('[data-testid=line]');
-  const tot = (i) => lines().nth(i).getByTestId('ln-tot').innerText(), chip = (i) => lines().nth(i).locator('[data-testid=ln-tags] button.tag').first().innerText().catch(() => '');
+  const tot = (i) => lines().nth(i).getByTestId('ln-tot').inputValue(), chip = (i) => lines().nth(i).locator('[data-testid=ln-tags] button.tag').first().innerText().catch(() => '');
   const pick = async (q) => { await tile().locator('[data-amt]').click(); await w(); await pg.locator(`[data-q="${q}"]`).click(); await w(); };
   const cartOpen = async () => { if (ph && !(await lines().first().isVisible())) { await pg.getByLabel('Xem giỏ').click(); await w(); } };
   const cartClose = async () => { if (ph && await pg.getByRole('button', { name: 'Thu giỏ' }).count()) { await pg.getByRole('button', { name: 'Thu giỏ' }).click(); await w(); } };

@@ -12,4 +12,5 @@ urlpatterns = [  # Kho K1
     path('stock/xh', v.Xh.as_view()),
     path('stock/xh/<str:no>/undo', v.XhUndo.as_view()),
     path('stock/card', v.Card.as_view()),
+    path('stock/overview', v.Overview.as_view()),
 ]

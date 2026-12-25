@@ -47,3 +47,10 @@ export function warBill(s: string, from?: Date) {
   return r.k === 'val' ? `${r.text} (đến ${fmtDate(warEnd(r, from))})` : r.k === 'none' ? 'Không bảo hành' : String(s || '');
 }
 export const sameWar = (a: string, b: string) => { const x = warParse(a), y = warParse(b); return x.k === y.k && (x.k !== 'val' || (y.k === 'val' && x.text === y.text)); };
+/* BHI-1 phiếu BH: thời hạn · từ ngày (ngày bán) → đến ngày · hết hạn (đến ngày trước hôm nay, như máy chủ khi tiếp nhận BH) */
+export function warSpan(w: string, from: Date, today = new Date()) {
+  const r = warParse(w);
+  if (r.k !== 'val') return null;
+  const f = new Date(from.getFullYear(), from.getMonth(), from.getDate()), to = warEnd(r, f), t0 = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  return { text: r.text, from: fmtDate(f), to: fmtDate(to), exp: to < t0 };
+}

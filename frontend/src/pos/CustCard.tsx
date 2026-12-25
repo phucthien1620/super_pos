@@ -4,12 +4,13 @@
    Lát D: hiện đủ 3 SĐT "số (Nhãn · Tên người)", ✎ Sửa SĐT ngay trên thẻ (mọi vai trò, máy chủ ghi nhật ký); ± Điều chỉnh nợ (Alt+E, Chủ / Người nhà có PIN Chủ)
    + 3 phiếu điều chỉnh gần nhất. Lát E: Sổ nợ · đối chiếu (Alt+A) → sổ nợ khách theo kỳ + chốt đối chiếu. */
 import { MoreList } from '../ui/MoreList';
+import { CName } from '../ui/CName';
 import { useEffect, useState } from 'react';
 import { api, MOCK } from '../lib/api';
 import { fmt, groupOf } from '../lib/pricing';
 import { byId } from '../data/mock';
 import { noteScope } from '../lib/variant';
-import { Modal } from '../ui/Modal';
+import { Modal, K } from '../ui/Modal';
 import { PhonesEd } from '../ui/PhonesEd';
 import { phonesOf, who, type Phone } from '../lib/party';
 import { dmy } from '../lib/pur';
@@ -33,10 +34,10 @@ export function CustCard({ onClose, onCust, onDebt, onHist }: { onClose: () => v
   ].sort((x, y) => x.ago - y.ago); /* MH-1: 5 dòng + Xem thêm (trước: cắt cứng 5) */
   const noDebt = c.type === 'walk' || (!c.limit && !c.debt);
   return (
-    <Modal size="md" title={<>{c.name} <span className="font-normal text-muted text-[12px]">{TYPE[c.type]}{c.member ? ' · thành viên' : ''}</span></>} onClose={onClose}
+    <Modal size="md" title={<><CName name={c.name} nick={c.nick} org={c.kind === 'tc'} /> <span className="font-normal text-muted text-[12px]">{TYPE[c.type]}{c.member ? ' · thành viên' : ''}</span></>} onClose={onClose}
       footer={<><span className="mr-auto self-center text-[11.5px] text-muted">Shift+F4 mở thẻ này</span>
         {c.type !== 'walk' && <a className="btn" data-testid="cc-full" href={'#/doi-tac?kh=' + encodeURIComponent(c.id)} onClick={onClose}>Hồ sơ đầy đủ</a>}
-        <button className="btn pri" onClick={() => { onClose(); onCust(); }}>Đổi khách · F4</button></>}>
+        <button className="btn pri" onClick={() => { onClose(); onCust(); }}>Đổi khách<K>F4</K></button></>}>
       <div data-testid="cc-body" className="text-[12.5px]">
         <div className="grid grid-cols-[96px_minmax(0,1fr)] gap-x-2 gap-y-1">
           <span className="text-muted">SĐT</span>{ed ? <div><PhonesEd pre="ce" compact value={ed} onChange={setEd} onEnter={() => void savePh()} />

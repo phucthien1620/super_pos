@@ -11,7 +11,7 @@ import { fmt } from '../lib/pricing';
 import type { KRow, Product } from '../lib/types';
 import { vparts } from '../lib/variant';
 import { HelpBtn } from '../ui/Help';
-import { Modal } from '../ui/Modal';
+import { Modal, K } from '../ui/Modal';
 
 /* nhánh khai được dải: không thuộc tính trước = ''; một thuộc tính trước = mọi giá trị của nó; nhiều hơn = nhánh đã có loại / dòng dải (khai ở Khai loại) */
 export function kBranches(E: Product) {
@@ -40,7 +40,7 @@ export function Khung({ E, up, toast }: { E: Product; up: () => void; toast: (t:
   const off = rows.length && !er.length ? kOffAll(E) : 0; /* O-2: loại khác giá / vốn theo khung, chưa áp */
   return <section className="border border-line rounded-lg p-2 mb-2" data-help="khung" data-testid="khung">
     {off > 0 && <div className="alert warn !flex flex-wrap items-center gap-1.5 mb-1.5 text-[12.5px]" data-testid="kh-off">● Khung đã sửa · <b>{off} loại</b> khác giá / vốn theo khung, chưa áp{kh.pend ? ' (đã lưu khung, chưa áp)' : ''}.
-      <button className="btn pri sm" onClick={() => setDlg('apply')}>Xem trước &amp; áp · Alt+G</button></div>}
+      <button className="btn pri sm" onClick={() => setDlg('apply')}>Xem trước &amp; áp<K>Alt+G</K></button></div>}
     <h3 className="flex flex-wrap items-center gap-1.5 text-[13.5px] font-bold mb-1">Khung &amp; giá theo dải <HelpBtn id="khung" /><span className="flex-1" />
       <label className="text-[12px] font-normal inline-flex items-center gap-1">làm tròn lên <select className="fld !h-7 !w-auto" id="kh-rnd" value={kh.rnd} onChange={(e) => { kh.rnd = +e.target.value; sv(); }}>
         {[500, 1000].map((r) => <option key={r} value={r}>{fmt(r)}đ</option>)}</select></label></h3>
@@ -79,7 +79,7 @@ export function Khung({ E, up, toast }: { E: Product; up: () => void; toast: (t:
 }
 
 type DP = { E: Product; onClose: () => void; done: (m: string) => void };
-const foot = (id: string, t: string, go: () => void, off = false) => <><span className="flex-1" /><button className="btn pri" id={id} disabled={off} onClick={go}>{t} · Ctrl+Enter</button></>;
+const foot = (id: string, t: string, go: () => void, off = false) => <><span className="flex-1" /><button className="btn pri" id={id} disabled={off} onClick={go}>{t}<K>Ctrl+Enter</K></button></>;
 const pctIn = (v: string, set: (s: string) => void, id: string) => <label className="lbl">Số tiền ±% <input className="fld" id={id} inputMode="decimal" value={v} onChange={(e) => set(e.target.value)} /></label>;
 
 function CopyB({ E, brs, onClose, done }: DP & { brs: string[] }) {
@@ -90,7 +90,7 @@ function CopyB({ E, brs, onClose, done }: DP & { brs: string[] }) {
     const keep = rows.filter((r) => r.b !== t); rows.splice(0, rows.length, ...keep, ...add);
     done(`Đã chép ${add.length} dải ${bLab(f)} → ${bLab(t)}${+p ? ` (${+p > 0 ? '+' : ''}${p}%)` : ''} · sửa số tiền từng dòng nếu cần`);
   };
-  return <Modal size="sm" title="Chép dải sang bản khác" onClose={onClose} footer={foot('cb-ok', 'CHÉP', go)}>
+  return <Modal ce fit size="sm" title="Chép dải sang bản khác" onClose={onClose} footer={foot('cb-ok', 'CHÉP', go)}>
     <label className="lbl">Từ nhánh <select className="fld" id="cb-f" value={f} onChange={(e) => setF(e.target.value)}>{src.map((b) => <option key={b} value={b}>{bLab(b)}</option>)}</select></label>
     <label className="lbl">Sang nhánh <select className="fld" id="cb-t" value={t} onChange={(e) => setT(e.target.value)}>{brs.map((b) => <option key={b} value={b}>{bLab(b)}</option>)}</select></label>
     {pctIn(p, setP, 'cb-p')}<p className="text-[11.5px] text-muted">Dải của nhánh đích bị thay bằng dải chép sang.</p>
@@ -105,7 +105,7 @@ function PasteB({ E, brs, onClose, done }: DP & { brs: string[] }) {
     done(`Đã thay dải ${[...bs].map(bLab).join(', ') || 'của hàng'}${r.bad.length ? ` · bỏ ${r.bad.length} dòng lỗi` : ''} · bấm Xem trước & áp giá`);
   };
   const ex = i ? `${A.slice(0, i).map((a) => a.values[0] ?? a.label).join(' ')} 20-29 40000` : '20-29 40000';
-  return <Modal size="md" title="Dán bảng giá NCC" onClose={onClose} footer={foot('ps-ok', 'THAY DẢI CÁC NHÁNH ĐÃ DÁN', go, !r.ok.length)}>
+  return <Modal ce fit size="md" title="Dán bảng giá NCC" onClose={onClose} footer={foot('ps-ok', 'THAY DẢI CÁC NHÁNH ĐÃ DÁN', go, !r.ok.length)}>
     <p className="text-[12px] text-muted mt-0">Mỗi dòng một dải: <code>{ex}</code> = giá sợi · thêm <code>/số</code> sau số tiền = theo số. Dán từ Zalo / email / Excel.</p>
     <textarea className="fld" id="ps-t" rows={6} autoFocus value={t} onChange={(e) => setT(e.target.value)} />
     <div className="text-[12px] border border-line rounded p-1.5 mt-1" data-testid="ps-pv"><b>{r.ok.length} dòng hiểu được</b>{r.ok.length > 0 && ': ' + r.ok.map((x) => `${bLab(x.b)} ${x.f}–${x.t} ${fmt(x.amt)}${x.how === 'so' ? '/số' : ''}`).join(' · ')}
@@ -122,7 +122,7 @@ function FromP({ E, onClose, done }: DP) {
     for (const r of kh.rows) r.b.split('|').slice(0, i).forEach((v, j) => { if (!v) return; const d = defOf(A[j]); if (!d.values.includes(v)) d.values = nat([...d.values, v]); if (!A[j].values.includes(v)) A[j].values = nat([...A[j].values, v]); });
     done(`Đã chép khung ${s.name} (${pc >= 0 ? '+' : ''}${pc}%) · bấm Xem trước & áp giá`);
   };
-  return <Modal size="sm" title="Chép khung từ hàng khác" onClose={onClose} footer={foot('fr-ok', 'CHÉP KHUNG', go, !src.length)}>
+  return <Modal ce fit size="sm" title="Chép khung từ hàng khác" onClose={onClose} footer={foot('fr-ok', 'CHÉP KHUNG', go, !src.length)}>
     {src.length ? <><label className="lbl">Hàng nguồn <select className="fld" id="fr-p" value={id} onChange={(e) => setId(e.target.value)}>{src.map((x) => <option key={x.id} value={x.id}>{x.name} ({khOf(x)!.rows.length} dải)</option>)}</select></label>
       {pctIn(p, setP, 'fr-pc')}<p className="text-[11.5px] text-muted">Chép cả nhánh, dải, cách tính; số tiền × (1 ± %) rồi làm tròn 100đ. Khung đang có bị thay.</p></>
       : <p className="text-[12.5px]" data-testid="fr-none">Chưa có hàng nào cùng số thuộc tính có Khung &amp; giá.</p>}
@@ -132,7 +132,7 @@ function FromP({ E, onClose, done }: DP) {
 function ApplyB({ E, onClose, done }: DP) {
   const P = kPlan(E), [own, setOwn] = useState(false);
   const go = () => { const r = kApply(E, own); done(`Đã áp: ${r.nw.length} loại mới · ${r.ch.length} đổi giá${r.cv.length ? ` · ${r.cv.length} loại vốn` : ''}${own && r.own.length ? ` · đè ${r.own.length} giá riêng` : ''}`); };
-  return <Modal size="sm" title="Xem trước áp Khung & giá" onClose={onClose} footer={foot('ap-ok', 'ĐỒNG Ý ÁP', go)}>
+  return <Modal ce fit size="sm" title="Xem trước áp Khung & giá" onClose={onClose} footer={foot('ap-ok', 'ĐỒNG Ý ÁP', go)}>
     <p data-testid="kh-sum" className="mt-0">Sẽ tạo <b>{P.nw.length} loại mới</b> · đổi giá <b>{P.ch.length} loại</b> · giữ nguyên {P.same} loại · <b>{P.own.length}</b> loại có giá ● riêng (sửa tay ở bảng loại) không bị đè.{P.cv.length > 0 && <> · vốn: <b>{P.cv.length} loại</b> {cmOf(E) === 'cd' ? 'đổi vốn cố định' : 'chưa có vốn được điền'}</>}</p>
     {P.own.length > 0 && <label className="flex items-center gap-1.5"><input type="checkbox" id="ap-own" checked={own} onChange={(e) => setOwn(e.target.checked)} /> Áp cả giá riêng ({P.own.length} loại)</label>}
     <p className="text-[11.5px] text-muted">Bỏ một số khỏi khung thì loại đó không bị xoá. Lưu hồ sơ để ghi; máy chủ tính lại đúng như trên.</p>

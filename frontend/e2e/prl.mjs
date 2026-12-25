@@ -60,7 +60,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     await kb.press('Enter'); await w();
     ok((await act()) === 'f' && /Đã chọn 2/.test(await pg.getByTestId('pr-sum').textContent()), 'Enter về ô tìm; chân hộp: đã chọn 2 dòng');
     await kb.down('F3'); await w();
-    ok(/V .* · L \d+%/.test(await pg.locator('td[data-it="ong|21-1.6"]').textContent()), 'giữ F3: ô có vốn / lãi');
+    ok(/Vốn .* · lãi \d+%/.test(await pg.locator('td[data-it="ong|21-1.6"]').textContent()), 'giữ F3: ô có vốn / lãi');
     await kb.up('F3'); await w();
     await pg.getByLabel('Ẩn cột Đạt Hoà').click(); await w();
     ok((await brands()).join(',') === 'BÌNH MINH,HOA SEN,STOMAN' && await pg.getByTestId('pr-unhide').isVisible(), 'C2: ✕ trên cột ẩn Đạt Hoà, có chip "+ Đạt Hoà"');

@@ -4,13 +4,13 @@ Chạy trong services.run (kiểm tra = cùng đường ghi trong giao dịch r�
 import copy
 import re
 
-from catalog.codes import code_clash, norm_val
+from catalog.codes import code_clash, name_clash, norm_val
 from catalog.models import Category, Product
 from catalog.services import cat_tree, put_setting, setting
 
 COLS = {
     'tt': [('attr', 'Thuộc tính'), ('pre', 'Tiền tố'), ('suf', 'Hậu tố'), ('sp', 'Hậu tố cách khoảng'), ('syn', 'Tên gọi khác ký hiệu'), ('kind', 'Kiểu'),
-           ('val', 'Giá trị'), ('code', 'Mã giá trị (SKU)'), ('alias', 'Tên gọi khác'),
+           ('val', 'Giá trị'), ('name', 'Tên hiển thị'), ('code', 'Mã giá trị (SKU)'), ('alias', 'Tên gọi khác'),
            ('arch', 'Lưu trữ')],
     'nhom': [('path', 'Đường dẫn nhóm'), ('id', 'Mã nhóm'), ('cm', 'Cách tính vốn'), ('war', 'Bảo hành'), ('wn', 'Điều kiện BH'), ('pre', 'Bộ mẫu hàng mới'),
              ('n', 'Số hàng (chỉ xem)')],
@@ -24,8 +24,10 @@ NOTE = {
            'syn': 'Tên khác của ký hiệu để gõ tìm, cách dấu phẩy (vd phi, D cho Ø; t cho Tấn). "-" = bỏ',
            'kind': 'Chữ hoặc Số (Số: không khai từng giá trị, dải số khai ở Khung & giá). Trống = giữ nguyên; thuộc tính đang dùng không đổi kiểu',
            'val': 'Một giá trị (21, 1.6, Inox). Giá trị chưa có thì máy thêm. Không xoá giá trị qua file (xoá ở màn Thuộc tính)',
+           'name': 'Tên hiện ở POS, bill, tem (vd Phi 21 (DN15)). Trống = tiền tố + giá trị + hậu tố · "-" = bỏ tên đặt riêng',
            'code': 'Mã của giá trị trong mã SKU, chữ / số không dấu ≤ 8 ký tự (vd IN). Trống = máy tự tạo / giữ nguyên',
-           'alias': 'Tên khác để gõ tìm (vd Ø21 = DN15). "-" = bỏ', 'arch': 'Có = lưu trữ (ẩn khi chọn cho hàng mới) · Không = dùng lại. Trống = giữ nguyên'},
+           'alias': 'Tên khác để gõ tìm, nhiều tên cách dấu phẩy (vd DN15, 1/2"). Không in. "-" = bỏ',
+           'arch': 'Có = lưu trữ (ẩn khi chọn cho hàng mới) · Không = dùng lại. Trống = giữ nguyên'},
     'nhom': {'path': 'Đường dẫn đầy đủ, tối đa 3 cấp (Điện nước > Ống nhựa > PPR). Chưa có thì máy tạo. Đổi tên: sửa chữ cuối, giữ Mã nhóm',
              'id': 'Máy cấp, khoá để sửa (đổi tên). Thêm nhóm mới: để trống. Đổi nhóm cha làm ở màn Nhóm hàng',
              'cm': 'BQ (bình quân) hoặc CĐ (cố định). Trống = giữ nguyên · "-" = theo nhóm cha / cửa hàng',
@@ -83,6 +85,7 @@ def tt_run(rows, mode, user, request, write=True):
         by.setdefault(_n(a.get('label') or a['key']), a)
         by.setdefault(_n(a['key']), a)
     old_clash = {a['key']: code_clash(a) for a in before}
+    old_names = {a['key']: name_clash(a) for a in before}
     for r in rows:
         lb, val = txt(r.get('attr')), txt(r.get('val'))
         x = {'r': r['r'], 'k': 'same', 'name': lb, 'attrs': val, 'code': txt(r.get('code'))}
@@ -156,13 +159,17 @@ def tt_run(rows, mode, user, request, write=True):
                         raise RowErr('code', 'Mã giá trị: chữ / số không dấu, tối đa 8 ký tự')
                     a.setdefault('codes', {})[v] = code
                     ch.append('code')
-                al = txt(r.get('alias'))
-                if al and (new_v or ok_edit) and (a.get('alias') or {}).get(v, '') != ('' if al == '-' else al):
-                    if al == '-':
-                        (a.get('alias') or {}).pop(v, None)
-                    else:
-                        a.setdefault('alias', {})[v] = al[:40]
-                    ch.append('alias')
+                for f, n in (('alias', 120), ('name', 40)):  # TT-1: tên khác (nhiều tên) · tên hiển thị
+                    al, k = txt(r.get(f)), 'names' if f == 'name' else f
+                    if al and (new_v or ok_edit) and (a.get(k) or {}).get(v, '') != ('' if al == '-' else al):
+                        if al == '-':
+                            (a.get(k) or {}).pop(v, None)
+                        else:
+                            a.setdefault(k, {})[v] = al[:n]
+                        ch.append(f)
+                for n, vs in name_clash(a).items():
+                    if v in vs and not set(vs) <= set(old_names.get(a['key'], {}).get(n, [])):
+                        raise RowErr('name', f'{a["label"]}: tên "{n}" trùng giữa giá trị {" và ".join(vs)}, đặt tên khác')
                 for c, vs in code_clash(a).items():
                     if v in vs and not set(vs) <= set(old_clash.get(a['key'], {}).get(c, [])):
                         raise RowErr('code', f'{a["label"]}: {" và ".join(vs)} cùng mã {c} trong SKU, đặt mã khác cho một giá trị')
@@ -194,7 +201,8 @@ def _used(key):
 
 def tt_rows(keys=None):
     out = []
-    for a in setting('attrDefs'):
+    from catalog.services import attr_defs
+    for a in attr_defs():
         if keys is not None and a['key'] not in keys:
             continue
         base = {'attr': a.get('label') or a['key'], 'pre': a.get('pre') or '', 'suf': a.get('suf') or '', 'sp': 'Có' if a.get('sp') else '',
@@ -202,7 +210,8 @@ def tt_rows(keys=None):
         if not a.get('values'):
             out.append(base)
         for v in a.get('values') or []:
-            out.append(base | {'val': v, 'code': (a.get('codes') or {}).get(v, ''), 'alias': (a.get('alias') or {}).get(v, '')})
+            out.append(base | {'val': v, 'name': (a.get('names') or {}).get(v, ''), 'code': (a.get('codes') or {}).get(v, ''),
+                               'alias': (a.get('alias') or {}).get(v, '')})
     return out
 
 

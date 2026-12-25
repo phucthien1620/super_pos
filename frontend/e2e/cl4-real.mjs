@@ -63,14 +63,14 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     const lk = L(NA).first();
     ok(/^18 m · /.test(await lk.locator('button.tag').filter({ hasText: ' m' }).first().innerText()) && /cân rồi gõ số kg/.test(await lk.innerText()), `${W}: dòng giỏ giữ kg, chip cắt ghi 18 m, nhắc cân`);
     await lk.getByLabel('Số kg cân thật').fill('1,6'); await lk.getByLabel('Số kg cân thật').press('Enter'); await w();
-    ok(await lk.getByTestId('ln-tot').innerText() === '208.000', `${W}: gõ 1,6 kg cân thật → 208.000`);
+    ok(await lk.getByTestId('ln-tot').inputValue() === '208.000', `${W}: gõ 1,6 kg cân thật → 208.000`);
     /* chip Nguyên cuộn */
     t = await tile(A, NA); await t.click({ position: { x: 20, y: 20 } }); await pg.waitForSelector('[data-cu]'); await w();
     await M().locator('[data-c=roll]').click(); await w();
     ok(await M().locator('[data-cu="cuộn"]').getAttribute('aria-checked') === 'true' && /khui cuộn nguyên, không cắt/.test(await M().getByTestId('cut-cv').innerText()) && /520\.000đ/.test(await M().getByTestId('cut-cv').innerText()), `${W}: chip "Nguyên cuộn 50 m" → 1 cuộn 520.000, khui không cắt`);
     await M().getByRole('button', { name: /THÊM VÀO GIỎ · 1 cuộn/ }).click(); await w(); await cartOpen();
     const lr = L(NA).filter({ hasText: 'không cắt' });
-    ok(await lr.count() === 1 && await lr.getByTestId('ln-tot').innerText() === '520.000' && /50 m · Khui 1 cuộn nguyên \(50 m\) · không cắt/.test(await lr.innerText()), `${W}: dòng cuộn 520.000 · "50 m · Khui 1 cuộn nguyên (50 m) · không cắt"`);
+    ok(await lr.count() === 1 && await lr.getByTestId('ln-tot').inputValue() === '520.000' && /50 m · Khui 1 cuộn nguyên \(50 m\) · không cắt/.test(await lr.innerText()), `${W}: dòng cuộn 520.000 · "50 m · Khui 1 cuộn nguyên (50 m) · không cắt"`);
     ok(await pg.evaluate(() => [...document.querySelectorAll('[data-testid=line]')].every((l) => l.scrollWidth <= l.clientWidth + 1)), `${W}: dòng giỏ không tràn`);
     /* hết cuộn nguyên → chip mờ */
     t = await tile(Z, NZ); await t.click({ position: { x: 20, y: 20 } }); await pg.waitForSelector('[data-cu]'); await w();

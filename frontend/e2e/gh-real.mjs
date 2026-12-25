@@ -17,7 +17,7 @@ ok((await ship(soon.ship)).when === at(20) || (await ship(soon.ship)).when === a
 const br = await chromium.launch(), errs = [];
 const pg = await (await br.newContext({ viewport: { width: 1440, height: 900 } })).newPage(), kb = pg.keyboard, w = (t = 500) => pg.waitForTimeout(t);
 pg.on('pageerror', (e) => errs.push(e.message)); pg.on('dialog', (d) => d.accept());
-const toast = async () => (await pg.locator('[role=status]').allTextContents()).join(' ');
+const toast = async () => (await pg.locator('[role=status], [data-testid=toast-err]').allTextContents()).join(' ');
 try {
   await pg.goto(BASE + '#/'); await pg.waitForSelector('[data-testid=login]'); await w(400);
   await pg.locator('[role=option]', { hasText: 'Chủ' }).click(); await kb.type('204816', { delay: 20 });
@@ -42,7 +42,7 @@ try {
   await pg.fill('#sh-n', 'Khách GH F' + T); await pg.fill('#sh-p', '0908 ' + T); await pg.fill('#sh-a', 'F' + T + ' Lê Lợi');
   await pg.click('#sh-when-d-mai'); await pg.click('#sh-when-p-Chiều'); await pg.click('#sh-ok'); await w(400);
   ok(/hẹn Chiều mai/.test(await toast()), 'GH-1: F8 hẹn Chiều mai');
-  await kb.press('F9'); await pg.waitForSelector('#py-save'); await w(300);
+  await kb.press('F9'); await pg.waitForSelector('#py-ok'); await w(300);
   await kb.press('Control+Enter'); await w(1500);
   while (await pg.locator('[data-modal]').count()) { await kb.press('Escape'); await w(200); }
   const tm = new Date(Date.now() + 86400000).toLocaleDateString('sv');
@@ -59,7 +59,7 @@ try {
   const lg = (await ship(soon.ship)).log.at(-1);
   ok(lg.do === 'when' && lg.from === at(20).slice(0, 10) + lg.from.slice(10) && lg.to === tm + ' Chiều', 'máy chủ: nhật ký đổi hẹn từ → mới');
   /* IN-2 in phiếu giao */
-  await pg.getByRole('button', { name: 'In phiếu giao' }).click(); await w(500);
+  await pg.getByTestId('pg-more').click(); await w(200); await pg.click('#pg-prt'); await w(500);
   await pg.locator('[role=radio]', { hasText: /^K80/ }).click(); await w(300);
   const big = await pg.evaluate(() => { const e = document.querySelector('.prt-K80 .prt-big'); return e && { t: e.textContent.replace(/\u00a0/g, ' '), fw: getComputedStyle(e).fontWeight }; });
   const txt = (await pg.locator('.prt-K80 .prt-kv').innerText()).replace(/\u00a0/g, ' ');

@@ -45,10 +45,10 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     /* GN-6C1 */
     ok(/Cần thu khi giao: 78\.000đ \(gồm phí giao 30\.000đ\)/.test(await txt('[data-testid=pg-cod]')) && !/chịu\)/.test(await txt('[data-testid=pg-cod]')), `${W}: GN-6C1 "Cần thu khi giao: 78.000đ (gồm phí giao 30.000đ)"`);
     ok(new RegExp('Ghi chú: bó riêng ' + T).test(await txt('[data-testid=pg-lnote]')) && await pg.getByTestId('pg-lnote').count() === 1, `${W}: GC-1C2 phiếu giao hiện ghi chú dòng chọn "Phiếu giao" (dòng chỉ soạn thì không)`);
-    await pg.getByRole('button', { name: 'In phiếu giao' }).click(); await w(500);
+    await pg.getByTestId('pg-more').click(); await w(200); await pg.click('#pg-prt'); await w(500);
     { const t = await pg.locator('.prt').innerText();
-      ok(/CẦN THU KHI GIAO/.test(t) && /\(đã gồm phí giao\)\s*30\.000/.test(t) && t.includes('bó riêng ' + T) && !t.includes('kệ ' + T) && t.includes('gọi trước ' + T),
-        `${W}: GN-6C2 / GC-1 phiếu giao in: cần thu + "(đã gồm phí giao) 30.000", ghi chú dòng chọn giao, ghi chú HĐ`); }
+      ok(/CẦN THU KHI GIAO/.test(t) && /\(số trên đã gồm phí giao\)/.test(t) && !/gồm phí giao\)\s*30\.000/.test(t) && t.includes('bó riêng ' + T) && !t.includes('kệ ' + T) && t.includes('gọi trước ' + T),
+        `${W}: GN-6C2 / GC-1 phiếu giao in: cần thu + "(số trên đã gồm phí giao)" không kèm số, ghi chú dòng chọn giao, ghi chú HĐ`); }
     await pg.locator('[data-modal]').last().getByRole('button', { name: 'Đóng', exact: true }).click(); await w(300); await esc();
     ok(/thu 78\.000đ \(gồm phí 30\.000\)/.test(await txt(`[data-pg="${s1.no}"]`)), `${W}: GN-6C1 dòng danh sách "thu 78.000đ (gồm phí 30.000)"`);
     ok(/thu 24\.000đ · phí 30\.000đ cửa hàng chịu/.test(await txt(`[data-pg="${s2.no}"]`)), `${W}: GN-6C1 cửa hàng chịu: dòng danh sách ghi riêng, không cộng vào số thu`);

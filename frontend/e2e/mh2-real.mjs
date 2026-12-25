@@ -15,7 +15,7 @@ const s0 = await stk(), d0 = await debt();
 const br = await chromium.launch(), errs = [];
 const pg = await (await br.newContext({ viewport: { width: 1440, height: 900 } })).newPage(), kb = pg.keyboard, w = (t = 500) => pg.waitForTimeout(t);
 pg.on('pageerror', (e) => errs.push(e.message)); pg.on('dialog', (d) => d.accept());
-const toast = async () => (await pg.locator('[role=status]').allTextContents()).join(' ');
+const toast = async () => (await pg.locator('[role=status], [data-testid=toast-err]').allTextContents()).join(' ');
 try {
   await pg.goto(BASE + '#/mua-hang'); await pg.waitForSelector('[data-testid=login]'); await w(400);
   await pg.locator('[role=option]', { hasText: 'Chủ' }).click(); await kb.type('204816', { delay: 20 });
@@ -23,7 +23,7 @@ try {
   while (await pg.locator('[data-modal]').count()) { await kb.press('Escape'); await w(200); }
   await pg.locator('[role=tab]', { hasText: 'Trả NCC' }).click(); await w(500);
   await pg.getByTestId('pn-ret').click(); await w(400);
-  await pg.selectOption('#rf-s', sid); await pg.fill('#rf-q', 'bang keo'); await w(200); await pg.press('#rf-q', 'Enter'); await w(300);
+  await pg.fill('#rf-s', 'NCC Trả MH2 ' + T); await w(200); await pg.click(`[data-sid="${sid}"]`); await w(200); /* MH-15: ô NCC gõ tìm */ await pg.fill('#rf-q', 'bang keo'); await w(200); await pg.press('#rf-q', 'Enter'); await w(300);
   await pg.fill('#rf-n-0', '2'); await pg.press('#rf-n-0', 'Tab');
   ok(/LƯU · ĐANG GOM/.test(await pg.locator('#rf-ok').innerText()) && await pg.locator('#rf-now').count() === 1, 'MH-2: hộp Trả NCC: Lưu · Đang gom (chính) + Trả ngay');
   await pg.click('#rf-ok'); await w(1200);

@@ -66,6 +66,15 @@ class XhUndo(APIView):
         return Response(sv.xh_undo(no, request.data, request.user, request))
 
 
+class Overview(APIView):
+    """KHO-2 Tổng quan kho: chỉ Chủ / Người nhà (vốn, tồn máy)"""
+    permission_classes = [Mgr]
+
+    def get(self, request):
+        from .overview import overview
+        return Response(overview(request.query_params))
+
+
 class Card(APIView):
     """thẻ kho: chỉ Chủ / Người nhà (nhân viên ngoài không vào Kho)"""
     permission_classes = [Mgr]

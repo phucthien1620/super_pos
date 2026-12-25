@@ -31,7 +31,7 @@ describe('đơn đặt', () => {
     const lines = d.lines.map((l, oi) => ({ ...l, oi }));
     expect(orderEditCheck(d, lines).bad).toHaveLength(0);
     lines[1].qty = 5;
-    expect(orderEditCheck(d, lines).bad[0]).toMatch(/^Đợt 2/);
+    expect(orderEditCheck(d, lines).bad[0]).toMatch(/^Lần 2/);
   });
   it('khách sửa đơn: bỏ dòng, thêm dòng, đợt giao trỏ đúng dòng, cọc dư', () => {
     const d = dh3();

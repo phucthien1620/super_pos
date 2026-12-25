@@ -47,11 +47,14 @@ def test_kh1_roles_payer_points_commission(shop):  # noqa: F811
     rt = lan.post('/api/v1/sales/returns', rb, format='json')
     assert rt.status_code in (200, 201), rt.json()
     ro = chu.get('/api/v1/sales/customers/c3/roles').json()
-    row = next(x for x in ro['rows'] if x['no'] == no)
-    assert row['k'] == 'ref' and row['hh'] == 4300 and row['back'] == 1075 and ro['left'] == 3225
+    g = next(x for x in ro['groups'] if x['g'] == 'ref:c1')  # MHH-1 A1: gom theo người
+    assert g['hh'] == 3225 and ro['left'] == 3225
+    row = next(x for x in chu.get('/api/v1/sales/customers/c3/roles/inv', {'g': 'ref:c1'}).json()['rows'] if x['no'] == no)
+    assert row['hh'] == 4300 and row['back'] == 1075
     # nhân viên ngoài: thấy HĐ, không thấy tiền hoa hồng
     rl = lan.get('/api/v1/sales/customers/c3/roles').json()
-    assert 'hh' not in rl and 'hh' not in next(x for x in rl['rows'] if x['no'] == no)
+    assert 'hh' not in rl and 'hh' not in rl['groups'][0]
+    assert 'hh' not in lan.get('/api/v1/sales/customers/c3/roles/inv', {'g': 'ref:c1'}).json()['rows'][0]
     assert lan.get('/api/v1/sales/hh').status_code == 403
     assert chu.get('/api/v1/sales/hh').json()['rows'][0] == {'cid': 'c3', 'name': 'Chú Ba', 'n': 1, 'goods': 86000, 'hh': 3225, 'paid': 0, 'left': 3225}
     # trả hoa hồng: chỉ Chủ, không quá số còn; tiền mặt → phiếu chi Sổ quỹ

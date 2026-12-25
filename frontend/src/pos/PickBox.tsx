@@ -2,7 +2,7 @@
    Gõ tên hoặc 3 số cuối SĐT · ↑ ↓ Enter chọn · Esc đóng · người ngưng / hết hạn mờ, không chọn được · "Người khác…" → tên + SĐT + xác nhận (gọi công ty / PIN). */
 import { useState } from 'react';
 import { dead, hasList, mask, nlName, nlPhone, qTxt, type CustPick, type NlPick } from '../lib/pick';
-import { Modal } from '../ui/Modal';
+import { K, Modal } from '../ui/Modal';
 import { usePos } from './usePos';
 
 /* NL-1C4 ô "Số đơn khách" (PO / phiếu đề nghị của công ty) in lên bill: hiện khi khách bắt buộc hoặc đã mở từ menu "＋ Thêm" */
@@ -60,8 +60,8 @@ function NewPick({ onOk, onClose }: { onOk: (x: Extract<NlPick, { k: 'new' }>) =
     if (how === 'goi' && !w.trim()) return er('Ghi tên người bên khách đã xác nhận', 'nl-w');
     onOk({ k: 'new', n: n.trim(), p: p.trim(), how, ...(how === 'goi' ? { w: w.trim() } : {}), ...(add ? { add } : {}) });
   };
-  return <Modal size="sm" title="Người khác lấy hàng (chưa có trong danh sách)" onClose={onClose}
-    footer={<><button className="btn" onClick={onClose}>Huỷ · Esc</button><button className="btn pri" id="nl-ok" onClick={ok}>Xác nhận người lấy</button></>}>
+  return <Modal ce size="sm" title="Người khác lấy hàng (chưa có trong danh sách)" onClose={onClose}
+    footer={<><button className="btn" onClick={onClose}>Huỷ<K>Esc</K></button><button className="btn pri" id="nl-ok" onClick={ok}>Xác nhận người lấy</button></>}>
     <div className="flex flex-col gap-1.5 text-[12.5px]" data-testid="nl-new" onKeyDown={(e) => { if (e.key === 'Enter' && (e.target as HTMLElement).tagName === 'INPUT' && !['radio', 'checkbox'].includes((e.target as HTMLInputElement).type)) { e.preventDefault(); ok(); } }}>
       {err && <div className="alert bad" role="alert">{err}</div>}
       <div className="grid sm:grid-cols-2 gap-1.5"><label className="flex flex-col gap-0.5">Tên *<input id="nl-n" className="fld" autoFocus maxLength={60} value={n} onChange={(e) => setN(e.target.value)} /></label>

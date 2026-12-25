@@ -16,7 +16,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
   const pg = await br.newPage({ viewport: { width: W, height: H } });
   const errs = []; pg.on('pageerror', (e) => errs.push(e.message));
   const kb = pg.keyboard, w = (t = 100) => pg.waitForTimeout(t), act = () => pg.evaluate(() => document.activeElement?.id ?? '');
-  const toast = async () => (await pg.locator('[role=status]').allTextContents()).join(' ');
+  const toast = async () => (await pg.locator('[role=status], [data-testid=toast-err]').allTextContents()).join(' ');
   const opts = (id) => pg.evaluate((i) => [...document.querySelectorAll(`#${i}-l [role=option]`)].map((x) => x.textContent), id);
   const fill = async (sel, v) => { await pg.click(sel); await pg.fill(sel, v); await w(50); };
   const row = (id) => pg.locator(`#sp-t tr[data-id="${id}"]`).first();
@@ -29,7 +29,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
   await pg.click('[aria-label="Mở menu chức năng"]'); await w(250);
   await pg.getByRole('button', { name: 'Hàng hoá', exact: true }).click(); await w(200);
   ok((await pg.evaluate(() => location.hash)) === '#/hang-hoa' && await pg.locator('#sp-t').isVisible(), 'menu Hàng hoá → #/hang-hoa, bảng Sản phẩm');
-  ok((await pg.locator('[role=tablist] [role=tab]').count()) === 7 && !(await pg.locator('.sp2').count()), '7 tab; Sản phẩm là bảng toàn rộng (không chia đôi)');
+  ok((await pg.locator('[role=tablist] [role=tab]').count()) === 2 && await pg.getByTestId('tab-dm').isVisible() && !(await pg.locator('.sp2').count()), 'HHX-1: Sản phẩm · Danh mục ▾ · Dịch vụ; Sản phẩm là bảng toàn rộng (không chia đôi)');
   ok((await pg.locator('#sp-t tbody tr').first().getAttribute('data-id')) === 'p-cho1', 'hàng chờ duyệt (nhân viên tạo tại POS) lên đầu');
 
   /* ---------- tìm + ô chọn gõ tìm (UX-06) ---------- */
@@ -39,18 +39,18 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
   ok((await pg.locator('#sp-t tr.on').getAttribute('data-id')) !== s0 && (await act()) === 'q', '↓ trong ô tìm: chọn dòng kế, con trỏ vẫn ở ô tìm');
   await kb.press('Escape'); await w();
   ok((await pg.inputValue('#q')) === '', 'Esc: xoá ô tìm');
-  await pg.click('#f-brand'); await w(150);
+  await (async () => { if (!(await pg.locator('#f-brand').isVisible())) await pg.getByTestId('b-filter').click(); await pg.click('#f-brand'); })(); await w(150);
   ok((await opts('f-brand')).length > 5, 'bấm ô lọc thương hiệu: danh sách hiện ngay');
   await kb.type('dat hoa'); await w(); const o1 = await opts('f-brand');
   ok(/^Đạt Hoà/.test(o1[0] ?? ''), 'gõ không dấu "dat hoa" → Đạt Hoà đầu tiên');
   await kb.press('Enter'); await w();
   const brs = await pg.locator('#sp-t tbody tr[data-id]').count();
   ok(brs === 1 && (await row('ong-dh').count()) === 1, 'Enter chọn: chỉ còn hàng Đạt Hoà');
-  await pg.click('#f-brand'); await w(150); const o2 = await opts('f-brand');
+  await (async () => { if (!(await pg.locator('#f-brand').isVisible())) await pg.getByTestId('b-filter').click(); await pg.click('#f-brand'); })(); await w(150); const o2 = await opts('f-brand');
   ok(/Mọi thương hiệu/.test(o2[0]) && /Đạt Hoà.*gần đây/.test(o2[1]), 'mở lại: mục vừa dùng có nhãn "gần đây"');
   await kb.press('Escape'); await w();
   ok((await pg.inputValue('#f-brand')) === 'Đạt Hoà' && !(await pg.locator('#f-brand-l').count()), 'Esc đóng danh sách, giữ lựa chọn');
-  await pg.click('#f-brand'); await w(80); await kb.type('moi'); await w(); await kb.press('Enter'); await w();
+  await (async () => { if (!(await pg.locator('#f-brand').isVisible())) await pg.getByTestId('b-filter').click(); await pg.click('#f-brand'); })(); await w(80); await kb.type('moi'); await w(); await kb.press('Enter'); await w();
   ok((await pg.locator('#sp-t tbody tr[data-id]').count()) > 10, '"moi" → Mọi thương hiệu: bỏ lọc');
 
   /* ---------- sửa tại chỗ + sửa tồn có phiếu điều chỉnh (ITM-13, INV-05) ---------- */

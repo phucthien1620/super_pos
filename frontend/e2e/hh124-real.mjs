@@ -3,7 +3,7 @@
    (mặc định tắt, nhớ theo quầy), ô không cao thêm, một dòng · chống tràn 1440 + 390. Chạy qua e2e/real.sh */
 import { chromium } from 'playwright';
 import { bang } from './bang.mjs';
-import { asUser, BASE } from './seed.mjs';
+import { asUser, BASE, edPg } from './seed.mjs';
 
 let fail = 0;
 const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fail++; };
@@ -19,7 +19,7 @@ await call('PUT', 'catalog/products/keo', { ...keo, alias: 'Keo xanh ống nư�
 const cust = await call('POST', 'sales/customers', { name: 'Khách ghi chú ' + T, phone: '0966' + String(T).padStart(6, '0'), notes: [{ pid: 'keo', level: 'warn', text: 'Lấy lon mới, không lấy lon móp méo, hộp nắp còn niêm phong', by: 'Chủ' }] });
 const br = bang(await chromium.launch()), errs = [];
 for (const [W, H] of [[1440, 900], [390, 844]]) {
-  const ctx = await br.newContext({ viewport: { width: W, height: H } }), pg = await ctx.newPage(), kb = pg.keyboard, w = (t = 400) => pg.waitForTimeout(t);
+  const ctx = await br.newContext({ viewport: { width: W, height: H } }), pg = await edPg(ctx), kb = pg.keyboard, w = (t = 400) => pg.waitForTimeout(t);
   pg.on('pageerror', (e) => errs.push(e.message));
   const esc = async () => { while (await pg.locator('[data-modal]').count()) { await kb.press('Escape'); await w(200); } };
   const noX = (sel) => pg.evaluate((s) => document.documentElement.scrollWidth <= innerWidth + 1 && [...document.querySelectorAll(s)].every((e) => e.scrollWidth <= e.clientWidth + 1), sel);
@@ -30,9 +30,10 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     await pg.waitForSelector('[data-testid=login]', { state: 'detached' }); await w(1500); await esc();
     /* 1 · HH-1 */
     if (W === 1440) {
-      await pg.fill('#q', 'ong pvc'); await w(); await pg.press('#q', 'Enter'); await w(800);
+      await pg.fill('#q', (await P('ong')).no); /* Mã số: bộ chạy trước có thể thêm hàng tên giống */ await w(); await pg.press('#q', 'Enter'); await w(800);
+      await pg.click('#vt-n'); await w(); /* HHV-1: Kích thước ở thẻ Nhận diện */
       const i = await pg.evaluate(() => +(document.querySelector('[data-testid=v-t] tr[data-k="21"] [id^=ex-]')?.id.split('-')[1] ?? -1));
-      ok(i >= 0 && await pg.locator('#c-sz-' + i).isVisible(), 'nhóm có khuôn kích thước → bảng loại hiện sẵn cột Kích thước');
+      ok(i >= 0 && await pg.locator('#c-sz-' + i).isVisible(), 'bảng loại thẻ Nhận diện có cột Kích thước');
       await pg.fill('#c-sz-' + i, '30x20'); await pg.press('#c-sz-' + i, 'Tab'); await w();
       ok(/thiếu/i.test(await pg.locator(`[data-testid="c-sz-${i}-h"]`).innerText().catch(() => '')), 'gõ 30x20 (thiếu Cao) → báo ngay dưới ô');
       await pg.fill('#c-sz-' + i, '30x20x12'); await pg.press('#c-sz-' + i, 'Tab'); await w();
@@ -44,7 +45,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     /* 2 · HH-2 */
     await pg.evaluate(() => { location.hash = '#/'; }); await w(1200); await esc();
     await pg.fill('[aria-label="Tìm hàng"]', 'ong pvc'); await w(600);
-    await pg.locator('[data-pid="ong"]').first().click(); await w(600);
+    await pg.locator('[data-pid="ong"]').first().click({ position: { x: 30, y: 14 } }); /* bấm phần tên, giữa ô có chip loại nhanh */ await w(600);
     ok(/\(DN15\)/.test(await pg.locator('[data-modal]').innerText()), `${W}: hộp chọn loại hiện "Ø21 (DN15)"`);
     ok(await oneLine('[data-modal] [data-testid=al]'), `${W}: "(DN15)" không ngắt dòng`);
     await pg.locator('[data-modal] input[data-vid="21"]').first().fill('1'); await w(); await kb.press('Control+Enter'); await w(600); await esc();
@@ -60,12 +61,14 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     await pg.click(`text=Khách ghi chú ${T}`); await w(600); await esc();
     if (W < 1024) await pg.locator('[aria-label="Thu giỏ"]').first().click().catch(() => {});
     await pg.fill('[aria-label="Tìm hàng"]', 'keo dan'); await w(600);
+    /* POS-20: kiểu ô Thu ngân / Chủ đã bật sẵn ghi chú (Chủ thêm tên phụ) → tắt tay cả hai rồi mới đo */
+    await pg.getByTestId('dsp').click(); await w(); await pg.getByTestId('dsp-al').uncheck(); await pg.getByTestId('dsp-nt').uncheck(); await w(); await kb.press('Escape'); await w();
     const tile = pg.locator('[data-pid="keo"]').first(), h0 = await tile.evaluate((e) => e.offsetHeight);
-    ok(!(await tile.locator('[data-testid=t-al], [data-testid=t-nt]').count()), `${W}: mặc định tắt: ô chưa có tên phụ / ghi chú`);
+    ok(!(await tile.locator('[data-testid=t-al], [data-testid=t-nt]').count()), `${W}: tắt cả hai: ô chưa có tên phụ / ghi chú`);
     await pg.getByTestId('dsp').click(); await w(); await pg.getByTestId('dsp-al').check(); await pg.getByTestId('dsp-nt').check(); await w(); await kb.press('Escape'); await w();
     ok(/Keo xanh/.test(await tile.locator('[data-testid=t-al]').innerText()) && /Lấy lon mới/.test(await tile.locator('[data-testid=t-nt]').innerText()), `${W}: bật → ô có ghi chú khách + tên phụ`);
     { const h1 = await tile.evaluate((e) => e.offsetHeight), y = (s) => tile.locator(s).evaluate((e) => e.getBoundingClientRect().top);
-      ok(h1 > h0 && h1 - h0 <= 30 && await y('[data-testid=t-nt]') < await y('[data-testid=t-al]'), `${W}: POS-4: ghi chú khách, tên lóng mỗi thứ một dòng (ghi chú trên), ô cao thêm ${h1 - h0}px`); }
+      ok(h1 > h0 && h1 - h0 <= 42 && /* 2 dòng × 20px (2026-11-20: 16px cắt dấu chồng Ổ Ữ) */ await y('[data-testid=t-nt]') < await y('[data-testid=t-al]'), `${W}: POS-4: ghi chú khách, tên lóng mỗi thứ một dòng (ghi chú trên), ô cao thêm ${h1 - h0}px`); }
     ok(await oneLine('[data-pid="keo"] [data-testid=t-nt]') && await oneLine('[data-pid="keo"] [data-testid=t-al]') && await noX('[data-pid="keo"]'), `${W}: mỗi dòng thêm một dòng, cắt …, ô không tràn`);
     await pg.reload(); await w(1500); await esc();
     await pg.getByTestId('dsp').click(); await w();

@@ -48,7 +48,10 @@ export function codeSugs(name: string, brand?: string, used: string[] = []) {
   const add = (c: string) => { if (c && c.length <= 8 && !out.includes(c) && !used.includes(c)) out.push(c); };
   add(mk(''));
   if (b2) add(mk('-' + b2));
-  for (let n = 2; out.length < 3 && n < 20; n++) add(mk('-' + n));
+  let n = 2;
+  for (; out.length < 3 && n < 20; n++) add(mk('-' + n));
+  /* danh mục lớn: gợi ý trên đã dùng hết → số tiếp theo (trước đây rỗng → Gộp hàng / Nhập Excel báo "Thiếu mã SP"); = máy chủ catalog/codes.py */
+  for (; !out.length && n < 100000; n++) add(mk('-' + n).length <= 8 ? mk('-' + n) : 'SP' + n);
   return out.slice(0, 3);
 }
 /* SKU đã in tem giữ nguyên (T-2): mã kiểu cũ (bỏ dấu chấm) khác mã quy tắc mới → ghi thành mã đặt tay */

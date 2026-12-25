@@ -27,7 +27,7 @@ async function open(w, h, mobile = false) {
 let pg = await open(1440, 900);
 const w = (t = 120) => pg.waitForTimeout(t), kb = pg.keyboard, ev = (f, a) => pg.evaluate(f, a);
 const tile = (n) => pg.locator(`[role=button][aria-label="${n}"]`), lines = () => pg.locator('[data-testid=line]');
-const toast = () => pg.locator('[role=status]').last().innerText();
+const toast = () => pg.locator('[role=status], [data-testid=toast-err]').last().innerText();
 const act = () => ev(() => document.activeElement?.id || document.activeElement?.getAttribute('aria-label') || '');
 const modal = () => pg.locator('[data-modal]').last();
 
@@ -141,7 +141,7 @@ await pg.getByLabel('Tìm hoá đơn').fill('25091512'); await w(); await pg.get
 ok(/quá hạn đổi \/ trả 7 ngày/.test(await pg.getByTestId('rt-over').innerText()), 'P22: HĐ 25 ngày → báo quá hạn, cần PIN');
 await kb.press('Escape'); await w();
 await pg.getByLabel('Tìm hoá đơn').fill('25100609'); await w(); await pg.getByRole('button', { name: 'Đổi / Trả' }).click(); await w();
-ok((await act()) === 'rq-0' && await pg.getByRole('button', { name: 'CHỈ TRẢ · hoàn tiền' }).isDisabled(), 'hộp TRẢ HÀNG: con trỏ ở SL dòng 1, chưa chọn thì chưa trả được');
+ok((await act()) === 'rq-0' && await pg.getByRole('button', { name: /CHỈ TRẢ/ }).isDisabled(), 'hộp TRẢ HÀNG: con trỏ ở SL dòng 1, chưa chọn thì chưa trả được');
 await kb.type('2'); await w();
 const refund = await pg.getByTestId('rt-sum').innerText();
 ok(/CỬA HÀNG HOÀN/.test(refund) && /72\.200đ/.test(refund), 'trả 2 cây → CỬA HÀNG HOÀN 72.200đ (giá đã bán)');
@@ -149,7 +149,7 @@ await kb.press('Alt+d'); await w(300);
 ok(/đổi HĐ 25100609/.test(await pg.locator('[data-testid=btab][aria-selected=true]').innerText()) && /HÀNG KHÁCH TRẢ/.test(await pg.getByTestId('ret-drawer').innerText()), 'Alt+D ⇄ Đổi hàng: bill mới "đổi HĐ 25100609", ngăn kéo hàng trả cạnh giỏ');
 const d = await pg.getByTestId('ret-drawer').boundingBox(), c = await pg.locator('aside[aria-label="Giỏ hàng"]').boundingBox();
 ok(d.width > 200 && Math.abs(d.x + d.width - c.x) < 3, 'ngăn kéo nằm sát trái giỏ');
-ok((await pg.getByTestId('grand-lbl').innerText()) === 'CỬA HÀNG HOÀN', 'chưa có hàng mới: giỏ ghi CỬA HÀNG HOÀN');
+ok((await pg.getByTestId('grand-lbl').innerText()) === 'HOÀN KHÁCH', 'chưa có hàng mới: giỏ ghi HOÀN KHÁCH');
 await pg.getByTestId('rd-fold').click(); await w();
 ok((await pg.getByTestId('ret-drawer').boundingBox()).width < 50 && /Trả 1 dòng/.test(await pg.getByTestId('rd-open').innerText()), '◀ Thu: ngăn kéo thành dải hẹp "Trả 1 dòng"');
 await kb.press('Alt+r'); await w();
@@ -193,7 +193,7 @@ await kb.press('Escape'); await w();
 /* ---- H10 / H11 hàng mới trên POS ---- */
 await pg.getByRole('button', { name: 'Hàng mới' }).click(); await w();
 await pg.locator('#np-name').fill('Van bi inox Ø27'); await pg.locator('#np-price').fill('95000'); await pg.locator('#np-spec').fill('Ø27 · inox 304');
-await pg.locator('#np-cat').selectOption({ label: 'Điện nước › Van & phụ kiện' }); await pg.getByLabel('Thêm 1 vào giỏ ngay sau khi tạo').uncheck();
+await pg.fill('#np-cat', 'van phu kien'); await pg.waitForTimeout(300); await pg.keyboard.press('Enter'); /* 2026-12-02 gõ tìm nhóm */ await pg.getByLabel('Thêm 1 vào giỏ ngay sau khi tạo').uncheck();
 await kb.press('Alt+n'); await w();
 ok((await pg.locator('#np-name').inputValue()) === '' && (await pg.locator('#np-price').inputValue()) === '' && (await pg.locator('#np-cat').inputValue()) !== '' && /đã thêm 1 hàng/.test(await pg.getByTestId('np-batch').innerText()) && (await act()) === 'np-name', 'H11 Alt+N: lưu, hồ sơ trống giữ nhóm, con trỏ ở Tên');
 await pg.locator('#np-name').fill('Van bi inox Ø34'); await pg.locator('#np-price').fill('125000'); await pg.locator('#np-spec').fill('Ø34 · inox 304');
@@ -204,13 +204,13 @@ ok(!(await pg.locator('[data-modal]').count()) && (await pg.locator('#q').fill('
 await pg.locator('#q').fill('');
 
 /* ---- P23 mã chữ giá vốn ---- */
-await pg.click('button[aria-label="Mở menu chức năng"]'); await pg.getByTestId('open-cc').click(); await w();
+await pg.evaluate(() => { location.hash = '#/cai-dat?m=cc'; }); await w(1000); await pg.getByTestId('open-cc').click(); await w();
 ok(/1\.234\.567 → UDTQ\.X/.test(await pg.getByTestId('cc-demo').innerText()), 'P23 Thiết lập: bảng 1, 1.234.567 → UDTQ.X');
 await pg.getByRole('radio', { name: 'Bảng 2' }).check(); await w();
 ok(/315\.567 → KFV\.R/.test(await pg.getByTestId('cc-demo').innerText()), 'chọn bảng 2: 315.567 → KFV.R');
 await pg.locator('#cc-0').fill('ABCDEFGHIA'); await w();
 ok(/trùng: A/.test(await pg.getByTestId('cc-err-0').innerText()), 'bảng mã trùng chữ: báo lỗi, không nhận');
-await pg.locator('#cc-0').fill('UDTQCXSHNO'); await kb.press('Escape'); await w();
+await pg.locator('#cc-0').fill('UDTQCXSHNO'); await kb.press('Escape'); await w(); await pg.evaluate(() => { location.hash = '#/'; }); await w(1200);
 await pg.getByLabel('Xem vốn lãi').click(); await w();
 const cb = () => tile('Keo dán ống PVC').locator('.costbox').innerText();
 ok(!/\d{2}\.\d{3}/.test((await cb()).split('·')[0]), 'giữ F3 / bật vốn: ô hàng hiện vốn mã chữ (' + (await cb()).split('·')[0].trim() + ')');

@@ -19,5 +19,8 @@ export const HELP = {
   pay: { t: 'Trả nợ NCC', lam: 'Trả nợ theo tổng tiền, hoặc tick từng phiếu nhập còn nợ để gạch nợ đúng phiếu. Trả một phần được, không trả quá số còn nợ của phiếu.',
     vd: 'Tick PN000012 (còn 3.000.000) rồi sửa thành 1.000.000 → phiếu chi ghi "Trả nợ NCC theo phiếu: PN000012 1.000.000".',
     phim: 'Space tick phiếu · Tab sang ô tiền · Ctrl+Enter xác nhận', loi: 'Gõ quá số còn nợ của phiếu: tự hạ về đúng số còn nợ.' },
+  ghim: { t: 'Bộ ghim', lam: 'Bộ ghim là tab hàng hay bán trên POS. Bật / tắt một chạm, bật nhiều bộ cùng lúc; không bộ nào hiện thì POS ẩn thanh tab. Hàng nhiều loại: ghim tất cả loại (tự thêm loại mới) hoặc chọn từng loại — trên POS mỗi loại đã chọn là một ô, bấm vào giỏ luôn. Chỉ đổi hiển thị, không đổi giá / tồn.',
+    vd: 'Ghim Ống PVC: Chọn loại → chip Ø21 → Chọn cả loại đang lọc. Lịch Tết: 20/12 → 10/1 âm lịch: tự hiện từ 20 tháng Chạp tới mùng 10, ngoài lịch tự ẩn.',
+    phim: 'Ô thêm: ↑↓ chọn, Enter thêm · hộp chọn loại: Space tick, ↑↓ đi, Enter lưu, Esc đóng · ◀ ▶ đổi thứ tự (hoặc kéo thả)', loi: 'Ngày lịch gõ dạng dd/mm (20/1); gõ sai: viền đỏ, chưa lưu. Mục ngừng bán / lưu trữ / đã xoá / loại đã bỏ không hiện trên POS: bấm Dọn để bỏ.' },
 } satisfies Record<string, Help>;
 export type HelpId = keyof typeof HELP;

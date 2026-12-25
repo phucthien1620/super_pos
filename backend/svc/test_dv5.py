@@ -86,7 +86,7 @@ def test_bo_sung_tien_hang(shop):  # noqa: F811
     chu, lan = shop
     no = lan.post(S, {**H, 'items': [{'name': 'Máy mài', 'kind': 'sc', 'tt': 'Cũ'}]}, format='json').json()['no']
     tho = Driver.objects.create(name='Thợ Tư', kind='th')
-    st = lambda a, c=lan, **k: (chu if a == 'bg' else c).post(f'{S}/{no}/step', {'i': 0, 'a': a, **k}, format='json')  # noqa: E731
+    st = lambda a, c=lan, **k: (chu if a in ('bg', 'gui', 've') else c).post(f'{S}/{no}/step', {'i': 0, 'a': a, **k}, format='json')  # noqa: E731 · NV-5: gửi / nhận ngoài chỉ Chủ
     st('kiem')
     assert st('cost', chu, cost=1000).status_code == 400  # chưa nhận về
     st('bg', cong=100000, lk=[])
@@ -99,3 +99,41 @@ def test_bo_sung_tien_hang(shop):  # noqa: F811
     assert 'cost' not in lan.get(S, {'q': no}).json()[0]['items'][0]['ext']
     assert st('cost', chu, cost=90000).status_code == 400 and Work.objects.count() == 1  # ghi một lần
     assert ScItem.objects.get(sc__no=no).ext['cost'] == 80000
+
+
+def test_tien_hang_tru_lai_hd(shop):  # noqa: F811
+    """Người dùng 2026-12-06: tiền hãng / thợ ngoài của món sửa phải trừ vào lãi HĐ trả sửa (Lịch sử HĐ, R1), không tính cả tiền công là lãi."""
+    chu, lan = shop
+    no = lan.post(S, {**H, 'items': [{'name': 'Máy khoan', 'kind': 'sc', 'tt': 'Cũ'}]}, format='json').json()['no']
+    tho = Driver.objects.create(name='Thợ Năm', kind='th')
+    st = lambda a, **k: (chu if a in ('bg', 'gui', 've', 'cost') else lan).post(f'{S}/{no}/step', {'i': 0, 'a': a, **k}, format='json')  # noqa: E731
+    st('kiem'); st('bg', cong=100000, lk=[]); st('dong', who=''); st('gui', ref=f'x:{tho.id}'); st('ve', kq='sua', scan='q')  # noqa: E702
+    assert st('cost', cost=80000).status_code == 200
+    cong = {'pid': 'dv-khac', 'vid': None, 'unit': 'lần', 'qty': 1, 'total': 100000, 'note': f'Sửa {no}-1 · Máy khoan'}
+    r = chu.post('/api/v1/sales/invoices', {**bill('dv5x', [cong], 100000), 'sc': {'no': no, 'items': [0], 'scans': {'0': 'q'}, 'recv': {'k': 'co', 'scan': no}}}, format='json')
+    assert r.status_code == 201, r.json()
+    h = next(x for x in chu.get('/api/v1/sales/invoices').json()['invoices'] if x['no'] == r.json()['no'])
+    assert h['lines'][0]['c'] >= 80000  # vốn dòng công = vốn công (nếu có) + 80.000 tiền thợ ngoài
+    s = chu.get('/api/v1/reports/sales').json()['cards']
+    assert s['dt'] == 100000 and s['lai'] == 100000 - h['lines'][0]['c']
+    assert chu.get('/api/v1/reports/svc').json()['c1']['cp'] == h['lines'][0]['c']  # DV-11 không cộng tiền hãng lần hai
+
+
+def test_tra_sua_khong_cho_giao_tho(shop):  # noqa: F811
+    """Người dùng 2026-12-07: món gửi thợ ngoài sửa xong, đã trả khách (HĐ có dòng công, tiền xe) → không còn "Chưa giao thợ"."""
+    chu, lan = shop
+    no = lan.post(S, {**H, 'items': [{'name': 'Máy cưa', 'kind': 'sc', 'tt': 'Cũ'}]}, format='json').json()['no']
+    tho = Driver.objects.create(name='Thợ Sáu', kind='th')
+    st = lambda a, **k: (chu if a in ('bg', 'gui', 've', 'cost') else lan).post(f'{S}/{no}/step', {'i': 0, 'a': a, **k}, format='json')  # noqa: E731
+    st('kiem'); st('bg', cong=150000, lk=[]); st('dong', who=''); st('gui', ref=f'x:{tho.id}'); st('ve', kq='sua', scan='q'); st('cost', cost=90000)  # noqa: E702
+    ln = lambda t, n: {'pid': 'dv-khac', 'vid': None, 'unit': 'lần', 'qty': 1, 'total': t, 'note': n}  # noqa: E731
+    r = chu.post('/api/v1/sales/invoices', {**bill('dv5t', [ln(150000, f'Sửa {no}-1'), ln(30000, f'Tiền xe gửi sửa ngoài {no}-1')], 180000),
+                                            'sc': {'no': no, 'items': [0], 'scans': {'0': 'q'}, 'recv': {'k': 'co', 'scan': no}}}, format='json')
+    assert r.status_code == 201, r.json()
+    assert Work.objects.filter(inv__no=r.json()['no'], who='').count() == 2  # sổ công vẫn giữ (vốn HĐ)
+    rows = chu.get('/api/v1/sales/work').json()['rows']
+    assert not [x for x in rows if not x['who'] and not x['back']]  # không còn "Chưa giao thợ"
+    assert [x['who'] for x in rows] == [f'x:{tho.id}']  # thợ ngoài vẫn trong sổ công
+    # HĐ bán thường có dịch vụ để sau: vẫn chờ giao thợ
+    r2 = chu.post('/api/v1/sales/invoices', bill('dv5u', [ln(50000, 'Lắp')], 50000), format='json')
+    assert r2.status_code == 201 and any(x['no'] == r2.json()['no'] and not x['who'] for x in chu.get('/api/v1/sales/work').json()['rows'])

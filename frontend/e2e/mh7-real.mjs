@@ -30,7 +30,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     if (W === 1440) {
       /* 1 · NCC đã gửi xe (nhà xe mới, ngày gửi hôm qua) */
       await dmTab(no);
-      await pg.getByTestId('po-xe-btn').click(); await w();
+      await pg.getByTestId('po-more').click(); await pg.getByTestId('po-xe-btn').click(); await w();
       await pg.selectOption('#px-xe', 'new'); await w(); await kb.press('Control+Enter'); await w();
       ok(/Nhập tên nhà xe mới/.test(await pg.locator('[data-modal] [role=alert]').innerText().catch(() => '')), 'nhà xe mới chưa có tên → báo lỗi, không lưu');
       await pg.fill('#px-nx', NX); await pg.fill('#px-np', '0907112233'); await pg.fill('#px-d', yday); await pg.fill('#px-k', '3'); await pg.fill('#px-c', '80.000'); await w();
@@ -62,6 +62,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
       if (await pg.locator('[data-modal] [data-testid=pn-pick]').count()) { await kb.press('Escape'); await w(400); }
       await shot('pn');
       ok(/80\.000đ điền sẵn/.test(await pg.getByTestId('pn-xe').innerText().catch(() => '')) && /80\.000/.test(await pg.inputValue('#pn-fee')), 'Nhận hàng: phí vận chuyển điền sẵn 80.000 (xe/người khác)');
+      if (await pg.getByTestId('pn-du-all').count()) { await pg.getByTestId('pn-du-all').click(); await w(300); } /* NHK-1: đếm từ 0 */ 
       await kb.press('Control+Enter'); await w(2500);
       const o = await po(no);
       ok(o.st === 'Hoàn tất' && !o.xe, 'nhập kho xong: đơn Hoàn tất, hết "ở nhà xe"');
@@ -74,7 +75,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     await reveal(pg, '[data-testid=po-xe-new]'); await pg.getByTestId('po-xe-new').click(); await w();
     await kb.press('Control+Enter'); await w();
     ok(/Chọn NCC/.test(await pg.locator('[data-modal] [role=alert]').innerText().catch(() => '')), `${W}: không theo đơn: chưa chọn NCC → báo lỗi`);
-    await pg.selectOption('#px-sid', sid); await pg.selectOption('#px-xe', await pg.locator('#px-xe option', { hasText: NX }).first().getAttribute('value'));
+    await pg.fill('#px-sid', 'NCC MH-7 ' + T); await w(200); await pg.click(`[data-sid="${sid}"]`); await w(200); /* MH-15: ô NCC gõ tìm */ await pg.selectOption('#px-xe', await pg.locator('#px-xe option', { hasText: NX }).first().getAttribute('value'));
     await pg.click('[data-cb=ncc]'); await w();
     ok(await noX('[data-modal]') && await pg.evaluate(() => { const b = document.querySelector('[data-modal] .overflow-auto, [data-modal] [class*=overflow-y]'); return !b || b.scrollHeight <= b.clientHeight + 1; }), `${W}: hộp Hàng về nhà xe không tràn, không cuộn`);
     await kb.press('Control+Enter'); await w(1500);

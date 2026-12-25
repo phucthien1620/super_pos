@@ -64,10 +64,10 @@ ok(await pg.locator('[data-modal]').isVisible() && /dấu \*/.test(await pg.getB
 await pg.fill('#rv-name', 'Tư'); await pg.fill('#rv-phone', '0909 111 222');
 await pg.click('#b-later'); await w();
 await pg.click('#bc-2'); await w();
-ok((await pg.getByTestId('o-batch').textContent()).includes('(riêng đợt này)') && (await pg.locator('[data-testid=log]').textContent()).includes('Đợt 2: khách chọn cách nhận riêng'), 'đợt 2 lưu cách nhận riêng + ghi lịch sử');
-await pg.getByRole('button', { name: 'Lập bill đợt này' }).click(); await w(200);
+ok((await pg.getByTestId('o-batch').textContent()).includes('(riêng lần này)') && (await pg.locator('[data-testid=log]').textContent()).includes('Lần 2: khách chọn cách nhận riêng'), 'đợt 2 lưu cách nhận riêng + ghi lịch sử');
+await pg.getByRole('button', { name: 'Lập bill lần này' }).click(); await w(200);
 const src = await cart().textContent();
-ok(src.includes('DH-0003 · đợt 2') && src.includes('cọc còn 428.000'), 'bill đợt: ghi nguồn + cọc còn lại');
+ok(src.includes('DH-0003 · lần 2') && src.includes('cọc còn 428.000'), 'bill đợt: ghi nguồn + cọc còn lại');
 ok((await pg.locator('body').textContent()).includes('Trừ cọc DH-0003') && (await pg.locator('body').textContent()).includes('Người khác lấy hộ: Tư'), 'giỏ trừ cọc, ghi chú người lấy hộ để đối chiếu');
 await pg.screenshot({ path: SHOT + 'link-batch.png' });
 await pg.click('[data-testid=ln-read]'); await w();

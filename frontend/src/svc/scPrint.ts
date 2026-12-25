@@ -4,7 +4,7 @@ import { shop, svcp } from '../data/mock';
 import { barSvg } from '../lib/code128';
 import { page } from '../lib/printq';
 import { fmt } from '../lib/pricing';
-import { bgDiff, CH, code, ddm, henT, HOW, itName, SHUT, ST, type Kiem, type Sc, type ScItem, type ScPart } from '../lib/sc';
+import { lkN, stTxt, bgDiff, CH, code, ddm, henT, HOW, itName, SHUT, type Kiem, type Sc, type ScItem, type ScPart } from '../lib/sc';
 
 const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;');
 const last4 = (p: string) => '…' + p.replace(/\D/g, '').slice(-4);
@@ -36,7 +36,8 @@ export function temBody(s: Sc, its: ScItem[], o: { mau: Mau; pk: boolean; full?:
 }
 const TCSS = `.tm{box-sizing:border-box;font:11px/1.3 Arial,sans-serif;color:#000;overflow:hidden;display:flex;flex-direction:column;gap:1px}
 .tm .hd{display:flex;gap:4px;align-items:center;white-space:nowrap}.tm .big{font-size:15px}.tm .kd{background:#000;color:#fff;padding:0 4px;font-weight:700}
-.tm .bc{height:30px}.tm .t1{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}`;
+.tm .bc{height:30px}.tm .t1{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tm .qm{font-size:12px;letter-spacing:-.2px;line-height:1.15;font-weight:900;text-align:center;border:1.5px solid #000;white-space:nowrap;overflow:hidden}`; /* LS-1: dòng to "QUÉT MÃ TRƯỚC KHI GIAO" */
 /* máy in tem: mỗi tem một trang 50×30 · K80: tem xếp dọc, có đường cắt */
 export const temHtml = (tems: string[], may: May) => page(`<style>${TCSS}${may === 'tem' ? '@page{size:50mm 30mm;margin:0}.tm{width:50mm;height:30mm;padding:1.5mm;page-break-after:always}'
   : '.tm{width:72mm;padding:2mm 1mm;border-bottom:1px dashed #000;margin-bottom:2mm}'}</style>${tems.join('')}`);
@@ -49,8 +50,11 @@ const wnTxt = (it: ScItem) => (it.wn ? `<i>BH: ${esc(it.wn)}</i><br>` : '');
 const CHUNG = () => `<b>Quy định bảo hành:</b> ${esc(svcp.war)}`;
 const feeLn = (it: ScItem) => (it.kind === 'bh' ? (it.fee ? `Phí BH ${fmt(it.fee)}đ` : 'miễn phí BH') : it.fee ? `Phí kiểm tra ${fmt(it.fee)}đ` : '');
 /* phiếu tiếp nhận: khách cầm — mã vạch số phiếu, phí từng món, quy định BH + giữ hàng khách đã ký, chỗ ký */
-export const tnHtml = (s: Sc) => page(`${K80}<div class="k8" data-page><h3>PHIẾU TIẾP NHẬN ${s.no}</h3>${shop.store.name ? esc(shop.store.name) + '<br>' : ''}Khách: ${esc(s.name)} · ${esc(s.phone)}<br>Nhận ${ddm(s.at)} · ${s.hen ? 'hẹn trả ' + ddm(s.hen) : '<b>hẹn trả: cửa hàng sẽ báo lại sau khi kiểm tra</b>'}<hr>`
-  + s.items.map((it) => `<div class="ln"><b>${code(s.no, it.i)} ${esc(itName(it))}</b><span>${it.kind === 'bh' ? (it.lan ? 'BH lần ' + it.lan : 'BH') : 'SC'}</span></div>${it.own ? `<i>HĐ của ${esc(it.own)}</i><br>` : ''}${wnTxt(it)}Lỗi: ${esc(it.loi || '—')} · Nhận: ${esc(it.tt)}${it.pk ? ' · kèm ' + esc(it.pk) : ''}${feeLn(it) ? ' · ' + feeLn(it) : ''}`).join('<br>')
+/* DV-16 D7 món Thay vật tư: vật tư + công khách đã đồng ý lúc nhận (lần báo giá 1) */
+const tvTxt = (it: ScItem) => { const b = it.tv ? it.bgs?.[0] : undefined; return b ? b.lk.map((x, j) => `<div class="ln"><span>${esc(lkN(x))} × ${x.q} ${esc(x.unit)}</span><span>${fmt(b.amts[j] ?? 0)}</span></div>`).join('')
+  + (b.cong ? `<div class="ln"><span>Tiền công</span><span>${fmt(b.cong)}</span></div>` : '') + `<div class="ln"><b>Khách trả khi lấy</b><b>${fmt(b.tot ?? b.cong)}</b></div>` : ''; };
+export const tnHtml = (s: Sc) => page(`${K80}<div class="k8" data-page><h3>PHIẾU TIẾP NHẬN ${s.no}</h3>${shop.store.name ? esc(shop.store.name) + '<br>' : ''}Khách: ${esc(s.name)} · ${esc(s.phone)}${(s.phones ?? []).map((p) => `<br>&nbsp;&nbsp;ĐT khác: ${esc(p.n)}${p.lb ? ' (' + esc(p.lb) + ')' : ''}`).join('')}<br>Nhận ${ddm(s.at)} · ${s.cho ? '<b>KHÁCH ĐANG CHỜ · trả ngay</b>' : s.hen ? 'hẹn trả ' + ddm(s.hen) : '<b>hẹn trả: cửa hàng sẽ báo lại sau khi kiểm tra</b>'}<hr>`
+  + s.items.map((it) => `<div class="ln"><b>${code(s.no, it.i)} ${esc(itName(it))}</b><span>${it.tv ? 'THAY VẬT TƯ' : it.kind === 'bh' ? (it.lan ? 'BH lần ' + it.lan : 'BH') : 'SC'}</span></div>${tvTxt(it)}${it.own ? `<i>HĐ của ${esc(it.own)}</i><br>` : ''}${wnTxt(it)}Lỗi: ${esc(it.loi || '—')} · Nhận: ${esc(it.tt)}${it.pk ? ' · kèm ' + esc(it.pk) : ''}${feeLn(it) ? ' · ' + feeLn(it) : ''}${it.xp?.d || it.xp?.s ? `<br>Nếu gửi NCC: phí xe NCC đổi ${fmt(it.xp.d ?? 0)} · NCC sửa ${fmt(it.xp.s ?? 0)} (khách chịu)` : ''}`).join('<br>')
   + `<hr>${(n => (n ? `Đã chụp ${n} ảnh tình trạng lúc nhận.<br>` : ''))((s.photos ?? []).filter((p) => p.kind === 'tt').length)}${CHUNG()}<br>`
   + (s.items.some((it) => it.kind === 'sc' && it.fee) ? (svcp.how === 'mien' ? 'Phí kiểm tra: miễn nếu khách đồng ý sửa / thay linh kiện; khách không sửa thì thu phí này.<br>' : 'Phí kiểm tra thu thêm ngoài tiền sửa.<br>')
     : s.fee ? 'Có thu phí kiểm tra.<br>' : '') /* phiếu trước DV-4: chỉ ghi "có thu" */
@@ -73,7 +77,7 @@ const leftTxt = (s: Sc, its: ScItem[], keep: boolean) => { const l = s.items.fil
   return l.length ? `<hr><b>Còn lại tại tiệm: ${l.length} món</b><br>${l.map((x) => `${code(s.no, x.i)} ${esc(itName(x))}`).join('<br>')}${keep ? '<br><i>Giữ phiếu tiếp nhận để nhận phần còn lại</i>' : ''}` : ''; };
 /* phiếu trả (không tính tiền): khách ký nhận; điều kiện riêng của món đã sửa / BH + quy định chung (DV-4, thay câu "30 ngày" cố định) */
 export const traHtml = (s: Sc, its: ScItem[], recv = '') => page(`${K80}<div class="k8" data-page><h3>PHIẾU TRẢ HÀNG ${s.no}</h3>Khách: ${esc(s.name)} · ${esc(s.phone)}<hr>`
-  + its.map((it) => `<div class="ln"><span>${code(s.no, it.i)} ${esc(itName(it))}</span><span>${it.doi?.doc ? 'Đã đổi mới' : ST[it.st]}</span></div>${it.st === 'tu' || it.st === 'kh' || it.st === 'lv' ? '' : wnTxt(it)}${doiTxt(it)}`).join('')
+  + its.map((it) => `<div class="ln"><span>${code(s.no, it.i)} ${esc(itName(it))}</span><span>${it.doi?.doc ? 'Đã đổi mới' : stTxt(it)}</span></div>${it.st === 'tu' || it.st === 'kh' || it.st === 'lv' ? '' : wnTxt(it)}${doiTxt(it)}`).join('')
   + leftTxt(s, its, /^(Có phiếu|Nhận hộ)/.test(recv)) + `<hr>${recv ? `<b>${esc(recv)}</b><br>` : ''}Không tính tiền.<br>${CHUNG()}<br><br>${recv ? 'Người nhận' : 'Khách'} ký nhận: ..........</div>`);
 
 /* DV-C2: đổi mới — BH món mới tính tiếp hạn HĐ cũ */

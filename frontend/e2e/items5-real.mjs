@@ -2,12 +2,13 @@
    tải lại còn nguyên; P23 vốn hiện mã chữ. Bổ sung (duyệt lần 2): ô giá "—" lưu máy chủ; sửa tồn trong hồ sơ → phiếu điều chỉnh / tồn đầu ghi sổ kho.
    Chạy qua e2e/real.sh (SUITES=items5-real) */
 import { chromium } from 'playwright';
-import { asUser, BASE } from './seed.mjs';
+import { asUser, BASE, selAct } from './seed.mjs';
+import { OLDCOLS } from './seed.mjs';
 
 let fail = 0;
 const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fail++; };
 const br = await chromium.launch();
-const pg = await br.newPage({ viewport: { width: 1440, height: 900 } });
+const pg = await br.newPage({ viewport: { width: 1440, height: 900 } }); await pg.addInitScript(OLDCOLS);
 const errs = [];
 pg.on('pageerror', (e) => errs.push(e.message));
 const kb = pg.keyboard, w = (t = 150) => pg.waitForTimeout(t);
@@ -21,7 +22,7 @@ await login('Chủ');
 await pg.waitForSelector('#sp-t');
 
 /* H3: Sửa khác ▾ › Tồn tối thiểu… */
-await pg.check('#sp-t tr[data-id="keo"] input[type=checkbox]'); await pg.click('#sel-more'); await w(); await pg.click('#sel-min'); await w();
+await pg.check('#sp-t tr[data-id="keo"] input[type=checkbox]'); await selAct(pg, 'sel-min'); await w();
 await pg.fill('#mn-v', '12'); await kb.press('Enter'); await w(1500);
 ok((await P('keo')).min === 12, 'máy chủ: Tồn tối thiểu hàng loạt → keo tối thiểu 12');
 
@@ -42,12 +43,13 @@ ok(await pg.getAttribute('#sp-t tr.vc[data-vid="21"] input[data-f=min]', 'placeh
 
 /* P23: vốn ở bảng hiện mã chữ */
 const v = (await pg.locator('#sp-t tr[data-id="keo"] td[data-l="Vốn"]').textContent()).trim();
-ok(/^[A-Z.]+\s*(BQ|CĐ)$/.test(v), 'vốn keo hiện mã chữ: ' + v);
+ok(/^[A-Z.]+\s*(BQ|CĐ)(\d|$)/.test(v), 'vốn keo hiện mã chữ: ' + v);
 
 /* ---- bước 5 bổ sung: ô "—" + mục 4 · Kho ---- */
 const open = async (id, nm) => { await pg.locator(`#sp-t tr[data-id="${id}"]`).hover(); await pg.click(`[aria-label="Mở hồ sơ ${nm}"]`); await pg.waitForSelector('[data-testid=ed]'); await w(300); };
 await open('keo', 'Keo dán ống');
 await pg.fill('[aria-label="Giá Thợ 1 thùng"]', '-'); await w();
+if (!(await pg.locator('#e-stk').isVisible().catch(() => false))) { await pg.locator('[data-card="4"] h3 button').click(); await w(300); } /* thẻ Kho & vốn mặc định đóng */
 await pg.fill('#e-stk', '1 thùng 2'); await w();
 await kb.press('Control+Enter'); await w(2000);
 let keo = await P('keo');

@@ -33,6 +33,9 @@ await pg.reload(); await pg.waitForSelector('#c_keo_p_base');
 ok((await pg.inputValue('#c_keo_p_base')) === '25.000' && (await pg.inputValue('#c_keo_p_stock')) === '30', 'tải lại trang: giá + tồn còn nguyên');
 /* UOM-16: sửa mốc bán lượng nhỏ ở hồ sơ hàng → máy chủ lưu % không làm tròn → tải lại, POS thấy giá mới */
 await pg.fill('#q', 'xang thom'); await w(); await pg.press('#q', 'Enter'); await w(400);
+/* hồ sơ thẻ gập: lượng nhỏ ở thẻ 6 › Bán lượng nhỏ (như lot3-real) */
+if (await pg.getByTestId('card-6').getAttribute('aria-expanded') !== 'true') { await pg.getByTestId('card-6').click(); await w(400); }
+if (!(await pg.getByTestId('e-small-box').evaluate((e) => e.open))) { await pg.getByTestId('e-small-box').locator('summary').click(); await w(300); }
 await pg.fill('#sm-e-amt-1-0', '22.000'); await pg.press('#sm-e-amt-1-0', 'Tab'); await w(); await kb.press('Control+Enter'); await w(1500);
 const xang = (await call('GET', 'catalog')).products.find((p) => p.id === 'xang');
 ok(xang.small?.length === 2 && Math.abs(xang.small[1].pct - (22000 / 13500 - 1) * 100) < 1e-6, 'máy chủ: mốc ½ lít = 22.000 lưu dạng % không làm tròn');

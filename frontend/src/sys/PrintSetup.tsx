@@ -1,6 +1,9 @@
 /* Hệ thống › Mẫu in › Thiết lập chung (DUYỆT WIREFRAME Mẫu in · Thiết lập chung, 2026-10-12: docs/wireframes/mau-in.html shopEd / prnEd).
    Thông tin cửa hàng: in đầu / cuối phiếu (L7), chỉ Chủ sửa (máy chủ kiểm). Máy in: trạng thái Print Agent, máy in đích theo loại (L3), In thử, 20 lệnh gần nhất + In lại lệnh lỗi (Chủ / Người nhà). */
+import { K } from '../ui/Modal';
+import { SaveBar } from './SysShell';
 import { NumInput } from '../ui/NumInput';
+import { GO_PCT } from '../lib/go';
 import { Printer } from 'lucide-react';
 import { useState } from 'react';
 import { shop } from '../data/mock';
@@ -9,6 +12,8 @@ import { page, sendPrint, sheetHtml } from '../lib/printq';
 import { usePos } from '../pos/usePos';
 import { FONTS, fontOf, FZS, LW, Sheet, SIZES, type PrintDoc, type Size } from '../ui/Print';
 import { BANKS, type Bank } from '../lib/vietqr';
+import { Radios } from '../ui/Combo';
+import { KgShowBox, PrioUpBox } from './KgShowBox';
 
 type Store = { name: string; addr: string; phone: string; foot: string; banks: Bank[]; logo: string; logoW: 's' | 'm' | 'l'; fz: Record<Size, number>; font: string };
 const FOOT0 = 'Cảm ơn quý khách! Đổi trả trong 7 ngày kèm hoá đơn.';
@@ -32,19 +37,27 @@ const toLogo = (f: File) => new Promise<string>((ok, no) => {
 const BOTS: [number, string][] = [[0, 'Không bớt'], [500, 'Bớt số lẻ dưới 500đ'], [1000, 'Bớt số lẻ dưới 1.000đ (mặc định)']];
 const msg = (e: unknown) => (e instanceof ApiErr ? e.message : String(e));
 
-export function ShopPanel({ bill, quote }: { bill: PrintDoc; quote: PrintDoc }) {
+/* HT-2 C4 / C5: một form, bốn trang (máy chủ lưu chung một lần): info Thông tin cửa hàng · pay Thanh toán (tài khoản QR) · look Giao diện phiếu (logo, phông, cỡ chữ) · rule Quy định bán hàng */
+export type ShopPart = 'info' | 'pay' | 'look' | 'rule';
+const PART_T: Record<ShopPart, [string, string]> = { info: ['Thông tin cửa hàng', 'Tên, địa chỉ, SĐT in đầu mọi phiếu; dòng cuối phiếu. Logo, phông, cỡ chữ: Giao diện phiếu.'],
+  pay: ['Thanh toán · tài khoản QR', 'Tài khoản nhận chuyển khoản: POS hiện mã QR theo tài khoản này.'], look: ['Giao diện phiếu', 'Logo, phông chữ, cỡ chữ áp cho mọi mẫu phiếu. Bật / tắt khối từng phiếu ở Mẫu phiếu.'],
+  rule: ['Quy định bán hàng', 'Bớt số lẻ, hoa hồng giới thiệu, vốn hàng gõ tay, cách tính vốn mặc định, chip Hàng ở POS; mã chữ giá vốn, hạn đổi / trả; hạn lưu nháp.'] };
+export function ShopPanel({ bill, quote, part = 'info', children }: { bill: PrintDoc; quote: PrintDoc; part?: ShopPart; children?: React.ReactNode }) {
+  const P = (x: ShopPart) => part === x;
   const pos = usePos(), can = pos.role === 'chu';
   const [saved, setSaved] = useState(st0), [dr, setDr] = useState(saved), [busy, setBusy] = useState(false);
   const [cm0, setCm0] = useState(shop.cost), [cm, setCm] = useState(shop.cost); /* B9: cách tính vốn mặc định của cửa hàng */
   const [bc0, setBc0] = useState(shop.brandChips !== false), [bc, setBc] = useState(bc0); /* Lát P · P-2: chip Hàng ở POS (POS đợt 24/10) */
   const [bt0, setBt0] = useState(shop.bot ?? 1000), [bt, setBt] = useState(bt0); /* Bớt lẻ: tự bớt số lẻ mọi hình thức trả */
   const [hh0, setHh0] = useState(shop.hh ?? 0), [hh, setHh] = useState<number | null>(hh0); /* KH-1C5 % hoa hồng giới thiệu (0 = tắt) */
-  const dirty = JSON.stringify(dr) !== JSON.stringify(saved) || cm !== cm0 || bc !== bc0 || bt !== bt0 || (hh ?? 0) !== hh0;
+  const [gp0, setGp0] = useState(shop.gopct ?? GO_PCT), [gp, setGp] = useState<number | null>(gp0); /* LV % vốn hàng gõ tay */
+  const dirty = JSON.stringify(dr) !== JSON.stringify(saved) || cm !== cm0 || bc !== bc0 || bt !== bt0 || (hh ?? 0) !== hh0 || (gp ?? GO_PCT) !== gp0;
   const set = (k: 'name' | 'addr' | 'phone' | 'foot', v: string) => setDr({ ...dr, [k]: v });
   const bks = (f: (b: Bank[]) => void) => { const b = structuredClone(dr.banks); f(b); setDr({ ...dr, banks: b }); };
   const save = async () => {
     if (!can || !dirty || busy) return;
     if (!dr.name.trim()) { pos.toast('Nhập tên cửa hàng'); document.getElementById('s-name')?.focus(); return; }
+    if ((gp ?? GO_PCT) < 0 || (gp ?? GO_PCT) > 100) { pos.toast('% vốn hàng gõ tay: từ 0 tới 100'); document.getElementById('s-gp')?.focus(); return; }
     if ((hh ?? 0) < 0 || (hh ?? 0) > 100) { pos.toast('% hoa hồng giới thiệu: từ 0 tới 100'); document.getElementById('s-hh')?.focus(); return; }
     /* Thanh toán · QR: STK 6–19 chữ hoặc số (tài khoản ảo của loa thanh toán có chữ: V3SMS26012209683122), có tên chủ TK (máy chủ kiểm lại) */
     const bad = dr.banks.findIndex((x) => !/^[A-Z0-9]{6,19}$/.test(x.no.replace(/\s/g, '')));
@@ -52,11 +65,11 @@ export function ShopPanel({ bill, quote }: { bill: PrintDoc; quote: PrintDoc }) 
     const nn = dr.banks.findIndex((x) => !x.name.trim());
     if (nn > -1) { pos.toast(`Nhập tên chủ tài khoản ${nn + 1}`); document.getElementById('bk-nm-' + nn)?.focus(); return; }
     const banks = dr.banks.map((x, i, a) => ({ bank: x.bank, no: x.no.trim(), name: x.name.trim(), def: a.some((y) => y.def) ? !!x.def : i === 0 }));
-    const s: Store = { name: dr.name.trim(), addr: dr.addr.trim(), phone: dr.phone.trim(), foot: dr.foot.trim(), banks, logo: dr.logo, logoW: dr.logoW, fz: dr.fz, font: dr.font };
+    const s: Store & { hi?: Record<string, string> } = { name: dr.name.trim(), addr: dr.addr.trim(), phone: dr.phone.trim(), foot: dr.foot.trim(), banks, logo: dr.logo, logoW: dr.logoW, fz: dr.fz, font: dr.font, ...(shop.store?.hi ? { hi: shop.store.hi } : {}) /* BKH-1: giữ dòng chào (sửa ở từng mẫu phiếu) */ };
     setBusy(true);
     try {
-      if (!MOCK) await api.put('catalog/settings/shop', { ...shop, store: s, cost: cm, brandChips: bc, bot: bt, hh: hh ?? 0 });
-      shop.store = s; shop.cost = cm; shop.brandChips = bc; shop.bot = bt; shop.hh = hh ?? 0; setSaved(s); setDr(s); setCm0(cm); setBc0(bc); setBt0(bt); setHh0(hh ?? 0);
+      if (!MOCK) await api.put('catalog/settings/shop', { ...shop, store: s, cost: cm, brandChips: bc, bot: bt, hh: hh ?? 0, gopct: gp ?? GO_PCT });
+      shop.store = s; shop.cost = cm; shop.brandChips = bc; shop.bot = bt; shop.hh = hh ?? 0; shop.gopct = gp ?? GO_PCT; setGp0(gp ?? GO_PCT); setSaved(s); setDr(s); setCm0(cm); setBc0(bc); setBt0(bt); setHh0(hh ?? 0);
       pos.toast('Đã lưu thông tin cửa hàng · phiếu in từ giờ dùng thông tin mới');
     } catch (e) { pos.toast('Chưa lưu được thông tin cửa hàng: ' + msg(e)); } finally { setBusy(false); }
   };
@@ -66,18 +79,20 @@ export function ShopPanel({ bill, quote }: { bill: PrintDoc; quote: PrintDoc }) 
       <input className="fld" id={id} maxLength={max} placeholder={ph} value={dr[k]} disabled={!can} onChange={(e) => set(k, e.target.value)} /></label>);
   return (
     <section className="overflow-auto p-3 flex flex-col gap-2 min-w-0" data-testid="shop">
-      <div className="flex items-center gap-2"><h1 className="text-[16px] font-bold m-0 flex-1">Thông tin cửa hàng</h1>{dirty && <span className="tag" data-testid="shop-dirty">Chưa lưu</span>}</div>
+      <div className="flex items-center gap-2"><h1 className="text-[16px] font-bold m-0 flex-1">{PART_T[part][0]}</h1>{dirty && <span className="tag" data-testid="shop-dirty">Chưa lưu</span>}</div>
+      <p className="text-[12.5px] text-muted m-0" data-testid="shop-desc">{PART_T[part][1]}</p>
       {!can && <p className="border border-dashed border-line rounded-lg p-2 m-0 text-[12.5px]" data-testid="shop-ro">Chỉ Chủ sửa thông tin cửa hàng. Người nhà xem được.</p>}
-      <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_300px] items-start">
+      <div className={`grid gap-3 items-start ${P('info') || P('look') ? 'lg:grid-cols-[minmax(0,1fr)_300px]' : ''}`}>
         <form className="flex flex-col gap-2 max-w-xl" data-testid="shop-form" onSubmit={(e) => { e.preventDefault(); void save(); }}
           onKeyDown={(e) => { if (e.key === 'Enter' && e.ctrlKey) { e.preventDefault(); void save(); } }}>
-          {f('s-name', 'name', 'Tên cửa hàng *', 60, 'VD: Ngũ kim Minh Phát')}
+          {P('info') && <>{f('s-name', 'name', 'Tên cửa hàng *', 60, 'VD: Ngũ kim Minh Phát')}
           {f('s-addr', 'addr', 'Địa chỉ', 120, 'Số nhà, đường, phường, quận')}
           {f('s-phone', 'phone', 'Số điện thoại (nhiều số cách nhau bằng dấu phẩy)', 60, '0909 111 222, 0918 333 444')}
           <label className="flex flex-col gap-0.5"><span className="lbl">Dòng cuối phiếu (tối đa 2 dòng)</span>
             <textarea className="fld !h-auto" id="s-foot" rows={2} maxLength={160} disabled={!can} placeholder={FOOT0} value={dr.foot}
               onChange={(e) => set('foot', e.target.value.split('\n').slice(0, 2).join('\n'))} /></label>
-          <fieldset className="flex flex-col gap-1 border-0 p-0 m-0" data-testid="shop-banks"><legend className="lbl">Tài khoản nhận chuyển khoản (mã QR ở POS)</legend>
+          </>}
+          {P('pay') && <fieldset className="flex flex-col gap-1 border-0 p-0 m-0" data-testid="shop-banks"><legend className="lbl">Tài khoản nhận chuyển khoản (mã QR ở POS)</legend>
             {dr.banks.map((x, i) => (
               <div key={i} className="grid grid-cols-[minmax(0,1.1fr)_minmax(0,1.2fr)_minmax(0,1.4fr)_auto_auto] max-sm:grid-cols-2 gap-1 items-center" data-bk={i}>
                 <select className="fld" aria-label={'Ngân hàng ' + (i + 1)} disabled={!can} value={x.bank} onChange={(e) => bks((b) => { b[i].bank = e.target.value; })}>{Object.keys(BANKS).map((n) => <option key={n}>{n}</option>)}</select>
@@ -88,7 +103,8 @@ export function ShopPanel({ bill, quote }: { bill: PrintDoc; quote: PrintDoc }) 
               </div>))}
             {can && dr.banks.length < 5 && <button type="button" className="btn sm self-start" id="bk-add" onClick={() => { bks((b) => { b.push({ bank: 'Vietcombank', no: '', name: '', def: !b.length }); }); setTimeout(() => document.getElementById('bk-no-' + dr.banks.length)?.focus()); }}>＋ Thêm tài khoản</button>}
             <span className="text-[11.5px] text-muted">Mã QR theo chuẩn VietQR: khách quét bằng app ngân hàng nào cũng tự điền số tiền + nội dung (HD B12). Chưa có tài khoản thì POS không hiện QR. Tối đa 5. Sau khi lưu nên thử quét một lần bằng điện thoại.</span></fieldset>
-          <fieldset className="flex flex-col gap-1 border-0 p-0 m-0" data-testid="shop-logo"><legend className="lbl">Logo (in giữa, trên tên cửa hàng)</legend>
+          }
+          {P('look') && <><fieldset className="flex flex-col gap-1 border-0 p-0 m-0" data-testid="shop-logo"><legend className="lbl">Logo (in giữa, trên tên cửa hàng)</legend>
             <div className="flex flex-wrap items-center gap-2">
               {dr.logo ? <img src={dr.logo} alt="Logo" data-testid="logo-th" className="max-w-[120px] max-h-[60px] border border-line p-0.5 bg-white" /> : <span className="tag" data-testid="logo-none">Chưa có logo</span>}
               {can && <label className="btn sm cursor-pointer">Chọn ảnh…<input type="file" id="s-logo" accept="image/png,image/jpeg" hidden onChange={(e) => { pickLogo(e.target.files?.[0]); e.target.value = ''; }} /></label>}
@@ -107,27 +123,35 @@ export function ShopPanel({ bill, quote }: { bill: PrintDoc; quote: PrintDoc }) 
                 className={`btn !h-auto min-h-11 !justify-start text-left !whitespace-normal min-w-0 flex-col !items-start !gap-0 ${dr.font === v ? 'pri' : ''}`} style={{ fontFamily: v ? `'${v}', Arial, sans-serif` : undefined }}>
                 <b className="text-[15px]">Ngũ kim Ắ ẩ ợ</b><span className="text-[12px]">{n} · 0903 000 412</span></button>))}</div>
             <span className="text-[11.5px] text-muted">Máy in nhiệt K80 nên chọn phông nét dày, chữ to. Lexend, Be Vietnam Pro đi kèm phần mềm, máy không có mạng vẫn in đúng.</span></fieldset>
-          <label className="flex flex-col gap-0.5" data-testid="shop-bot"><span className="lbl">Tự bớt số lẻ <span className="font-normal text-muted">(mọi hình thức trả: tiền mặt, chuyển khoản, thẻ, nợ)</span></span>
+          </>}
+          {P('rule') && <><label className="flex flex-col gap-0.5" data-testid="shop-bot"><span className="lbl">Tự bớt số lẻ <span className="font-normal text-muted">(mọi hình thức trả: tiền mặt, chuyển khoản, thẻ, nợ)</span></span>
             <select className="fld !w-auto self-start" id="s-bot" disabled={!can} value={bt} onChange={(e) => setBt(+e.target.value)}>{BOTS.map(([v, n]) => <option key={v} value={v}>{n}</option>)}</select>
             <span className="text-[11.5px] text-muted">VD 45.600 → thu 45.000. Bớt nhiều hơn: nút "Bớt nhanh" cạnh Giảm giá / CẦN THU (ghi vào Giảm giá).</span></label>
           <label className="flex flex-col gap-0.5" data-testid="shop-hh"><span className="lbl">% hoa hồng người giới thiệu <span className="font-normal text-muted">(0 = tắt)</span></span>
             <span className="flex items-center gap-1.5"><NumInput id="s-hh" className="fld !w-24 text-right num" disabled={!can} value={hh} live={setHh} onCommit={(v) => setHh(v ?? 0)} placeholder="0" /><span>%</span></span>
             <span className="text-[11.5px] text-muted">Tính trên tiền hàng sau giảm giá (không tính phí giao, cọc, điểm đổi), chốt lúc bán: đổi % chỉ áp cho HĐ sau. Nhân viên ngoài không thấy số tiền hoa hồng.</span></label>
+          <label className="flex flex-col gap-0.5" data-testid="shop-gp"><span className="lbl">% vốn hàng gõ tay <span className="font-normal text-muted">(theo giá bán)</span></span>
+            <span className="flex items-center gap-1.5"><NumInput id="s-gp" className="fld !w-24 text-right num" disabled={!can} value={gp} live={setGp} onCommit={(v) => setGp(v ?? GO_PCT)} placeholder={String(GO_PCT)} /><span>%</span></span>
+            <span className="text-[11.5px] text-muted">Món bán gõ tay (chưa có trong danh mục) tính vốn = giá bán × %, chốt lúc bán: đổi % chỉ áp cho bill sau. Nhân viên ngoài không thấy.</span></label>
           <fieldset className="flex flex-col gap-0.5 border-0 p-0 m-0" data-testid="shop-cm"><legend className="lbl">Cách tính giá vốn mặc định</legend>
             <div className="flex gap-3 text-[12.5px]">{([['bq', 'Bình quân'], ['cd', 'Cố định']] as const).map(([k, n]) => <label key={k} className="flex items-center gap-1"><input type="radio" name="s-cm" id={'s-cm-' + k} disabled={!can} checked={cm === k} onChange={() => setCm(k)} />{n}</label>)}</div>
             <span className="text-[11.5px] text-muted">Nhóm hàng / hàng để "theo nhóm" thì dùng cách này; hàng mới và file nhập để trống cũng theo.</span></fieldset>
           <label className="flex items-start gap-1.5 text-[12.5px]" data-testid="shop-brand"><input type="checkbox" id="s-brand" disabled={!can} checked={bc} onChange={(e) => setBc(e.target.checked)} />
             <span>Hiện chip <b>Hàng</b> ở POS (hộp chọn loại, chế độ Cả dòng hàng)<span className="block text-[11.5px] text-muted">Chip Hàng ghi phần tên khác nhau giữa các hàng cùng Dòng hàng (sắt · thép · inox), khác hãng thì ghép hãng; chỉ khác hãng thì là tên hãng. Dữ liệu mỗi hàng vẫn riêng. Tắt thì vẫn so được cả dòng, chỉ không có dòng chip.</span></span></label>
-          <p className="text-[11.5px] text-muted m-0">In trên mọi phiếu có bật khối "Đầu phiếu cửa hàng". Dòng cuối in trên bill khách; trống thì in "{FOOT0}"</p>
-          {can && <div className="flex gap-2">
-            <button type="button" className="btn" id="shop-undo" disabled={!dirty} onClick={() => { setDr(saved); setCm(cm0); setBc(bc0); setBt(bt0); setHh(hh0); }}>Bỏ thay đổi</button>
-            <button className="btn pri flex-1" id="shop-save" disabled={!dirty || busy}>LƯU · Ctrl+Enter</button></div>}
+          </>}
+          {P('info') && <p className="text-[11.5px] text-muted m-0">In trên mọi phiếu có bật khối "Đầu phiếu cửa hàng". Dòng cuối in trên bill khách; trống thì in "{FOOT0}"</p>}
+          {can && <SaveBar dirty={dirty}>
+            <button type="button" className="btn max-sm:min-h-11" id="shop-undo" disabled={!dirty} onClick={() => { setDr(saved); setCm(cm0); setBc(bc0); setBt(bt0); setHh(hh0); }}>Bỏ thay đổi</button>
+            <button className="btn pri max-sm:min-h-11" id="shop-save" disabled={!dirty || busy}>LƯU<K>Ctrl+Enter</K></button></SaveBar>}
         </form>
-        <div data-testid="shop-pv"><p className="text-[11.5px] text-muted m-0 mb-1 text-center">Xem trước bill K80 (đầu + cuối phiếu, logo, cỡ chữ đổi theo ô bên trái · bill in đen trắng)</p>
+        {(P('info') || P('look')) && <div data-testid="shop-pv"><p className="text-[11.5px] text-muted m-0 mb-1 text-center">Xem trước bill K80 (đầu + cuối phiếu, logo, cỡ chữ đổi theo ô bên trái · bill in đen trắng)</p>
           <div className="w-fit mx-auto" style={{ zoom: 0.8 }} data-pv="K80"><Sheet d={{ ...bill, foot: dr.foot.trim() || FOOT0 }} size="K80" st={dr} /></div>
           <p className="text-[11.5px] text-muted m-0 mt-2 mb-1 text-center">Báo giá A4 (thu nhỏ)</p>
-          <div className="w-fit mx-auto" style={{ zoom: 0.36 }} data-pv="A4"><Sheet d={quote} size="A4" st={dr} /></div></div>
+          <div className="w-fit mx-auto" style={{ zoom: 0.36 }} data-pv="A4"><Sheet d={quote} size="A4" st={dr} /></div></div>}
       </div>
+      {P('rule') && <KgShowBox />}
+      {P('rule') && <PrioUpBox />}
+      {children}
     </section>
   );
 }
@@ -142,7 +166,7 @@ export const PRN0: PrnState = { agent: { on: false, seen: '', printers: [], has:
 const DEV: [Dev, string, string, string][] = [
   ['k80', 'Bill K80', 'Bill, phiếu soạn, phiếu giao, thu nợ, biên nhận cọc… (mẫu đặt khổ K80)', 'Gửi thẳng lệnh máy in nhiệt, tự cắt giấy'],
   ['a4', 'Chứng từ A5 / A4', 'Báo giá, phiếu đặt, phiếu nhập, bảng giá… (mẫu đặt khổ A5 / A4)', 'Qua driver Windows, đúng khổ giấy'],
-  ['tem', 'Tem', 'Tem SP 35×22 / 72×22, tem kệ 50×30 / 60×40', 'Qua driver Windows; khổ tem đặt trong driver máy in tem'],
+  ['tem', 'Tem', 'Tem SP 35×22 / 72×22, tem kệ 50×30 / 60×40, tem gói khách lấy sau, tem sửa chữa', 'Qua driver Windows; khổ tem đặt trong driver máy in tem'],
 ];
 const devName = (d: Dev) => DEV.find((x) => x[0] === d)![1];
 /* trạng thái ngắn cho cột trái */
@@ -155,7 +179,12 @@ const testHtml = (d: Dev, printer: string) => {
 
 export function PrinterPanel({ s, reload }: { s: PrnState; reload: () => void }) {
   const pos = usePos(), can = pos.role !== 'nv';
-  const [map, setMap] = useState<Record<Dev, string> | null>(null), m = map ?? s.map;
+  const [map, setMap] = useState<Record<Dev, string> | null>(null), m = map ?? s.map, [lm, setLm] = useState(shop.lsMay ?? 'tem');
+  /* LS-1: tem gói khách lấy sau in cùng một máy in ở mọi máy quầy (trước đây theo lựa chọn tem Dịch vụ lưu riêng từng máy) */
+  const pickLs = async (v: 'tem' | 'k80') => {
+    try { if (!MOCK) await api.put('catalog/settings/shop', { ...shop, lsMay: v }); shop.lsMay = v; setLm(v); pos.toast(`Tem khách lấy sau → ${v === 'k80' ? 'Bill K80' : 'máy in tem'} (mọi máy)`); }
+    catch (e) { pos.toast('Chưa lưu được: ' + msg(e)); }
+  };
   const pick = async (d: Dev, v: string) => {
     const n = { ...m, [d]: v };
     try { if (!MOCK) await api.put('catalog/settings/printers', n); setMap(n); reload(); pos.toast(v ? `Máy in ${devName(d)} → ${v}` : `Đã bỏ chọn máy in ${devName(d)}`); }
@@ -190,6 +219,12 @@ export function PrinterPanel({ s, reload }: { s: PrnState; reload: () => void })
               <button className="btn w-fit" id={'pt-' + d} disabled={!v || !can} onClick={() => test(d)}><Printer />In thử</button>
             </div>);
         })}
+      </div>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border border-line rounded-lg p-2 text-[12.5px]" data-testid="prn-ls">
+        <b>Tem gói khách lấy sau</b>
+        {can ? <Radios label="Tem gói khách lấy sau in bằng" at="data-lsm" value={lm} opts={[['tem', 'Máy in tem 50×30'], ['k80', 'Bill K80 (cắt rời)']]} onPick={(v) => void pickLs(v)} />
+          : <span>{lm === 'k80' ? 'Bill K80 (cắt rời)' : 'Máy in tem 50×30'}</span>}
+        <span className="text-[11.5px] text-muted">chung mọi máy quầy</span>
       </div>
       <p className="text-[11.5px] text-muted m-0">Danh sách máy in do Agent đọc từ Windows trên máy chính{a.on || !a.seen ? '' : ` (lần cuối lúc ${a.seen})`}. Đổi máy in là lưu ngay, ghi nhật ký.{can ? '' : ' Chỉ Chủ / Người nhà đổi.'}</p>
       <h2 className="text-[14px] font-bold m-0 mt-2">20 lệnh in gần nhất</h2>

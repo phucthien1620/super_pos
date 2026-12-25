@@ -62,10 +62,13 @@ def test_resetdata_keeps_catalog(busy):
 
 
 def test_resetall_wipes_catalog_keeps_accounts_and_printers(busy):
+    user('Cô Hoa', 'nha')
     call_command('resetall', khong_sao_luu=True, xac_nhan=OK)
     for m in (Product, Variant, Category, Customer, Supplier, Invoice, StockMove):
         assert not m.objects.exists(), m.__name__
-    assert User.objects.count() == 2 and Agent.objects.exists()
+    # người dùng 2026-11-17: xoá luôn tài khoản Nhân viên (Lan đã lập hoá đơn, lệnh in); giữ Chủ + Người nhà
+    assert sorted(User.objects.values_list('name', flat=True)) == ['Chủ', 'Cô Hoa'] and Agent.objects.exists()
+    assert AuditLog.objects.get().after['Tài khoản Nhân viên'] == 1
     assert set(Setting.objects.values_list('key', flat=True)) == {'shop', 'printers', 'codes'}  # H7: số Mã số đã cấp giữ, không dùng lại
     assert Setting.objects.get(key='printers').value['k80'] == 'ZY307' and Setting.objects.get(key='shop').value['store']['name'] == 'Minh Phát'
     assert busy.get('/api/v1/catalog').json()['products'] == [] and busy.get('/api/v1/catalog').json()['zones'][0]['n'] == 'Nội ô'  # về cấu hình mặc định

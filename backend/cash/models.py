@@ -3,6 +3,7 @@ from django.conf import settings
 from django.db import models
 
 from catalog.models import MONEY
+from core.gio import gio
 from sales.models import AppendOnly
 
 
@@ -21,4 +22,4 @@ class Cash(AppendOnly):
     who = models.CharField(max_length=120, blank=True)
     note = models.CharField(max_length=200, blank=True)
     by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
-    at = models.DateTimeField(auto_now_add=True, db_index=True)
+    at = models.DateTimeField(default=gio, editable=False, db_index=True)

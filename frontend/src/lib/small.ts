@@ -2,9 +2,10 @@
    Hàng vẫn MỘT đơn vị gốc (kg / lít / m); quầy gõ lượng như khách nói (200g, 1 xị, 3 tấc). Mốc DƯỚI {at, pct, g?}: từ lượng at tính giá gốc +pct%
    (lưu %, không làm tròn — UOM-11), g = % riêng theo nhóm giá. Mỗi mốc = một nút lượng nhanh. */
 import { cats as CATS } from '../data/mock';
-import type { Anchor, Category, Product } from './types';
+import type { Anchor, Category, Product, Unit } from './types';
 
 export type Fam = 'kg' | 'l' | 'm';
+const r4 = (x: number) => Math.round(x * 10000) / 10000;
 const nrm = (s: string) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').toLowerCase().trim();
 /* chữ đo dùng chung cả cửa hàng: [họ, hệ số về đơn vị gốc, nhãn in]; 1 xị = 250 ml (người dùng chốt) */
 const WORD: Record<string, [Fam, number, string]> = {
@@ -23,6 +24,15 @@ const qp = (p: Product): QP => (p.pour ? { name: p.name, units: [{ n: 'lít', f:
 
 /* "200g" · "1 xị" · "3 tấc" · "0,5" · "½ lít" · "2 can" → { qty (đơn vị gốc / đơn vị của hàng), unit, as: nhãn in } | { err } */
 export function parseQty(p: Product, s: string): { qty: number; unit?: string; as?: string; err?: undefined } | { err: string } {
+  /* PH-1: "1 xị × 7 phần" → 7 phần riêng · "2 lít 1 xị" / "1kg 50g" → lượng ghép */
+  const ph = /^(.*?\S)\s*[×x*]\s*(\d+)\s*ph[aầ]n$/i.exec(String(s).trim());
+  if (ph) { const r = parseQty(p, ph[1]), n = +ph[2]; if (r.err !== undefined) return r; if (!r.as || !(n >= 1)) return { err: `Gõ lượng một phần có chữ đo, VD 1 xị × ${n} phần` }; return { ...r, qty: r4(r.qty * n), as: phAs(r.as, n) }; }
+  const g2 = /^(\d+(?:[.,]\d+)?\s*[^\d\s.,]+)\s*(\d+(?:[.,]\d+)?\s*[^\d\s.,]+)$/.exec(String(s).trim());
+  if (g2 && famOf(p)) {
+    const a = parseQty(p, g2[1]), b = parseQty(p, g2[2]);
+    const wf = (x: string) => WORD[nrm(x.replace(/^[\d.,]+\s*/, ''))]?.[0];
+    if (a.err === undefined && b.err === undefined && wf(g2[1]) && wf(g2[1]) === wf(g2[2])) { const q = r4(a.qty + b.qty); return { qty: q, as: qtyTxt(baseUnit(p), q), unit: baseUnit(p) }; }
+  }
   const m = /^(\d+(?:[.,]\d+)?)\s*(.*)$/.exec(String(s).trim().replace(/^½/, '0,5'));
   if (!m) return { err: `Số lượng "${s}" không hiểu được` };
   const n = parseFloat(m[1].replace(',', '.')), w = nrm(m[2]), q = qp(p);
@@ -36,14 +46,21 @@ export function parseQty(p: Product, s: string): { qty: number; unit?: string; a
 }
 
 /* số lượng để hiện / in: lẻ dưới 1 đơn vị gốc đổi sang chữ đo nhỏ (200 g, ½ lít, 1 xị, 3 tấc) */
-export function qtyTxt(unit: string, q: number) {
+export function qtyTxt(unit: string, q: number): string {
   const f = FAM[nrm(unit)], c = (x: number) => String(Math.round(x * 100) / 100).replace('.', ',');
+  /* PH-1 B: từ 1 đơn vị gốc có phần lẻ → ghép "2 lít 1 xị" · "1 kg 350 g" · "2 m 3 tấc" (chỉ cách hiện) */
+  const w = Math.floor(q + 1e-9), rest = Math.round((q - w) * 10000) / 10000;
+  if (f && w >= 1 && rest > 1e-9) return `${w} ${unit} ${rest === 0.5 && f === 'l' ? '2 xị' : qtyTxt(unit, rest)}`;
   if (q < 1 && f === 'kg') return c(q * 1000) + ' g';
   if (q === 0.5 && f === 'l') return '½ lít';
   if (q < 1 && f === 'l') return Math.abs(q * 4 - Math.round(q * 4)) < 1e-9 ? c(q * 4) + ' xị' : c(q * 1000) + ' ml';
   if (q < 1 && f === 'm') return Math.abs(q * 10 - Math.round(q * 10)) < 1e-9 ? c(q * 10) + ' tấc' : c(q * 100) + ' cm';
   return c(q) + ' ' + unit;
 }
+
+/* dòng HĐ đã bán: chữ lượng như quầy gõ (200 g, 1 xị × 2 phần) khi đủ cả dòng, còn lại đổi số sang chữ đo (0,2 kg → 200 g) */
+export const lnQ = (l: { qty: number; unit: string; as?: string | null }, q = l.qty) => (l.as && Math.abs(q - l.qty) < 1e-6 ? l.as : qtyTxt(l.unit, q));
+export const lnAmt = (l: { qty: number; unit: string; as?: string | null }, tot: number) => (l.as ? amtTxt(l.as, tot) : `${qtyTxt(l.unit, l.qty)} × ${Math.round(tot / l.qty).toLocaleString('vi-VN')}`);
 
 /* bảng mốc: riêng hàng (p.small, [] = tắt) → nhóm hàng gần nhất có cfg.small → không có */
 export function smallOf(p: Product, cats: Category[] = CATS): Anchor[] {
@@ -59,7 +76,7 @@ export const up1000 = (n: number) => Math.ceil(n / 1000 - 1e-9) * 1000;
 const pctOf = (a: Anchor, group?: string) => (group && a.g?.[group] != null ? a.g[group] : a.pct);
 export const aTot = (a: Anchor, price: number, group?: string) => up1000(a.at * price * (1 + pctOf(a, group) / 100));
 /* ô hàng có ◔: hàng kg / lít / m có mốc, hoặc hàng sơn có cỡ lon đong lẻ */
-export const hasAmt = (p: Product) => (p.pour ? pourVids(p).length > 0 : !p.variants && !!famOf(p) && anchors(p).length > 0);
+export const hasAmt = (p: Product) => (p.pour ? pourVids(p).length > 0 : !!famOf(p) && anchors(p).length > 0); /* LN-1: cả hàng nhiều loại (chọn loại trong khung ◔) */
 
 /* giá một lượng q (đơn vị gốc) theo đơn giá gốc của nhóm khách; null = giá thường.
    3 luật: (1) không đắt hơn mốc kế trên; (2) dưới mốc nhỏ nhất dùng giá mốc nhỏ nhất nhân xuống; (3) từ 1 đơn vị gốc trở lên = giá thường */
@@ -68,7 +85,7 @@ export function smallCalc(p: Product, q: number, price: number, group?: string, 
   if (!as.length || !price || !(q > 0) || q >= 1 - 1e-9) return null;
   let i = -1;
   as.forEach((a, k) => { if (a.at <= q + 1e-9) i = k; });
-  const lo = as[Math.max(i, 0)], nx = as[i + 1], t = up1000(q * price * (1 + pctOf(lo, group) / 100)), cap = nx ? aTot(nx, price, group) : price;
+  const lo = as[Math.max(i, 0)], nx = as[i + 1], t = up1000(q * price * (1 + pctOf(lo, group) / 100)), cap = nx ? aTot(nx, price, group) : up1000(price); /* RLN-1: trần 1 đơn vị làm tròn như mkPrice (gõ tay = bấm nút) */
   const u = baseUnit(p), fam = famOf(p);
   return {
     total: Math.min(t, cap), pct: pctOf(lo, group),
@@ -85,7 +102,28 @@ export function amtOf(as: string) {
 /* ô giá dòng lượng nhỏ: theo chữ đếm (đ/xị) khi chia đều ra đồng chẵn, không thì giá cho cả lượng (đ cho 3 tấc) */
 export function amShow(as: string, total: number) { const a = amtOf(as); return a.count && total / a.n === Math.round(total / a.n) ? a : { n: 1, per: as, count: false }; }
 /* in bill: "2 xị × 9.000" khi chia đều ra đồng chẵn, không thì chỉ ghi lượng */
-export function amtTxt(as: string, total: number) { const a = amtOf(as), each = total / a.n; return a.count && a.n > 1 && each === Math.round(each) ? `${as} × ${Math.round(each).toLocaleString('vi-VN')}` : as; }
+export function amtTxt(as: string, total: number) {
+  const ph = phOf(as), vn = (x: number) => Math.round(x).toLocaleString('vi-VN');
+  if (ph.n > 1) return `${as} × ${vn(total / ph.n)}`; /* PH-1: "1 xị × 2 phần × 10.000" */
+  const g = asQty(as); if (g && g.q >= 1) return `${as} (${String(g.q).replace('.', ',')} ${g.u} × ${vn(total / g.q)})`; /* "2 lít 1 xị (2,25 lít × 40.000)" */
+  const a = amtOf(as), each = total / a.n; return a.count && a.n > 1 && each === Math.round(each) ? `${as} × ${vn(each)}` : as;
+}
+
+/* PH-1 A ("đồng ý" 2026-11-22, wireframes/ph-1.html): dòng lượng nhỏ đếm theo phần — chữ lượng "1 xị × 2 phần" (máy chủ lưu nguyên chữ, qty = tổng lượng).
+   Mỗi phần đong riêng, giá = số phần × giá một phần (pricing.calc). */
+export const phOf = (as?: string | null) => { const m = /^(.*?\S)\s*×\s*(\d+)\s*phần$/.exec(as ?? ''); return m ? { per: m[1], n: +m[2] } : { per: as ?? '', n: 1 }; };
+export const phAs = (per: string, n: number) => (n > 1 ? `${per} × ${n} phần` : per);
+/* lượng ghép / chữ đo → { q đơn vị gốc, u nhãn } ("2 lít 1 xị" → 2,25 lít) */
+/* DG-1: giá đơn vị dòng lượng nhỏ / ghép = thành tiền ÷ lượng (đơn vị gốc lít / kg / m), làm tròn đồng; apx = chia không chẵn (ghi "≈") */
+export function unitPx(total: number, qtyBase: number) {
+  const x = qtyBase > 0 ? total / qtyBase : 0, v = Math.round(x);
+  return { v, apx: Math.abs(x - v) > 0.001 };
+}
+export function asQty(as: string) {
+  let q = 0, f: Fam | null = null, n = 0;
+  for (const m of as.matchAll(/(\d+(?:,\d+)?)\s*([^\d\s]+)/g)) { const w = WORD[nrm(m[2])]; if (!w || (f && w[0] !== f)) return null; f = w[0]; q += parseFloat(m[1].replace(',', '.')) * w[1]; n++; }
+  return f && n ? { q: r4(q), u: FAMN[f] } : null;
+}
 
 /* VAR-10: sơn Màu × Cỡ lon; cỡ bật "đong lẻ" (pour.on) giữ một lon đang khui (pour.open: lít còn) */
 const pourIx = (p: Product) => p.variants!.attrs.findIndex((a) => a.key === p.pour!.key);
@@ -115,6 +153,7 @@ export interface Mk { a: Anchor; n: number; per: string }
 const word = (p: Product, a: Anchor) => { const t = qtyTxt(baseUnit(p), a.at), m = /^1 (\S+)$/.exec(t); return { t, w: m?.[1] }; };
 export function mkOf(p: Product, l: { qty: number; as?: string | null; step?: { q: number } }): Mk | null {
   if (!l.as || !(l.qty > 0)) return null;
+  const ph = phOf(l.as); if (ph.n > 1) return mkOf(p, { ...l, qty: r4(l.qty / ph.n), as: ph.per }); /* PH-1: mốc của một phần */
   /* POS-6: mốc ban đầu của dòng (step) trước → số đầu chữ lượng (phiếu / nháp cũ không có step) → mốc trùng đúng lượng.
      Trước: số đầu chữ trước, nên mốc "3 tấc" bị đọc thành 3 × mốc 1 tấc */
   const as = anchors(p), m = /^(\d+)\s*(?:×\s*)?\S/.exec(l.as), hit = (a: Anchor | undefined, n: number) => { if (!a) return null; const { t, w } = word(p, a); return { a, n, per: w ?? t }; };
@@ -151,3 +190,26 @@ export function asPart(p: Product, l: { qty: number; as?: string | null; mp?: bo
 
 /* RS-3: bỏ câu "Cần PIN Người nhà / Chủ…" khỏi lời nhắc khi Chủ / Người nhà tự duyệt */
 export const noPin = (s: string) => s.replace(/\s*Cần (PIN )?(Người nhà|Chủ)[^.]*\.?/g, '').replace(/:?\s*(cần|xác nhận bằng) PIN.*$/i, '').trim();
+
+/* GM-2 ("đồng ý" 2026-11-22, wireframes/gm-2.html): giỏ mẫu nhân số phần → làm tròn về bước đong nhỏ nhất của đơn vị gốc
+   (lít 1 xị · kg 50 g · m 1 tấc · đơn vị đếm 1). Gần nhất, đúng giữa thì lên; SL > 0 ít nhất 1 bước. */
+export const stepOf = (unit: string) => ({ l: 0.25, kg: 0.05, m: 0.1 } as Record<string, number>)[FAM[nrm(unit)] ?? ''] ?? 1;
+/* → [mức tự làm tròn, mức kia (nút "lấy …") | null khi đúng bước / mức kia = 0] */
+export function snap(q: number, st: number): [number, number | null] {
+  const k = q / st, lo = Math.floor(k + 1e-9), hi = Math.ceil(k - 1e-9);
+  if (lo === hi) return [r4(lo * st), null];
+  const a = Math.max(1, k - lo >= 0.5 - 1e-9 ? hi : lo), b = a === hi ? lo : hi;
+  return [r4(a * st), b >= 1 ? r4(b * st) : null];
+}
+/* chữ lượng giữ chữ đo của mẫu dưới 1 đơn vị gốc: mẫu "3 xị" → "3 xị"; còn lại như qtyTxt (450 g, 2 lít 3 xị, 1 kg 50 g) */
+export function asLike(as0: string, unit: string, q: number) { return q < 1 - 1e-9 ? asCount(as0, q) ?? qtyTxt(unit, q) : qtyTxt(unit, q); } /* PH-1: từ 1 đơn vị gốc hiện ghép */
+/* lượng theo chữ đếm của mẫu ("3 xị" → "10,5 xị"); mẫu không phải chữ đếm → null */
+export function asCount(as0: string, q: number) {
+  const w = WORD[nrm(/^[\d.,½]+\s*(.*)$/.exec(as0.trim())?.[1] ?? '')];
+  return w && COUNT[w[2]] ? String(r4(q / w[1])).replace('.', ',') + ' ' + w[2] : null;
+}
+
+/* QD-1 ("duyệt QD-1 code thẳng" 2026-12-17): đơn vị phụ bật "hiện quy đổi ngược" (rv, Chủ / Người nhà bật ở hồ sơ hàng)
+   → base (số đơn vị gốc, units[0]) đổi ra đơn vị đó: 1 kg, m = 1,667 kg → "≈ 0,6 m". Chỉ là chữ hiển thị: giá, kho không đổi */
+export const rvOf = (p: { units: Unit[] }) => p.units.find((u, i) => i > 0 && u.rv && u.f > 0);
+export const rvTxt = (base: number, u: Unit) => `≈ ${(Math.round((base / u.f) * 1000) / 1000).toLocaleString('vi-VN', { maximumFractionDigits: 3 })} ${u.n}`;

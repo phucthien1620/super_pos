@@ -71,3 +71,16 @@ def test_pos5_giu_dau_ap_goi(shop):  # noqa: F811
     chu, _ = shop
     d = chu.post('/api/v1/docs', {'uid': 'q-pk', 'kind': 'quote', 'cid': 'c1', 'lines': [{**KEO, 'pk': True}, KEO]}, format='json').json()['doc']
     assert d['lines'][0]['pk'] is True and 'pk' not in d['lines'][1]
+
+
+def test_go_ten_go_tren_phieu(shop):  # noqa: F811
+    """Người dùng 2026-11-20: hàng gõ tay có tên gõ trong giỏ → báo giá / đơn đặt giữ tên (dòng note), không thành "Hàng gõ tay"."""
+    from catalog.services import GO, go_item
+    chu, _ = shop
+    go_item()
+    ln = {'pid': GO, 'vid': None, 'unit': 'cuộn', 'qty': 2, 'price': 35000, 'note': '  Băng keo điện Nano  '}
+    for k in ('quote', 'order'):
+        r = chu.post('/api/v1/docs', {'uid': 'go-' + k, 'kind': k, 'cid': 'c1', 'lines': [ln, {**ln, 'note': ''}]}, format='json')
+        assert r.status_code in (200, 201), r.content
+        d = r.json()['doc']
+        assert d['lines'][0]['note'] == 'Băng keo điện Nano' and 'note' not in d['lines'][1]

@@ -158,10 +158,10 @@ def test_can_mua_moc_ton_mh4(db):
     """MH-4 ("đồng ý MH-C4"): dòng Cần mua lưu mốc tồn đã gõ {v, at} (máy khác thấy tồn đổi sau lúc gõ); sai dạng thì bỏ."""
     from purchase.services import board, put_board
     u = User.objects.create(name='Chủ test', role='chu')
-    put_board('need', [{'pid': 'keo', 'qty': 5, 'src': 'x', 'asks': 0, 'by': 'Chủ', 'typed': {'v': 12, 'at': '2026-11-01T10:05'}},
+    put_board('need', [{'pid': 'keo', 'qty': 5, 'src': 'x', 'asks': 0, 'by': 'Chủ', 'typed': {'v': 12, 'at': '2026-11-01T10:05', 'by': 'Chủ', 'x': 1}},
                        {'pid': 'ong', 'qty': 1, 'src': 'x', 'asks': 0, 'by': 'Chủ', 'typed': {'v': 'abc', 'at': 'x'}}], u, None)
     b = board('need')
-    assert b[0]['typed'] == {'v': 12, 'at': '2026-11-01T10:05'} and 'typed' not in b[1]
+    assert b[0]['typed'] == {'v': 12, 'at': '2026-11-01T10:05', 'by': 'Chủ'} and 'typed' not in b[1]  # CM-3: giữ người đếm, bỏ khoá lạ
 
 
 def test_mh8_sug_board_mgr_only(shop):

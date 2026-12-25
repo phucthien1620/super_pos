@@ -31,7 +31,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     await pg.locator('[role=option]', { hasText: 'Chủ' }).click(); await kb.type('204816', { delay: 20 });
     await pg.waitForSelector('#t-dm');
     ok(await pg.locator('[role=tablist][aria-label="Các bước"] [role=tab]').count() === 5 && /Ghép cột/.test(await txt('#st-3')) && await pg.locator('#st-3').isDisabled(), `${W}: thanh 5 bước, Ghép cột khoá khi chưa có file`);
-    ok(/3 trang/.test(await txt('[data-testid=nx2-pages]')) || /chia 3 trang/.test(await txt('[data-testid=nx2-pages]')), `${W}: trang Nhập / xuất ghi file Danh mục chia 3 trang`);
+    ok(/chia 3 trang/.test(await pg.locator('[data-testid=nx2-pages]').textContent().catch(() => '')), /* nằm trong Hướng dẫn gập sẵn → đọc textContent */ `${W}: trang Nhập / xuất ghi file Danh mục chia 3 trang`);
     /* 1 · mẫu chia trang → điền → nhập (không cần ghép cột) */
     const [d] = await Promise.all([pg.waitForEvent('download'), pg.click('#t-dm')]);
     const tpl = join(dir, 'mau-' + S + '.xlsx'), filled = join(dir, 'dien-' + S + '.xlsx');
@@ -81,7 +81,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     const fx2 = join(dir, 'bang-gia2-' + S + '.xlsx'); py('foreign', fx2, S + 'b', '1');
     await pg.evaluate(() => { location.hash = '#/hang-hoa'; }); await w(1500);
     while (await pg.locator('[data-modal]').count()) { await kb.press('Escape'); await w(200); }
-    if (!(await pg.locator('[data-testid=xl-btn]').first().isVisible())) { for (const b of ['#b-tools', '#b-lo']) if (await pg.locator(b).isVisible()) { await pg.click(b); await w(250); break; } }
+    if (!(await pg.locator('[data-testid=xl-btn]').first().isVisible())) { for (const b of ['#b-more', '#b-tools', '#b-lo']) if (await pg.locator(b).isVisible()) { await pg.click(b); await w(250); break; } }
     await pg.locator('[data-testid=xl-btn]:visible').first().click(); await w(300);
     await pg.click('[data-testid=xl-imp]'); await pg.waitForSelector('[data-testid=xl-impbox]'); await w();
     await pg.setInputFiles('[data-testid=xl-impbox] #file', fx2); await pg.waitForSelector('[data-testid=xl-impbox] [data-testid=map]', { timeout: 60000 }); await w();

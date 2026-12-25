@@ -1,8 +1,9 @@
 /* MH-5 (DUYỆT WIREFRAME 2026-11-01, "đồng ý MH-C5"; wireframe nhap-hang.html › Nhà cung cấp › Chiết khấu kỳ): tab con của NCC.
    Mỗi chương trình một khung: kỳ đang chạy (đã nhập · đạt · mốc kế · còn thiếu · tạm tính, thanh tiến độ kèm chữ) · kỳ trước chưa chốt → Chốt kỳ · lịch sử 5 dòng + Xem thêm.
    Dưới: Hàng KM đã nhận (Quý này / Quý trước / Tất cả). Chủ khai / sửa; Người nhà xem, chốt cần PIN Chủ. Cụm số không ngắt dòng (nb). */
+import { NumInput } from '../ui/NumInput';
 import { useState } from 'react';
-import { Plus } from 'lucide-react';
+import { Plus, Check } from 'lucide-react';
 import { byId, products } from '../data/mock';
 import { cfgOf, ckOf, HOW, KIND, kmOf, perRange, q2, tierTxt, type CkEval, type CkProg, type Tier } from '../lib/ck';
 import { dmy, nameOf, type PurState } from '../lib/pur';
@@ -10,7 +11,7 @@ import { fmt } from '../lib/pricing';
 import { ApiErr } from '../lib/api';
 import { usePos } from '../pos/usePos';
 import { PinModal } from '../pos/Modals';
-import { Modal } from '../ui/Modal';
+import { Modal, K } from '../ui/Modal';
 import { MoreList } from '../ui/MoreList';
 
 const Nb = ({ children }: { children: React.ReactNode }) => <span className="whitespace-nowrap">{children}</span>;
@@ -87,8 +88,8 @@ function CkEdit({ sid, p, k, onClose }: { sid: string; p?: CkProg; k?: string; o
   const tierEd = (ts: Row[], set: (t: Row[]) => void, unit?: string, pre = 't') => <>
     <table className="text-[12.5px] border-collapse"><thead><tr className="text-[11.5px] text-muted text-left"><th className="font-medium pr-2">{unit ? `Đạt từ (${unit})` : 'Đạt từ (đ doanh số kỳ)'}</th><th className="font-medium">Thưởng</th><th /></tr></thead>
       <tbody>{ts.map((t, i) => <tr key={i}>
-        <td className="pr-2 py-0.5"><input id={`ce-a-${pre}${i}`} className="fld !h-8 !w-36 text-right num" inputMode="decimal" aria-label={'Mốc ' + (i + 1)} defaultValue={t.at == null ? '' : unit ? q2(t.at) : fmt(t.at)} onBlur={(e) => set(ts.map((y, j) => (j === i ? { ...y, at: num(e.target.value) } : y)))} /></td>
-        <td className="py-0.5 whitespace-nowrap"><input id={`ce-v-${pre}${i}`} className="fld !h-8 !w-28 text-right num" inputMode="decimal" aria-label={'Thưởng mốc ' + (i + 1)} defaultValue={t.v == null ? '' : t.u === '%' ? q2(t.v) : fmt(t.v)} onBlur={(e) => set(ts.map((y, j) => (j === i ? { ...y, v: num(e.target.value) } : y)))} />
+        <td className="pr-2 py-0.5"><NumInput money={!unit} id={`ce-a-${pre}${i}`} className="fld !h-8 !w-36 text-right num" aria-label={'Mốc ' + (i + 1)} value={t.at ?? null} onCommit={(v) => set(ts.map((y, j) => (j === i ? { ...y, at: v } : y)))} /></td>
+        <td className="py-0.5 whitespace-nowrap"><NumInput money={t.u !== '%'} id={`ce-v-${pre}${i}`} className="fld !h-8 !w-28 text-right num" aria-label={'Thưởng mốc ' + (i + 1)} value={t.v ?? null} onCommit={(v) => set(ts.map((y, j) => (j === i ? { ...y, v } : y)))} />
           <button className="btn sm ml-1 !w-8 !px-0" aria-label="Đổi % / đ" onClick={() => set(ts.map((y, j) => (j === i ? { ...y, u: y.u === '%' ? 'đ' : '%' } : y)))}>{t.u}</button></td>
         <td>{ts.length > 1 && <button className="btn ghost sm" aria-label={'Bỏ mốc ' + (i + 1)} onClick={() => set(ts.filter((_, j) => j !== i))}>✕</button>}</td></tr>)}</tbody></table>
     <button className="btn sm self-start" onClick={() => set([...ts, blankRow()])}><Plus />Mốc</button></>;
@@ -103,9 +104,9 @@ function CkEdit({ sid, p, k, onClose }: { sid: string; p?: CkProg; k?: string; o
     {os.map(([v, n]) => <button key={v} id={`ce-${pre}-${v}`} role="radio" aria-checked={cur === v} className={`btn sm ${cur === v ? 'pri' : ''}`} onClick={() => set(v)}>{n}</button>)}</span>;
   const kind = k && p ? p.kind : f.kind, lbl = 'text-[12px] text-muted block mt-2 mb-0.5';
   return (
-    <Modal size="md" title={k && p ? `Mức CK ${kLbl(k)} · ${p.name}` : p ? 'Sửa chương trình CK' : 'Chương trình CK mới'} onClose={onClose}
+    <Modal ce fit size="md" title={k && p ? `Mức CK ${kLbl(k)} · ${p.name}` : p ? 'Sửa chương trình CK' : 'Chương trình CK mới'} onClose={onClose}
       footer={<><button className="btn" onClick={onClose}>Huỷ</button>{p && !k && <button className="btn ghost" data-testid="ce-off" onClick={async () => { await pos.purCk('/' + p.id, { off: true }, true); pos.toast('Đã ngừng ' + p.name + ' (lịch sử chốt giữ nguyên)'); onClose(); }}>Ngừng chương trình</button>}
-        <button className="btn pri xl" data-testid="ce-ok" disabled={busy} aria-busy={busy} onClick={() => void save()}>{busy ? 'ĐANG LƯU…' : 'LƯU · Ctrl+Enter'}</button></>}>
+        <button className="btn pri xl" data-testid="ce-ok" disabled={busy} aria-busy={busy} onClick={() => void save()}>{busy ? 'ĐANG LƯU…' : <>LƯU<K>Ctrl+Enter</K></>}</button></>}>
       <div data-testid="ce" className="text-[12.5px] flex flex-col" onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); (document.activeElement as HTMLElement)?.blur(); setTimeout(() => void save(), 0); } }}>
         {!k && <>
           <label className={lbl} htmlFor="ce-name">Tên chương trình *</label>
@@ -152,7 +153,7 @@ function CkClose({ p, onPn, onClose }: { p: CkProg; onPn: (sid: string) => void;
   };
   const lbl = 'text-[12px] text-muted block mt-2 mb-0.5';
   return (
-    <Modal size="md" title={`Chốt kỳ · ${p.name} · ${e.lbl}`} onClose={onClose}
+    <Modal ce fit size="md" title={`Chốt kỳ · ${p.name} · ${e.lbl}`} onClose={onClose}
       footer={<><button className="btn" onClick={onClose}>Huỷ</button><button className="btn pri xl" data-testid="cc-ok" disabled={busy} aria-busy={busy} onClick={() => void ok()}>{busy ? 'ĐANG CHỐT…' : `CHỐT KỲ · ${fmt(amt)}đ`}</button></>}>
       <div data-testid="cc" className="text-[12.5px]" onKeyDown={(x) => { if (x.key === 'Enter' && (x.ctrlKey || x.metaKey)) { x.preventDefault(); void ok(); } }}>
         <div className="grid grid-cols-[120px_minmax(0,1fr)] gap-x-3 gap-y-1"><span className="text-muted">NCC</span><span>{s?.name}</span><span className="text-muted">Cách tính</span><span>{KIND[p.kind]}</span>
@@ -167,7 +168,7 @@ function CkClose({ p, onPn, onClose }: { p: CkProg; onPn: (sid: string) => void;
         <span className="inline-flex flex-wrap gap-1" role="radiogroup" aria-label="Nhận bằng" data-testid="cc-how">{(Object.keys(HOW) as (keyof typeof HOW)[]).map((k) =>
           <button key={k} id={'cc-how-' + k} role="radio" aria-checked={how === k} className={`btn ${how === k ? 'pri' : ''}`} onClick={() => setHow(k)}>{HOW[k]}</button>)}</span>
         <p className="text-[11.5px] text-muted mt-1.5 mb-0">{{ no: `Lập phiếu điều chỉnh giảm nợ ${s?.name ?? ''}.`, tien: 'Lập phiếu thu vào sổ quỹ, loại "Chiết khấu NCC".', hang: `Ghi nhận kỳ đã chốt; mở hộp Nhập hàng của ${s?.name ?? 'NCC'} để thêm hàng nhận thưởng (giá 0, ghi chương trình).` }[how]}</p>
-        {!chu && <div className="mt-1.5" data-testid="cc-pin">Người nhà chốt kỳ: cần PIN Chủ {appr ? <b>✔ đã duyệt</b> : <button className="btn sm" onClick={() => setPin(true)}>Nhập PIN Chủ</button>}</div>}
+        {!chu && <div className="mt-1.5" data-testid="cc-pin">Người nhà chốt kỳ: cần PIN Chủ {appr ? <b><Check className="inline size-3.5 align-[-2px]" aria-hidden /> đã duyệt</b> : <button className="btn sm" onClick={() => setPin(true)}>Nhập PIN Chủ</button>}</div>}
         {err && <p className="text-danger text-xs mt-2 mb-0" role="alert" data-testid="cc-err">{err}</p>}
       </div>
       {pin && <PinModal chu msg={`Chốt CK ${s?.name ?? ''} ${e.lbl}: cần Chủ duyệt`} onOk={(tok) => setAppr(tok ?? 'mock')} onClose={() => setPin(false)} />}

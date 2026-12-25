@@ -10,6 +10,7 @@ import { vnE } from '../lib/items';
 import { unitsOf } from '../lib/pricing';
 import type { Product } from '../lib/types';
 import { Modal } from '../ui/Modal';
+import { ScanBtn } from '../ui/Scan';
 
 export function BarEd({ E, k, pf, up }: { E: Product; k: string; pf: string; up: () => void }) {
   const [v, setV] = useState(''), [err, setErr] = useState(''), bs = barsOf(E, k), auto = bs.find((b) => b.src === 'auto'), us = unitsOf(E, k || null);
@@ -33,6 +34,7 @@ export function BarEd({ E, k, pf, up }: { E: Product; k: string; pf: string; up:
     <div className="flex flex-wrap items-center gap-2">
       <input className="fld !h-8 !w-56" id={pf + 'bar-in'} inputMode="numeric" autoComplete="off" placeholder="＋ Quét / gõ mã hãng · Enter" aria-label="Thêm mã hãng" value={v}
         onChange={(e) => { setV(e.target.value); setErr(''); }} onKeyDown={(e) => { if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) { e.preventDefault(); add(); } }} />
+      <ScanBtn className="!h-8" target={'#' + pf + 'bar-in'} once label="Quét mã hãng bằng camera" /> {/* QM-1 */}
       <span className="text-[11.5px] text-danger" id={pf + 'bar-err'} data-testid={pf + 'bar-err'} aria-live="polite">{err}</span>
     </div>
   </div>;
@@ -50,7 +52,7 @@ export function CodeModal({ onClose, toast }: { onClose: () => void; toast: (t: 
       toast(`Đã lưu tiền tố: Mã số ${N} · mã vạch ${B} (áp cho hàng / loại tạo sau)`); onClose();
     } catch (x) { toast('Chưa lưu được: ' + (x instanceof ApiErr ? x.message : String(x))); setBusy(false); }
   };
-  return <Modal size="sm" title="Mã số & mã vạch" onClose={onClose}
+  return <Modal ce fit size="sm" title="Mã số & mã vạch" onClose={onClose}
     footer={<><button className="btn" onClick={onClose}>Huỷ</button><button className="btn pri" id="cf-go" disabled={!!e.length || busy} onClick={save}>LƯU</button></>}>
     <div data-testid="codecfg" className="flex flex-col gap-2 text-[12.5px]" onKeyDown={(x) => { if (x.key === 'Enter') { x.preventDefault(); void save(); } }}>
       <div className="grid grid-cols-2 max-sm:grid-cols-1 gap-2">

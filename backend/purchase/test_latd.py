@@ -85,3 +85,12 @@ def test_quyen_dieu_chinh(shop):  # noqa: F811
     b = chu.get('/api/v1/books', {'types': 'dc'}).data
     assert {x['no'] for x in b['rows']} == {'DC000001', 'DC000002'} and next(x for x in b['rows'] if x['no'] == 'DC000002')['st'] == 'Tăng nợ NCC · đầu kỳ'
     assert lan.get('/api/v1/books', {'types': 'dc'}).data['rows'] == []
+
+
+def test_bdh_c4_rename_supplier(shop):  # noqa: F811
+    chu, lan, sid = shop
+    assert lan.put(f'/api/v1/purchase/suppliers/{sid}', {'name': 'Tên mới'}, format='json').status_code == 403  # nhân viên ngoài không đổi tên NCC
+    r = chu.put(f'/api/v1/purchase/suppliers/{sid}', {'name': 'Cty Bình Minh mới', 'alias': 'NCC cũ'}, format='json')
+    assert r.status_code == 200 and r.data['alias'] == 'NCC cũ'
+    h = chu.get(f'/api/v1/sales/names?k=ncc&id={sid}').json()
+    assert h[0]['n'] == 'Cty Bình Minh mới' and h[0]['o'] != 'Cty Bình Minh mới'

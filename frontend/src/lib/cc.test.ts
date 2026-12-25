@@ -42,3 +42,12 @@ describe('vốn = 0 (chưa có giá nhập / NCC) hiện "—", không ra chữ 
     ccView.num = false;
   });
 });
+
+describe('VON-1 mặc định hiện số', () => {
+  it('show=so → số; Alt+V đảo tạm → chữ; tắt → về chữ', async () => {
+    const { cf, ccView } = await import('./cc'), { shop } = await import('../data/mock');
+    shop.cc.show = 'so'; ccView.flip = false; expect(cf(26600)).toBe('26.600');
+    ccView.num = false; expect(ccView.flip).toBe(true); expect(cf(26600)).not.toBe('26.600');
+    delete shop.cc.show; ccView.flip = false; expect(cf(26600)).not.toBe('26.600');
+  });
+});

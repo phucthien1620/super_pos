@@ -57,7 +57,7 @@ for (const [W, H, k0] of [[1440, 900, 1], [390, 844, 5]]) {
     ok(W >= 1024 || !(await pg.getByTestId('dt-list').isVisible()), `${W}: điện thoại: hồ sơ toàn màn`);
     ok(await pg.getByTestId('dt-sug').isVisible(), `${W}: SĐT trùng NCC → gợi ý liên kết (chưa tự gắn)`);
     await pg.getByTestId('dt-sug').getByRole('button', { name: 'Liên kết' }).click(); await pg.fill('#dt-memo', 'Lấy hàng sáng sớm ' + T);
-    await pg.click('#dt-name'); await kb.press('Control+Enter'); await w(1500);
+    await pg.click('#dt-memo'); await kb.press('Control+Enter'); /* BDH-1 C4: bấm ô Tên = mở hộp Sửa tên */ await w(1500);
     ok(/khách nợ tiệm 4\.000\.000/.test(await pg.getByTestId('dt-net').innerText().catch(() => '')), `${W}: liên kết → nợ ròng "khách nợ tiệm 4.000.000"`);
     ok((await call('GET', 'sales/customers')).find((x) => x.id === a)?.memo === 'Lấy hàng sáng sớm ' + T, `${W}: ghi chú chung lưu máy chủ`);
     ok(await noX() && await oneLine(), `${W}: hồ sơ không tràn`);
@@ -100,7 +100,7 @@ for (const [W, H, k0] of [[1440, 900, 1], [390, 844, 5]]) {
     ok(await pg.locator('[data-tab=kh][aria-selected=true]').count() === 1 && new RegExp(NA).test(await pg.locator('[data-testid=dt-det] h2').innerText().catch(() => '')), `${W}: NCC → hồ sơ khách`);
     /* HĐ khách lẻ có SĐT → Tạo hồ sơ */
     await pg.evaluate((no) => { location.hash = '#/?hd=' + no; }, hw); await w(1500);
-    ok(await pg.getByTestId('h-mk').isVisible(), `${W}: Hoá đơn khách lẻ có SĐT → nút Tạo hồ sơ từ SĐT này`);
+    if (await pg.locator('[data-testid=h-back]').count() === 0 && !(await pg.locator('[data-testid=h-detail]').isVisible())) await pg.locator('[data-testid=h-list] button').first().click(); await pg.getByTestId('h-more').click(); await w(200); ok(await pg.getByTestId('h-mk').isVisible(), `${W}: Hoá đơn khách lẻ có SĐT → nút Tạo hồ sơ từ SĐT này`);
     await pg.getByTestId('h-mk').click(); await w(1500);
     ok((await pg.inputValue('#nc-n')) === 'Anh Bảy ' + T && (await pg.inputValue('#nc-n0')).replace(/\D/g, '') === PW.replace(/\D/g, ''), `${W}: hộp Khách mới điền sẵn tên + SĐT`);
     await pg.getByTestId('nc-save').click(); await w(1800);

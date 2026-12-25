@@ -120,3 +120,38 @@ def test_merge_b_and_c_and_undo_blocked(chu):  # noqa: F811
     r = chu.post(C + f'/merge/{j["no"]}/undo', {'appr': pin(chu)}, format='json').json()
     assert r['code'] == 'in_use' and 'đã có giao dịch' in r['message']
     assert Product.objects.get(pk='keo2').st == 'luu'
+
+
+def test_ghx1_b_hai_thuoc_tinh_gia_nhom(chu):  # noqa: F811
+    """GHX-1: kiểu B 2 thuộc tính (loại = tổ hợp "Ø21-1.6"); thiếu giá trị → chặn; > 3 thuộc tính → từ chối; giá nhóm riêng từng loại (ov.gp) được lưu."""
+    Setting.objects.update_or_create(pk='groups', defaults={'value': [{'n': 'Thợ', 'k': 0.95}]})
+    for i, (n, b, c) in enumerate([('Ống X Ø21 dày 1.6', 18500, 14200), ('Ống X Ø21 dày 1.8', 21000, 16100), ('Ống X Ø27 dày 1.6', 26000, 19800)]):
+        chu.post(C + '/products', L(f'x{i}', n, base=b, costFix=c, gp={'Thợ': {'p': b - 1000}}), format='json')
+    chu.post('/api/v1/inventory/adjust', {'why': 'Tồn đầu', 'lines': [{'pid': 'x0', 'v': 40}, {'pid': 'x1', 'v': 25}, {'pid': 'x2', 'v': 30}]}, format='json')
+    at = [{'key': 'dk', 'label': 'Đường kính', 'values': ['Ø21', 'Ø27']}, {'key': 'day', 'label': 'Độ dày', 'values': ['1.6', '1.8']}]
+    ks = {'x0': 'Ø21-1.6', 'x1': 'Ø21-1.8', 'x2': 'Ø27-1.6'}
+    new = {'id': '', 'code': '', 'name': 'Ống X', 'cat': 'dn-ong', 'units': [{'n': 'cây', 'f': 1}], 'saleUnit': 'cây', 'buyUnit': 'cây', 'gp': {'Thợ': {}},
+           'variants': {'attrs': at, 'price': {'Ø21-1.6': 18500, 'Ø21-1.8': 21000, 'Ø27-1.6': 26000},
+                        'ov': {k: {'gp': {'Thợ': p}} for k, p in (('Ø21-1.6', 17500), ('Ø21-1.8', 20000), ('Ø27-1.6', 25000))}}}
+    b = {'kind': 'B', 'src': ['x0', 'x1', 'x2'], 'product': new}
+    r = chu.post(C + '/merge/check', {**b, 'rows': {**ks, 'x2': 'Ø27'}}, format='json').json()
+    assert not r['ok'] and any('chưa' in i[1] for i in r['rows'][2]['issues']), r
+    four = {**new, 'variants': {**new['variants'], 'attrs': at + [{'key': 'a', 'label': 'A', 'values': []}, {'key': 'b', 'label': 'B', 'values': []}]}}
+    assert chu.post(C + '/merge/check', {**b, 'rows': ks, 'product': four}, format='json').status_code == 400
+    r = chu.post(C + '/merge/check', {**b, 'rows': ks}, format='json').json()
+    assert r['ok'] and [x['qty'] for x in r['rows']] == [40, 25, 30], r
+    j = chu.post(C + '/merge', {**b, 'rows': ks, 'appr': pin(chu)}, format='json').json(); assert 'dst' in j, j; d = j['dst']
+    assert [a['label'] for a in d['variants']['attrs']] == ['Đường kính', 'Độ dày'] and d['variants']['stock'] == {'Ø21-1.6': 40, 'Ø21-1.8': 25, 'Ø27-1.6': 30}, d
+    assert d['variants']['ov']['Ø27-1.6']['gp']['Thợ'] == 25000, d['variants'].get('ov')
+
+
+def test_ghx_b_ma_goi_y_da_dung_het(chu):  # noqa: F811
+    """Người dùng 2026-11-25: gộp B "bước 3 khớp hết, lưu báo thiếu mã SP" — mã gợi ý từ tên (OX, OX-2 … OX-19) đã dùng hết → máy lấy số tiếp (OX-20)."""
+    for c in ['OX'] + [f'OX-{i}' for i in range(2, 20)]:
+        chu.post(C + '/products', L(c.lower().replace('-', ''), 'Có sẵn ' + c, code=c, base=1000), format='json')
+    for i in (0, 1):
+        chu.post(C + '/products', L(f'y{i}', f'Ống X {i}', base=1000 + i), format='json')
+    new = {'id': '', 'code': '', 'name': 'Ống X', 'cat': 'dn-ong', 'units': [{'n': 'cây', 'f': 1}], 'saleUnit': 'cây', 'buyUnit': 'cây', 'gp': {},
+           'variants': {'attrs': [{'key': 'ma', 'label': 'Mã', 'values': ['0', '1']}], 'price': {'0': 1000, '1': 1001}}}
+    j = chu.post(C + '/merge', {'kind': 'B', 'src': ['y0', 'y1'], 'rows': {'y0': '0', 'y1': '1'}, 'product': new, 'appr': pin(chu)}, format='json').json()
+    assert j.get('dst', {}).get('code') == 'OX-20', j

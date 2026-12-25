@@ -3,7 +3,7 @@
    · POS bán trong lúc đếm → tồn sau duyệt = đếm + biến động · lệch lớn chỉ Chủ, PIN → phiếu ĐC · Xuất huỷ + huỷ phiếu (PIN Chủ) · Thẻ kho cân, mở từ hồ sơ hàng · Báo kho có Việc kiểm kho. */
 import { chromium } from 'playwright';
 import { bang } from './bang.mjs';
-import { asUser, BASE } from './seed.mjs';
+import { asUser, BASE, edPg } from './seed.mjs';
 
 let fail = 0;
 const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fail++; };
@@ -23,13 +23,14 @@ const login = async (pg, who, hash) => {
   while (await pg.locator('[data-modal]').count()) { await kb.press('Escape'); await pg.waitForTimeout(200); }
   await pg.evaluate((h) => { location.hash = '#/'; setTimeout(() => { location.hash = h; }, 200); }, hash); await pg.waitForTimeout(900);
 };
-const cx1 = await br.newContext({ viewport: { width: 1440, height: 900 } }), A = await cx1.newPage(), errs = [];
+const cx1 = await br.newContext({ viewport: { width: 1440, height: 900 } }), A = await edPg(cx1), errs = [];
 A.on('pageerror', (e) => errs.push('Chủ: ' + e.message)); A.on('dialog', (d) => d.accept());
-const kb = A.keyboard, w = (t = 400, p = A) => p.waitForTimeout(t), toast = async (p = A) => (await p.locator('[role=status]').allTextContents()).join(' ');
+const kb = A.keyboard, w = (t = 400, p = A) => p.waitForTimeout(t), toast = async (p = A) => (await p.locator('[role=status], [data-testid=toast-err]').allTextContents()).join(' ');
 let NO = '';
 try {
   await login(A, 'Chủ', '#/kho');
-  ok((await A.locator('[data-testid=kho-tabs] [role=tab]').count()) === 3, '1440 Chủ: #/kho có 3 tab Kiểm kho · Xuất huỷ · Thẻ kho');
+  ok((await A.locator('[data-testid=kho-tabs] [role=tab]').count()) === 4 && (await A.locator('[data-testid=kho-tabs] [aria-selected=true]').innerText()).includes('Tổng quan'), '1440 Chủ: #/kho có 4 tab, mở Tổng quan (KHO-2)');
+  await A.click('[data-tab=kk]'); await A.waitForTimeout(400); /* KHO-2: sang Kiểm kho */
   /* tạo đợt */
   await kb.press('Alt+n'); await w(800);
   ok((await A.evaluate(() => document.activeElement?.id)) === 'sc-q' && /Chưa chọn phạm vi/.test(await A.getByTestId('sum-sc').innerText()), '1440 Alt+N: con trỏ ở ô Phạm vi, "Chưa chọn phạm vi"');
@@ -53,7 +54,7 @@ try {
   ok(!!NO && (await A.locator(`[data-testid=kk-list] tr[data-no=${NO}][data-st=dem]`).count()) === 1, `1440 Ctrl+Enter tạo ${NO} (${n0} món, Đang đếm)`);
 } catch (e) { ok(false, '1440 Chủ tạo đợt lỗi: ' + e.message); }
 /* nhân viên Lan đếm trên điện thoại */
-const cx2 = await br.newContext({ viewport: { width: 390, height: 844 } }), B = await cx2.newPage();
+const cx2 = await br.newContext({ viewport: { width: 390, height: 844 } }), B = await edPg(cx2);
 B.on('pageerror', (e) => errs.push('Lan: ' + e.message)); B.on('dialog', (d) => d.accept());
 const keo0 = await stockOf('keo');
 try {

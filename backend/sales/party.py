@@ -3,7 +3,7 @@ NCC liên kết, thợ ngoài) · cấn trừ khách ↔ NCC (2 phiếu điều 
 from datetime import timedelta
 
 from django.db import transaction
-from django.db.models import F, Max, Q, Sum
+from django.db.models import Count, F, Max, Q, Sum
 from django.utils import timezone
 
 from catalog.services import dec, num
@@ -42,7 +42,7 @@ def _src(i, scs):
     """DT-3 nhãn nguồn HĐ: báo giá / đơn đặt (đợt) / phiếu sửa / giao tận nơi / bán tại quầy."""
     s = i.info.get('src') or {}
     if s.get('no'):
-        return f"Từ báo giá {s['no']}" if s.get('kind') == 'quote' else f"Đơn đặt {s['no']}" + (f" · đợt {s['batch']}" if s.get('batch') else '')
+        return f"Từ báo giá {s['no']}" if s.get('kind') == 'quote' else f"Đơn đặt {s['no']}" + (f" · lần {s['batch']}" if s.get('batch') else '')
     if i.no in scs:
         return f'Từ phiếu sửa {scs[i.no]}'
     return 'Giao tận nơi' if i.info.get('delivery') else 'Bán tại quầy'
@@ -65,19 +65,51 @@ def _cong(code):
     return Work.objects.filter(who=code).aggregate(a=Sum(F('pay') - F('paid')))['a'] or Z
 
 
-def card(cid, user):
-    """GET sales/customers/<cid>/card. Tiền mua 12 tháng, nợ NCC liên kết, công thợ: chỉ Chủ / Người nhà."""
-    from quotes.models import Doc
-    from svc.models import Sc, ScItem
-    from svc.services import ST
-    c = _cust(cid)
-    left = {o['no']: o['left'] for o in owed(c) if o['no']}
-    invs = list(Invoice.objects.filter(Q(customer=c) | Q(khach=c)).order_by('-at')[:N])  # KH-1: cả HĐ người mua hộ chịu nợ cho khách này
+def _hd(c, qs):  # qs đã xếp + cắt trang, kèm select_related('buyer')
+    """Dòng tab Hoá đơn (DT-3 nguồn · có trả hàng · NL-1C3 người lấy · MHH-1 A2 người mua hộ), mới nhất trước."""
+    from svc.models import ScItem
+    invs = list(qs)
     nos = [i.no for i in invs]
     rets = set(Return.objects.filter(inv__no__in=nos).values_list('inv__no', flat=True))
     scs = dict(ScItem.objects.filter(inv__in=nos).values_list('inv', 'sc__no'))
-    hd = [{'no': i.no, 'd': _d(i.at), 'total': num(i.total), 'left': left.get(i.no, 0), 'src': _src(i, scs), 'ret': i.no in rets,
-           'pick': ((i.info or {}).get('pick') or {}).get('n', '')} for i in invs]  # NL-1C3
+    left = {o['no']: o['left'] for o in owed(c) if o['no']} if any(i.debt > 0 and i.customer_id == c.id for i in invs) else {}
+    return [{'no': i.no, 'd': _d(i.at), 'total': num(i.total), 'left': left.get(i.no, 0), 'src': _src(i, scs), 'ret': i.no in rets,
+             'pick': ((i.info or {}).get('pick') or {}).get('n', ''), **_who(c, i)} for i in invs]
+
+
+def _who(c, i):
+    """MHH-1 A2: HĐ người khác mua hộ c → "Mua hộ bởi" · HĐ c mua hộ người khác (c chịu nợ) → "Mua hộ cho" (người dùng 2026-11-21)."""
+    if not i.buyer_id:
+        return {}
+    if i.buyer_id == c.id:
+        return {'for': i.khach.name if i.khach_id else (i.walk.get('name') or 'Khách mua nhanh'), 'fid': i.khach_id or 'walk'}
+    return {'by': i.buyer.name, 'bid': i.buyer_id}
+
+
+def hd(cid, p):
+    """GET sales/customers/<cid>/hd?by=self|<id người mua hộ>&o= (MHH-1 A2): lọc ở máy chủ, mọi HĐ (không chỉ 100 gần nhất), 100 mỗi lần."""
+    c = _cust(cid)
+    qs = Invoice.objects.filter(Q(customer=c) | Q(khach=c))
+    by = str(p.get('by') or '')
+    if by == 'self':
+        qs = qs.filter(buyer__isnull=True)
+    elif by.startswith('c:'):  # c mua hộ cho khách này (c chịu nợ)
+        qs = qs.filter(buyer=c, khach__isnull=True) if by == 'c:walk' else qs.filter(buyer=c, khach_id=by[2:])
+    elif by:
+        qs = qs.filter(buyer_id=by)
+    o = max(0, int(p.get('o') or 0))
+    rows = _hd(c, qs.select_related('buyer', 'khach').order_by('-at', '-id')[o:o + N + 1])
+    return {'rows': rows[:N], 'more': len(rows) > N}
+
+
+def card(cid, user):
+    """GET sales/customers/<cid>/card. Tiền mua 12 tháng, nợ NCC liên kết, công thợ: chỉ Chủ / Người nhà."""
+    from quotes.models import Doc
+    from svc.models import Sc
+    from svc.services import ST
+    c = _cust(cid)
+    mine = Invoice.objects.filter(Q(customer=c) | Q(khach=c))  # KH-1: cả HĐ người mua hộ chịu nợ cho khách này
+    hd = _hd(c, mine.select_related('buyer', 'khach').order_by('-at', '-id')[:N])
     ds = {ph.digits(p['n'])[-9:] for p in ph.of(c)} - {''}
     walk = []
     if ds:  # SĐT lưu có / không dấu cách: lọc thô 3 số cuối rồi so 9 số cuối. ponytail: 500 HĐ khách lẻ khớp thô mới nhất
@@ -98,9 +130,20 @@ def card(cid, user):
              for s in Ship.objects.filter(inv__customer=c).select_related('inv').order_by('-at')[:50]]
     docs.sort(key=lambda x: x['d'], reverse=True)
     t = _tho(c)
-    out = {'hd': hd, 'walk': walk, 'docs': docs, **({'tho': {'id': f'x:{t.id}', 'name': t.name}} if t else {}),
+    by = [{'id': x['buyer_id'] or '', 'name': x['buyer__name'] or '', 'n': x['n']} for x in mine.exclude(buyer=c)
+          .values('buyer_id', 'buyer__name').annotate(n=Count('id')).order_by('-n')]  # MHH-1 A2 chip lọc: tự mua ('') + từng người đã mua hộ
+    by += [{'id': 'c:' + (x['khach_id'] or 'walk'), 'name': x['khach__name'] or 'Khách mua nhanh', 'n': x['n'], 'cho': True} for x in mine.filter(buyer=c)
+           .values('khach_id', 'khach__name').annotate(n=Count('id')).order_by('-n')]  # c mua hộ cho người khác (c chịu nợ)
+    out = {'hd': hd, 'hdBy': by if len(by) > 1 or (by and by[0]['id']) else [], 'walk': walk, 'docs': docs,
+           **({'tho': {'id': f'x:{t.id}', 'name': t.name}} if t else {}),
            'drv': [{'id': f'x:{x.id}', 'kind': x.kind, 'name': x.name, **({'cong': num(_cong(f'x:{x.id}'))} if user.mgr and x.kind == 'th' else {})}
                    for x in Driver.objects.filter(cust=c, arch=False).order_by('kind')]}
+    ow = {}  # MHH-2 C4: HĐ người khác mua hộ c và chịu nợ → nợ nằm ở sổ người đó (chỉ xem, không cộng vào nợ / hạn mức của c)
+    for x in Invoice.objects.filter(khach=c, buyer=F('customer'), debt__gt=0).values('no', 'customer_id', 'customer__name'):
+        ow.setdefault(x['customer_id'], [x['customer__name'], set()])[1].add(x['no'])
+    na = [{'id': b, 'name': nm, 'amt': v} for b, (nm, nos) in ow.items() if (v := sum(o['left'] for o in owed(Customer(pk=b)) if o['no'] in nos)) > 0]
+    if na:
+        out['noAt'] = sorted(na, key=lambda x: -x['amt'])
     if user.mgr:
         since = timezone.now() - timedelta(days=365)
         buy = Invoice.objects.filter(customer=c, at__gte=since).aggregate(a=Sum('total'))['a'] or Z
@@ -258,9 +301,14 @@ def save_driver(did, d, user, request):
     if not user.can('xe_tho'):
         raise ApiError('forbidden', 'Sửa xe / nhà xe / thợ: Người nhà / Chủ', status_code=403)
     x = _drv(did, lock=True)
-    before = {k: getattr(x, k) for k in ('name', 'phone', 'plate', 'ben', 'tuyen', 'note', 'arch', 'cust_id')}
+    before = {k: getattr(x, k) for k in ('kind', 'name', 'phone', 'plate', 'ben', 'tuyen', 'note', 'arch', 'cust_id')}
     x.arch = bool(d.get('arch', x.arch))
-    _fill(x, d)
+    k = d.get('kind') or x.kind
+    if k != x.kind:  # DT-4: xe ngoài ⇄ nhà xe (cùng đối tác, phiếu cũ giữ; biển số / bến / tuyến loại cũ giữ, ẩn). Thợ ngoài có sổ công riêng: không đổi
+        if {k, x.kind} != {'xe', 'nx'}:
+            raise ApiError('invalid', 'Thợ ngoài không đổi loại' if 'th' in (k, x.kind) else 'Loại không hợp lệ', {'field': 'kind'})
+        x.kind = k
+    _fill(x, d)  # kiểm trùng SĐT / khách theo loại mới
     x.save()
     audit(request, 'driver_edit', f'x:{x.id}', before, {k: getattr(x, k) for k in before})
     return drivers(user)

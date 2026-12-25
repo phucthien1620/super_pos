@@ -2,7 +2,7 @@
    T-1: Chủ gõ hậu tố / tên gọi khác ở tab Thuộc tính → máy chủ lưu; tải lại trang vẫn còn; hồ sơ hiện "Ø21/1.6mm", tìm "phi 21" lọc đúng;
         đổi kiểu Số khi đang dùng → máy chủ chặn. T-2: khai thêm loại theo nhánh rồi lưu → máy chủ có loại mới; hàng 4 thuộc tính mới → máy chủ chặn. */
 import { chromium } from 'playwright';
-import { asUser, BASE } from './seed.mjs';
+import { asUser, BASE, edPg } from './seed.mjs';
 
 let fail = 0;
 const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fail++; };
@@ -14,10 +14,10 @@ await call('PUT', 'catalog/settings/attrDefs', D);
 const PID = 'v4ong' + (Date.now() % 100000);
 await call('POST', 'catalog/products', { id: PID, code: 'V4-' + (Date.now() % 100000), name: 'Ống thử v4 ' + PID.slice(5), cat: 'dn-ong', base: 0, units: [{ n: 'cây', f: 1 }], saleUnit: 'cây', buyUnit: 'cây',
   variants: { attrs: [{ key: 'phi', label: 'Đường kính (Ø)', pre: 'Ø', values: ['21', '27'] }, { key: 'day', label: 'Độ dày (mm)', values: ['1.6', '1.8'] }], price: { '21-1.6': 38000, '27-1.8': 52000 }, stock: { '21-1.6': 0, '27-1.8': 0 } } });
-const br = await chromium.launch(), pg = await br.newPage({ viewport: { width: 1440, height: 900 } }), errs = [];
+const br = await chromium.launch(), pg = await edPg(br, { viewport: { width: 1440, height: 900 } }), errs = [];
 pg.on('pageerror', (e) => errs.push(e.message));
 const kb = pg.keyboard, w = (t = 300) => pg.waitForTimeout(t);
-const toast = async () => (await pg.locator('[role=status]').allTextContents()).join(' ');
+const toast = async () => (await pg.locator('[role=status], [data-testid=toast-err]').allTextContents()).join(' ');
 const txt = async (s) => ((await pg.locator(s).first().textContent()) ?? '').replace(/\s+/g, ' ');
 const login = async () => {
   await pg.goto(BASE + '#/hang-hoa'); await w(2000); /* lần 2 (tải lại): phiên còn thì không hiện màn đăng nhập */

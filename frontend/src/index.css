@@ -82,9 +82,13 @@
   .btn.ib { width: 32px; padding: 0; position: relative; }
   .btn.ib.sm { width: 28px; }
   .btn kbd { font: 500 10px/1 var(--font-sans); opacity: .75; border: 1px solid currentColor; border-radius: 4px; padding: 2px 4px; }
+  @media (max-width: 639.98px) { button kbd, .btn kbd { display: none; } } /* TOIUU-1: điện thoại không có phím */
   .btn[disabled] { opacity: .45; cursor: not-allowed; }
   .btn svg { width: 15px; height: 15px; stroke-width: 1.75; flex: none; }
 
+  /* UT-1 cờ ưu tiên bán (kín): tam giác đặc nhỏ góc trên phải, màu chữ thường, không chữ (khách nhìn thấy cũng không hiểu) */
+  [data-prio] { position: relative; }
+  [data-prio]::after { content: ""; position: absolute; top: 0; right: 0; width: 12px; height: 12px; background: var(--text); clip-path: polygon(0 0, 100% 0, 100% 100%); border-top-right-radius: 7px; pointer-events: none; }
   .tag {
     display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 6px; border-radius: 6px; font-size: 11px;
     font-weight: 500; border: 1px solid var(--border); background: var(--surface); color: var(--muted); white-space: nowrap;
@@ -127,6 +131,10 @@
   .due-dot.late { background: var(--danger); color: var(--surface); border-color: var(--danger); }
   @keyframes duep { 50% { opacity: .35; } }
   @media (prefers-reduced-motion: reduce) { .due-dot { animation: none; } }
+  /* UX-2: bước trong hộp phụ trượt sang */
+  .ux2-step { animation: ux2in .18s ease-out; }
+  @keyframes ux2in { from { transform: translateX(24px); opacity: .4; } }
+  @media (prefers-reduced-motion: reduce) { .ux2-step { animation: none; } }
 }
 
 /* KBD-08: giữ Alt hiện nhãn phím trên nút có data-k (data-kl = nhãn riêng) và "Ctrl+Enter" trên nút chính của popup */
@@ -143,10 +151,15 @@
 
 /* màn cảm ứng: giữ vùng chạm ≥ 44px dù chữ nhỏ */
 @media (pointer: coarse) {
-  .btn { height: 44px; min-width: 40px; } .btn.sm { height: 40px; } .btn.ib { width: 44px; }
+  /* UX-4 ("tiếp UX-4" 2026-11-18): min-height / min-width thắng cả !h-9 / !h-7 của từng chỗ; nút nhỏ (sm, ib.sm) cũng 44 */
+  .btn { height: 44px; min-height: 44px; min-width: 44px; } .btn.sm { height: 44px; } .btn.ib, .btn.ib.sm { width: 44px; }
   input[type=checkbox], input[type=radio] { width: 22px; height: 22px; } /* ô tích đủ lớn để chạm */
-  .tag { height: 28px; } .fld { height: 44px; font-size: 16px; }
+  .tag { height: 28px; } .fld { height: 44px; min-height: 44px; font-size: 16px; }
   .touch-44 { min-height: 44px; } .touch-in { font-size: 16px !important; }
+  /* nút nhìn nhỏ (✕ trên tab bill, nút 26px trong ô hàng, nhãn bấm được): vùng chạm vô hình 44 × 44 quanh nút, hình không đổi */
+  .hit:not(.absolute), button.tag:not(.absolute) { position: relative; } /* nút .absolute giữ nguyên chỗ (↺ trong ô giá giỏ từng rớt xuống dưới ô) */
+  .hit::after, button.tag::after { content: ''; position: absolute; left: 50%; top: 50%; width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%); }
+  [data-testid=ln-back]::after { left: auto; right: 0; transform: translateY(-50%); } /* vùng chạm nở sang trái, không lấn chỗ gõ giá */
 }
 
 
@@ -210,6 +223,16 @@
 .prl td.sel { background: color-mix(in srgb, var(--primary) 8%, var(--surface)); font-weight: 600; }
 .prl td.near { background: color-mix(in srgb, var(--primary) 5%, var(--surface)); }
 .prl .pq { width: 60px; height: 28px; text-align: right; font-weight: 700; padding: 0 6px; }
+/* PRL-Q2: ô hãng · rẻ nhất xanh nhạt · hết hàng xám gạch · −/+ chỉ hiện ở ô đang đứng / rê chuột / đã chọn (máy tính) */
+.prl td.pc { vertical-align: top; }
+.prl td.pbest { background: color-mix(in srgb, var(--success, #16a34a) 10%, var(--surface)); }
+.prl td.pbest .pst { color: var(--success, #16a34a); }
+.prl td.pout { background: var(--surface-2); color: var(--muted); }
+.prl td.pout .pv { text-decoration: line-through; font-weight: 600; }
+.prl td.sel { box-shadow: inset 0 0 0 2px var(--primary); }
+@media (min-width: 641px) { .prl td.pc .pm { visibility: hidden; } .prl td.pc:hover .pm, .prl td.pc:focus-within .pm, .prl td.pc.sel .pm { visibility: visible; } }
+.pleg { display: inline-block; width: 12px; height: 12px; border-radius: 3px; border: 1px solid var(--border); vertical-align: -2px; margin-right: 4px; }
+.pleg.pbest { background: color-mix(in srgb, var(--success, #16a34a) 10%, var(--surface)); } .pleg.pout { background: var(--surface-2); } .pleg.pdif { background: color-mix(in srgb, var(--warning) 20%, var(--surface)); }
 @media (max-width: 640px) { .prlw { max-height: none; } }
 
 /* ===== Hàng hoá (ITM): bảng sửa tại chỗ, lưới loại, bảng giá đơn vị × nhóm, chia đôi kéo được (wireframe duyệt docs/wireframes/hang-hoa.html) ===== */
@@ -221,11 +244,17 @@
 .qt tr.on > td { background: color-mix(in srgb, var(--primary) 6%, var(--surface)); }
 .qt tr.on > td:first-child { box-shadow: inset 3px 0 0 var(--text); }
 .qt tr.vc td { border-bottom-style: dashed; }
-.qt td.nm { width: 99%; max-width: 0; min-width: 340px; overflow: hidden; }
+.qt td.nm { width: 99%; max-width: 0; min-width: 260px; overflow: hidden; } /* HHX-1 đợt 2 E: 340 → 260 để cột mặc định vừa 1280 */
+@media (min-width: 761px) { /* HHX-1 E: bật thêm cột → bảng cuộn ngang, cột Hàng dính trái */
+  .qt td.nm { position: sticky; left: 0; z-index: 1; background: var(--surface); }
+  .qt tr.on > td.nm { background: color-mix(in srgb, var(--primary) 6%, var(--surface)); }
+  .qt thead th:first-child { left: 0; z-index: 3; }
+}
 .qt .nmr { display: flex; gap: 4px; align-items: center; min-width: 0; }
-.qt .nmr .sub { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--muted); }
-.qt .flg { flex: 0 0 24px; font-size: 10.5px; font-weight: 700; text-align: center; line-height: 18px; border-radius: 9px; cursor: help; }
-.qt .flg.on { background: var(--warning); color: var(--surface); } /* nền tối: chữ tối trên vàng, đủ tương phản */
+.qt .nmr .sub { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--muted); }
+.qt .flg { flex: 0 1 auto; min-width: 44px; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; font-weight: 700; line-height: 18px; padding: 0 7px; border-radius: 9px; cursor: help;
+  background: var(--warning); color: var(--surface); } /* HH-10 A4: nhãn chữ (chưa có vốn / 2 việc); nền tối: chữ tối trên vàng, đủ tương phản */
+.qt .flg:focus-visible { outline: 2px solid var(--text); outline-offset: 1px; }
 .qt .cw { display: inline-flex; gap: 3px; align-items: center; justify-content: flex-end; }
 /* bước 5: U2 tóm tắt "n loại · m sắp hết" (bấm xổ loại); H5 / H6 bảng cây nhóm, bảng thuộc tính: chữ xám = kế thừa, đậm = đặt riêng */
 .vsum { display: inline-flex; flex-direction: column; align-items: flex-end; line-height: 1.15; padding: 2px 6px; border-radius: 6px; cursor: pointer; white-space: nowrap; }
@@ -235,7 +264,7 @@
 .ct td { border-bottom: 1px solid var(--border); padding: 3px 6px; vertical-align: middle; }
 .ct tr.on > td { background: var(--surface-2); } .ct tr.on > td:first-child { box-shadow: inset 3px 0 0 var(--text); }
 .ct .inh0 { color: var(--muted); } .ct .own { font-weight: 700; color: var(--text); }
-.ct .cacts { white-space: nowrap; text-align: right; } .ct .cacts .btn { visibility: hidden; }
+.ct .cacts { white-space: nowrap; text-align: right; } .ct .cacts .btn:not([data-testid=c-ct]) { visibility: hidden; }
 .ct tr.on .cacts .btn, .ct tr:hover .cacts .btn, .ct .cacts .btn:focus-visible { visibility: visible; }
 .ct tr.sub > td { background: var(--surface); border: 2px solid var(--text); padding: 8px; }
 .ct tr.sub th { position: static; }
@@ -243,7 +272,7 @@
 @media (pointer: coarse), (max-width: 760px) { .ct .cacts .btn { visibility: visible; } }
 .lnk { text-decoration: underline; cursor: pointer; }
 @media (pointer: coarse) { .vsum, .lnk { min-height: 40px; } .lnk { display: inline-flex; align-items: center; } }
-.qt td.act { text-align: right; }
+.qt td.act { text-align: right; white-space: normal; width: 1%; min-width: 64px; } /* HH-10: nhiều nút (Thành phần · Chia gói · Hồi về) xuống dòng, không đẩy bảng cuộn ngang */
 .qt .ic { visibility: hidden; }
 .qt tr.on .ic, .qt tr:hover .ic, .qt .ic:focus, .qt .ic[aria-expanded='true'] { visibility: visible; }
 .qt td.lowc .ci { font-weight: 700; color: var(--danger); }
@@ -256,7 +285,7 @@
 .ci.ali { height: 24px !important; font-size: 11.5px; color: var(--muted); width: auto; field-sizing: content; min-width: 14ch; max-width: 100%; }
 .ci.ali:placeholder-shown:not(:focus) { opacity: 0; }
 .qt tr:hover .ci.ali:placeholder-shown, .qt tr.on .ci.ali:placeholder-shown { opacity: 1; }
-.qt td.kc .ci { width: 104px; } .qt td.cc .cbx { width: 144px; }
+.qt td.kc .ci { width: 88px; } .qt td.cc .cbx { width: 144px; }
 .ci:hover, .qt input.cbx:hover { border-color: var(--border); }
 .ci:focus, .qt input.cbx:focus { border-color: var(--text); background: var(--surface); outline: 2px solid var(--focus); outline-offset: 0; }
 .ci.chg, .qt input.cbx.chg { background: color-mix(in srgb, var(--warning) 16%, var(--surface)) !important; font-weight: 700; border: 1px dashed var(--warning) !important; }
@@ -283,6 +312,15 @@
 .pm td { white-space: nowrap; vertical-align: middle; }
 .pm td.nr, .pm th.nr { min-width: 128px; }
 @media (max-width: 640px) { .pm td.nr, .pm th.nr { min-width: 0; } .pm th, .pm td { padding: 3px 4px; } }
+/* HHO-2 C: điện thoại bảng giá thành thẻ mỗi đơn vị (nhãn lấy từ data-l) */
+@media (max-width: 640px) {
+  .pmc, .pmc tbody { display: block; width: 100%; } .pmc thead { display: block; }
+  .pmc thead tr { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding-bottom: 6px; } .pmc thead th { border: 0; background: none; } .pmc thead th:not(:first-child):not(:has(button)) { display: none; }
+  .pmc tbody tr { display: block; border: 1px solid var(--border); border-radius: 10px; padding: 6px 8px; margin-bottom: 8px; }
+  .pmc tbody td { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; border: 0; padding: 4px 0; white-space: normal; text-align: left; }
+  .pmc tbody td > span { flex-wrap: wrap; max-width: 100%; } .pmc tbody td + td { border-top: 1px dashed var(--border); }
+  .pmc tbody td[data-l]::before { content: attr(data-l); color: var(--muted); font-size: 12px; }
+}
 .pm td.na { background: repeating-linear-gradient(135deg, var(--surface) 0 6px, var(--surface-2) 6px 8px); }
 .pm td.na .fld { color: var(--muted); }
 .pmlg { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; margin: 0 0 6px; font-size: 11.5px; color: var(--muted); }
@@ -306,9 +344,9 @@
   .qt .nmr { flex-wrap: wrap; } .qt .nmr .ci.nmi { flex: 1 1 60%; } .qt .nmr .sub { flex-basis: 100%; }
   .qt .ic { visibility: visible; } .qt tr.qv { display: block; }
 }
-/* màn cảm ứng: mọi nút / ô của Hàng hoá ≥ 40px (nút cỡ sm theo chuẩn POS), dòng danh sách + bộ lọc ≥ 44px */
+/* màn cảm ứng: mọi nút / ô của Hàng hoá ≥ 44px (UX-4: trước 40px), dòng danh sách + bộ lọc ≥ 44px */
 @media (pointer: coarse) {
-  .qt .btn, .pm .btn, [data-testid=ed] .btn, .ct .btn, .fld, .ci, .qt input.cbx, .lkv, .gc { min-height: 40px; }
+  .qt .btn, .pm .btn, [data-testid=ed] .btn, .ct .btn, .fld, .ci, .qt input.cbx, .lkv, .gc { min-height: 44px; }
   .lkv { min-width: 44px; }
 }
 
@@ -363,5 +401,54 @@
 .lnpop { visibility: hidden; opacity: 0; transition: visibility 0s .5s, opacity .1s .45s; }
 @media (pointer: fine) { .lnmore:hover .lnpop { visibility: visible; opacity: 1; transition-delay: 0s; } }
 .lnmore[data-open] .lnpop { visibility: visible; opacity: 1; transition-delay: 0s; }
-@media (pointer: coarse) { .lnpop [role=menuitem] { min-height: 44px; } .lnmore > .btn { min-height: 36px; min-width: 40px; } }
+@media (pointer: coarse) { .lnpop [role=menuitem] { min-height: 44px; } .lnmore > .btn { min-height: 36px; min-width: 40px; }
+  [data-testid=line][aria-selected=true] > [data-testid=ln-name] { min-height: 34px; } } /* nút ⋯ (36px) không đè hàng ô số lượng */
 @media (prefers-reduced-motion: reduce) { .lnpop { transition: visibility 0s .5s; } }
+
+/* TT-1: bảng giá trị thuộc tính trên điện thoại (< 520px): mỗi giá trị một thẻ dọc, nhãn trái · ô phải, ẩn "Dùng ở"; không cuộn ngang */
+@media (max-width: 519px) {
+  [data-tt-vals] thead { display: none; }
+  [data-tt-vals] table, [data-tt-vals] tbody, [data-tt-vals] tr, [data-tt-vals] td { display: block; width: auto; }
+  [data-tt-vals] tr { border: 1px solid var(--border); border-radius: 8px; padding: 6px; margin-bottom: 8px; }
+  [data-tt-vals] td { border: 0; padding: 3px 0; display: grid; grid-template-columns: 88px minmax(0, 1fr); align-items: center; gap: 6px; text-align: left; }
+  [data-tt-vals] td::before { content: attr(data-l); font-size: 11.5px; font-weight: 600; color: var(--muted); }
+  [data-tt-vals] td[data-l="Dùng ở"] { display: none; }
+  [data-tt-vals] td .fld { width: 100% !important; min-width: 0; }
+  [data-tt-vals] td > span { justify-self: start; }
+  /* bảng thuộc tính ngoài: ẩn Ký hiệu / Ví dụ (đã có trong chi tiết) để khung chi tiết vừa màn, không cuộn ngang */
+  [data-testid=tt-t] > * > tr > :is(th, td):is(:nth-child(2), :nth-child(4)):not([colspan]) { display: none; }
+  [data-testid=tt-t] > * > tr > :is(th, td):not([colspan]) { padding: 3px 3px; }
+}
+
+/* SX-2 W3: danh sách Cần trộn trên điện thoại (< 560px): mỗi hàng một thẻ dọc, nhãn trái · nội dung phải; không cuộn ngang */
+@media (max-width: 559px) {
+  [data-mix-t] thead { display: none; }
+  [data-mix-t] table, [data-mix-t] tbody, [data-mix-t] tr, [data-mix-t] td { display: block; width: auto; }
+  [data-mix-t] tr { border: 1px solid var(--border); border-radius: 8px; padding: 6px; margin-bottom: 8px; }
+  [data-mix-t] td { border: 0; padding: 3px 0 !important; display: grid; grid-template-columns: 104px minmax(0, 1fr); align-items: center; gap: 6px; text-align: left !important; }
+  [data-mix-t] td::before { content: attr(data-l); font-size: 11.5px; font-weight: 600; color: var(--muted); }
+  [data-mix-t] td > span { justify-self: start; }
+}
+/* HHM-1 A3: dòng hàng vừa lưu — viền + nền hổ phách nhạt 2 giây (không chuyển động) */
+[data-flash] { outline: 2px solid var(--warning); outline-offset: -2px; background: color-mix(in srgb, var(--warning) 12%, transparent) !important; }
+/* HHV-1 V4: bảng loại cuộn ngang trong khung — bóng mép phải khi còn cột (nền "local" che bóng khi đã cuộn tới cuối) */
+.vsx { background: linear-gradient(to left, var(--surface) 30%, transparent) right center / 24px 100% no-repeat local, radial-gradient(farthest-side at 100% 50%, rgb(0 0 0 / .22), transparent) right center / 10px 100% no-repeat scroll; }
+/* MHG-1 D2: hồ sơ NCC chế độ xem — ô khoá nhưng chữ vẫn đậm, dễ đọc */
+.sup-fs:disabled .fld { opacity: 1; color: var(--text); background: transparent; border-style: dashed; cursor: default; }
+.sup-fs:disabled .btn { display: none; }
+
+/* GHX-1 xem trước gộp hàng: ô khác hàng giữ lại / giá cần chọn */
+.gx-chg { background: color-mix(in srgb, var(--warning) 16%, var(--surface)); font-weight: 700; }
+/* NH-2 kiểm đếm nhận hàng theo đơn mua: dòng khớp / lệch */
+tr.pn-ok > td { background: color-mix(in srgb, var(--success) 7%, var(--surface)); }
+tr.pn-lech > td { background: color-mix(in srgb, var(--danger) 7%, var(--surface)); }
+/* POS-Q1 (1): dòng giỏ vừa quét / thêm nháy nền nhẹ */
+@keyframes cl-new { from { background: color-mix(in srgb, var(--primary) 22%, var(--surface)); } to { background: transparent; } }
+.cl-new { animation: cl-new 1.2s ease-out; }
+@media (prefers-reduced-motion: reduce) { .cl-new { animation: none; outline: 2px solid var(--primary); outline-offset: -2px; } }
+/* QS-1b: khối Vừa quét (Hàng hoá, Quét để chọn): nền nhẹ + viền trái; dòng vừa quét nháy (cl-new) */
+.qt tr[data-scn] > td, .qt tr[data-scn] > td.nm, #sp-l [data-scn] { background: color-mix(in srgb, var(--primary) 6%, var(--surface)); }
+.qt tr[data-scn] > td:first-child, #sp-l [data-scn] { box-shadow: inset 3px 0 0 var(--primary); }
+tr.cl-new > td, .qt tr.cl-new > td.nm { animation: cl-new 1.5s ease-out; }
+@media (prefers-reduced-motion: reduce) { tr.cl-new > td, .qt tr.cl-new > td.nm { animation: none; } }
+.qt tr.on[data-scn] > td:first-child { box-shadow: inset 3px 0 0 var(--text); } /* dòng đang đứng (phím ↑↓) vẫn viền đen trong khối Vừa quét */

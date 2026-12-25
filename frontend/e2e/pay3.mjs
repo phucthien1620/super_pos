@@ -16,7 +16,7 @@ for (const [W, H] of [[1440, 900], [1024, 768], [390, 844]]) {
   pg.on('pageerror', (e) => errs.push(e.message));
   const kb = pg.keyboard, w = (t = 200) => pg.waitForTimeout(t), ev = (f, a) => pg.evaluate(f, a);
   const txt = async (s) => ((await pg.locator(s).first().textContent()) ?? '').replace(/\s+/g, ' ');
-  const toast = async () => (await pg.locator('[role=status]').allTextContents()).join(' ');
+  const toast = async () => (await pg.locator('[role=status], [data-testid=toast-err]').allTextContents()).join(' ');
   const modal = () => pg.locator('[data-modal]').last();
   const cartOpen = async () => { if (phone && !(await pg.locator('#cart-lines').isVisible())) { await pg.getByLabel('Xem giỏ').click(); await w(); } };
   const disc = async (v) => { await cartOpen(); const d = pg.getByLabel('Giảm giá', { exact: true }); await d.fill(String(v)); await d.press('Enter'); await w(); };
@@ -26,19 +26,20 @@ for (const [W, H] of [[1440, 900], [1024, 768], [390, 844]]) {
 
   /* ---- tự bớt lẻ + bớt nhanh ở giỏ ---- */
   ok((await txt('[data-testid=grand]')) === '47.000đ' && /Tự bớt lẻ\s*-600/.test(await txt('[data-testid=t-bot]')), 'giỏ: 47.600 → CẦN THU 47.000đ, dòng "Tự bớt lẻ -600"');
+  await pg.click('[data-testid=c-disc]'); await w(); /* GIO-1 */
   ok((await pg.locator('[data-testid=c-bot] [data-bot]').allTextContents()).join('|') === '→ 45.000|→ 40.000', 'giỏ: Bớt nhanh → 45.000 · → 40.000');
   await pg.locator('[data-testid=c-bot] [data-bot="45000"]').click(); await w();
   ok((await txt('[data-testid=grand]')) === '45.000đ' && (await pg.getByLabel('Giảm giá', { exact: true }).inputValue()) === '3.000', 'bấm → 45.000: ô Giảm giá điền 3.000, CẦN THU 45.000đ');
   await disc(400);
 
   /* ---- cuối giỏ ---- */
-  ok((await pg.getByTestId('acts4').locator(':scope > button span, :scope > div > button span').allTextContents()).join(' · ') === 'Giao · In soạn · In tạm · Thêm', 'cuối giỏ: Giao · In soạn · In tạm · Thêm');
+  ok((await pg.getByTestId('acts4').locator(':scope > button:not([data-testid=b-pay]) span, :scope > div > button span').allTextContents()).join(' · ') === 'Giao · In ▾ · Thêm', 'PSX-1: cuối giỏ: Giao · In ▾ · Lưu / Giữ ▾');
   await pg.getByTestId('b-more').click(); await w();
   ok(await pg.getByTestId('b-hold').isVisible() && await pg.getByTestId('b-conv').isVisible(), '⋯ Thêm: Giữ bill (F7 · Ctrl+S) + Lưu báo giá');
   await kb.press('Escape'); await w();
 
   /* ---- In soạn ---- */
-  await pg.getByTestId('b-pick').click(); await w(300);
+  await pg.getByTestId('b-print').click(); await w(200); await pg.getByTestId('b-pick').click(); await w(300); /* PSX-1: In ▾ */
   const slip = await txt('[data-testid=pick-slip]');
   ok(/PHIẾU SOẠN HÀNG/.test(slip) && /2 lon/.test(slip) && !/24\.000/.test(slip), 'In soạn: phiếu không giá, có SL: ' + slip.slice(0, 80));
   await kb.press('Control+Enter'); await w(300);

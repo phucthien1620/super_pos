@@ -1,21 +1,26 @@
 """Nghiệp vụ danh mục + sổ kho. Dữ liệu vào / ra theo đúng dạng frontend (frontend/src/lib/types.ts: Product, Category, AttrDef…)."""
 import base64
+import copy
 import binascii
 import re
 from decimal import Decimal, InvalidOperation
 
 from django.conf import settings
+from django.apps import apps
 from django.db import IntegrityError, transaction
 import json
 
 from django.db.models import Count, Max, Sum
+from django.utils import timezone
 
 from core.errors import ApiError
+from core.gio import GIO
 from core.models import audit, next_no
 
 from . import bars as bars_
+from . import memo
 from . import khung, size
-from .codes import code_clash
+from .codes import code_clash, name_clash
 from .models import Barcode, Category, CostLog, PriceLog, Product, Setting, StockDoc, StockMove, Variant
 
 # Thanh toán · QR: ngân hàng nhận chuyển khoản → mã BIN Napas (VietQR). Giao diện giữ cùng bảng (frontend/src/lib/vietqr.ts)
@@ -31,9 +36,11 @@ def bot_of(x, shop=None):
 
 
 MAX_ATTRS = 3
-SETTINGS = {'shop': {'cost': 'bq', 'war': 'Không'}, 'groups': [], 'attrDefs': [], 'pinned': [],
+SETTINGS = {'shop': {'cost': 'bq', 'war': 'Không'}, 'groups': [], 'attrDefs': [], 'pinned': [], 'brNo': [],  # GTH-1: nhóm thương hiệu đã bấm "Không trùng"
             'zones': [{'n': 'Nội ô', 'fee': 20000}, {'n': 'Xã lân cận', 'fee': 35000}, {'n': 'Huyện khác', 'fee': 60000}],  # V6 phí giao theo khu vực
             'printers': {'k80': '', 'a4': '', 'tem': ''},  # L3 tên máy in Windows theo loại (Print Agent)
+            'kmSets': [],  # KM-1 đợt 2: bộ KM gắn hàng (_km_sets) — Chủ / Người nhà sửa
+            'ud': [],  # UD-1 ưu đãi theo đơn (sales/ud.py) — chỉ Chủ / Người nhà đọc + sửa (có % lãi)
             'cmpSets': [],  # Lát P · P-3: bộ so giá [{n, lines}] (chỉ Chủ sửa; T-1: chưa có bộ nào)
             'codes': dict(bars_.CODES),  # H7 / H8 tiền tố Mã số + mã vạch tự sinh, seq = số Mã số đã cấp (chỉ máy chủ tăng)
             'reprint': [],  # H2 'pid|loại' đổi giá lẻ → Cần in lại tem kệ (in tem kệ xong thì bỏ)
@@ -42,7 +49,7 @@ SETTINGS = {'shop': {'cost': 'bq', 'war': 'Không'}, 'groups': [], 'attrDefs': [
             # DV-C2: rule = quy định giữ hàng [nhắc lấy, thông báo cuối, được xử lý sau] (ngày, phiếu mới lưu số này) · ask = nhắc hỏi hãng sau (ngày gửi)
             'svcPrint': {'war': 'Không bảo hành khi rơi vỡ, vào nước, tự tháo. Hàng đã sửa được bảo hành sửa chữa 30 ngày kể từ ngày trả.',
                          'ck': 0, 'how': 'mien', 'kh': False, 'bh': 0, 'rule': [30, 90, 15], 'ask': 7,
-                         'last': 15, 'bo': 30}}  # DV-10C3 bổ sung: nhắc lấy lần cuối / gợi ý khách bỏ (ngày)
+                         'last': 15, 'bo': 30, 'kt': 4}}  # SCX-1 hạn kiểm tra (giờ)  # DV-10C3 bổ sung: nhắc lấy lần cuối / gợi ý khách bỏ (ngày)
 
 
 def num(d):
@@ -62,9 +69,18 @@ def dec(v, field, row=None, allow_none=False, min0=True):
     return d
 
 
+INTERNAL = {'temKm': {}, 'rpWhy': {}, 'rlJobs': [], 'rlSeq': 0}  # RL-1: phiếu ra lẻ đang giao · số phiếu  # TKM-1 (không sửa qua API cài đặt): tem kệ đã in KM {pid: {sig, to}} · lý do Cần in lại {'pid|': chữ}
+
+
 def setting(key):
+    m = memo.get()
+    if m is not None and ('s', key) in m:  # IMP-P1: đang nhập Excel → đọc một lần
+        return copy.deepcopy(m[('s', key)])
     s = Setting.objects.filter(key=key).first()
-    return s.value if s else SETTINGS[key]
+    v = s.value if s else (SETTINGS[key] if key in SETTINGS else copy.deepcopy(INTERNAL[key]))
+    if m is not None:
+        m[('s', key)] = copy.deepcopy(v)
+    return v
 
 
 def eff_wn(p, cats=None):
@@ -82,6 +98,110 @@ def eff_wn(p, cats=None):
     return ''
 
 
+def qc_of(v, field='qc'):
+    """QC-1 quy cách đóng gói [{q > 0, n tên ≤ 20}] tối đa 4 bậc (nhỏ → lớn); trống → None."""
+    if not v:
+        return None
+    if not isinstance(v, list) or len(v) > 4:
+        raise ApiError('invalid', 'Quy cách đóng gói: tối đa 4 bậc', {'field': field})
+    out = []
+    for x in v:
+        n = str((x or {}).get('n') or '').strip()[:20] if isinstance(x, dict) else ''
+        q = dec(x.get('q'), field) if isinstance(x, dict) and x.get('q') not in (None, '') else Decimal(0)
+        if not n or q <= 0:
+            raise ApiError('invalid', 'Quy cách đóng gói: mỗi bậc cần số lượng > 0 và tên (VD 20 cái / hộp)', {'field': field})
+        out.append({'q': num(q), 'n': n})
+    return out
+
+
+GOOD = ('', 'hi', 'lo', 'ord')  # TS-1 Tốt khi: không so · cao hơn · thấp hơn · theo thứ tự giá trị chọn sẵn (đầu = tốt nhất)
+
+
+def ts_of(v, field='ts'):
+    """TS-1 thông số {khoá: số | chữ}: khoá = thuộc tính dùng chung (≤ 40) hoặc '+Nhãn' dòng ngoài mẫu; tối đa 60 dòng, chữ ≤ 80; trống bỏ."""
+    if not v:
+        return {}
+    if not isinstance(v, dict) or len(v) > 60:
+        raise ApiError('invalid', 'Thông số: tối đa 60 dòng', {'field': field})
+    out = {}
+    for k, x in v.items():
+        k = str(k).strip()
+        if not k or len(k) > 41:
+            raise ApiError('invalid', 'Thông số: tên trường tối đa 40 ký tự', {'field': field})
+        if isinstance(x, bool) or x is None:
+            continue
+        if isinstance(x, (int, float)):
+            out[k] = num(dec(x, field))
+        else:
+            x = str(x).strip()
+            if len(x) > 80:
+                raise ApiError('invalid', f'Thông số {k.lstrip("+")}: tối đa 80 ký tự', {'field': field})
+            if x:
+                out[k] = x
+    return out
+
+
+def tso_of(v):
+    """TS-1 thứ tự dòng thông số của hàng: dãy khoá (≤ 60, không trùng); trống = theo mẫu nhóm."""
+    if not v:
+        return None
+    if not isinstance(v, list) or len(v) > 60:
+        raise ApiError('invalid', 'Thứ tự thông số: tối đa 60 dòng', {'field': 'tso'})
+    out = []
+    for k in v:
+        k = str(k).strip()
+        if not k or len(k) > 41:
+            raise ApiError('invalid', 'Thứ tự thông số: tên trường tối đa 40 ký tự', {'field': 'tso'})
+        if k not in out:
+            out.append(k)
+    return out or None
+
+
+def ts_tpl(v):
+    """TS-1 mẫu thông số của nhóm [{k, good, main, al, o}] (≤ 40 trường, khoá không trùng)."""
+    if not isinstance(v, list) or len(v) > 40:
+        raise ApiError('invalid', 'Mẫu thông số: tối đa 40 trường', {'field': 'cats'})
+    out, seen = [], set()
+    for x in v:
+        k = str((x or {}).get('k') or '').strip() if isinstance(x, dict) else ''
+        if not k or len(k) > 40 or k in seen or x.get('good', '') not in GOOD:
+            raise ApiError('invalid', 'Mẫu thông số: trường trống, trùng hoặc "Tốt khi" sai', {'field': 'cats'})
+        seen.add(k)
+        al = str(x.get('al') or '').strip()[:80]  # tên khác của trường khi Dán thông số (VD Đầu ra = Số vòi), cách nhau dấu phẩy
+        o = [str(v).strip()[:40] for v in (x.get('o') or []) if str(v).strip()][:30] if x.get('good') == 'ord' and isinstance(x.get('o'), list) else []  # thứ tự tốt → kém (giá trị chọn sẵn bị xếp lại)
+        out.append({'k': k, **({'good': x['good']} if x.get('good') else {}), **({'main': True} if x.get('main') else {}), **({'al': al} if al else {}), **({'o': o} if o else {})})
+    return out
+
+
+def xe_of(v, field='xe'):
+    """BH-5: {d, s} số tiền ≥ 0 (thiếu / 0 = không thu); None = theo nhóm."""
+    if v is None:
+        return None
+    if not isinstance(v, dict):
+        raise ApiError('invalid', 'Phí xe gửi NCC không hợp lệ', {'field': field})
+    out = {}
+    for k in ('d', 's'):
+        n = dec(v.get(k) or 0, field)
+        if n < 0:
+            raise ApiError('invalid', 'Phí xe gửi NCC không âm', {'field': field})
+        if n:
+            out[k] = num(n)
+    return out
+
+
+def eff_xe(p, cats=None):
+    """BH-5 phí xe gửi NCC đang áp: riêng của hàng → nhóm gần nhất đi lên (cfg.xe) → {} (không thu)."""
+    if p.xe is not None:
+        return p.xe
+    cats = cats if cats is not None else {c.id: c for c in Category.objects.all()}
+    c = cats.get(p.cat_id)
+    while c:
+        if (c.cfg or {}).get('xe') is not None:
+            return c.cfg['xe']
+        c = cats.get(c.parent_id)
+    return {}
+
+
 def eff_war(p, cats=None):
     """Bảo hành đang áp của hàng (giống frontend lib/items.ts effWar): riêng của hàng → nhóm gần nhất đi lên → mặc định cửa hàng.
     DV-C1 chốt vào dòng HĐ lúc bán."""
@@ -96,10 +216,10 @@ def eff_war(p, cats=None):
     return setting('shop').get('war') or 'Không'
 
 
-def stock_map():
-    """{(pid, key): tồn} từ sổ kho; key '' = hàng một loại."""
+def stock_map(ids=None):
+    """{(pid, key): tồn} từ sổ kho; key '' = hàng một loại. ids: chỉ các hàng đó (A2 2026-12-05: lưu một hàng không cộng sổ kho cả danh mục)."""
     out = {}
-    for r in StockMove.objects.values('product_id', 'variant__key').annotate(q=Sum('qty')):
+    for r in (StockMove.objects.filter(product_id__in=ids) if ids is not None else StockMove.objects).values('product_id', 'variant__key').annotate(q=Sum('qty')):
         out[(r['product_id'], r['variant__key'] or '')] = r['q']
     return out
 
@@ -109,7 +229,7 @@ KHAC = 'khac'  # A6: nhóm mặc định cho hàng mới; luôn có (tạo lại
 
 def cat_tree():
     if not Category.objects.filter(pk=KHAC).exists():
-        Category.objects.create(pk=KHAC, name='Chưa phân loại', ord=9999)
+        Category.objects.get_or_create(pk=KHAC, defaults=dict(name='Chưa phân loại', ord=9999))
     cs = list(Category.objects.order_by('ord', 'id'))
     kids = {}
     for c in cs:
@@ -245,6 +365,17 @@ def _no_cv(attrs):
     return [{**a, 'kh': cut(a['kh'])} if a.get('kh') else a for a in attrs]
 
 
+def _cbf(p, mgr, sm):
+    """SX-1 W5 Ẩn: nhân viên không nhận thành phần."""
+    from .combo import hide, show_of
+    return p.cb if mgr or show_of(p.cb) != 'an' else hide(p, sm)
+
+
+def prio_live(pr):
+    """UT-1: cờ còn hiệu lực (không có ngày tự gỡ, hoặc chưa qua ngày đó)"""
+    return bool(pr) and (not pr.get('until') or pr['until'] >= timezone.localdate().isoformat())
+
+
 def to_front(p: Product, mgr: bool, sm: dict, cc=None, ex=None):
     """Một hàng theo dạng frontend. Nhân viên ngoài (mgr=False) không nhận vốn (rules/security.md: backend lọc trường)."""
     vs = [v for v in (p._vs if hasattr(p, '_vs') else p.vars.all()) if not v.gone]  # loại đã tách ra hàng riêng: giữ trong sổ kho, không hiện
@@ -254,12 +385,13 @@ def to_front(p: Product, mgr: bool, sm: dict, cc=None, ex=None):
         'brand': p.brand, 'line': p.line or None, 'base': num(p.base), 'floor': num(p.floor),
         'stock': num(sm.get((p.id, ''), Decimal(0))),
         'units': p.units, 'saleUnit': p.sale_unit, 'buyUnit': p.buy_unit, 'warranty': p.warranty, 'warrantyOwn': p.warranty_own,
-        'warNote': p.war_note, 'warNoteOwn': p.war_note_own,
+        'warNote': p.war_note, 'warNoteOwn': p.war_note_own, 'xe': p.xe, 'qc': p.qc, 'ts': p.ts or {}, 'tso': p.tso,  # lỗi 2026-11-30: luôn gửi (xoá hết dòng → {}), máy khách ghép đè không giữ dòng cũ
         'tiers': p.tiers, 'st': p.st, 'by': p.by, 'min': num(p.min), 'shelf': p.shelf, 'sz': p.sz, 'costMode': p.cost_mode, 'gp': p.gp,
         **({'merged': p.merged} if p.merged else {}),
-        **({'cb': p.cb} if p.cb else {}),
+        **({'cb': _cbf(p, mgr, sm)} if p.cb else {}),
         **({'svc': True, 'sv': {k: v for k, v in sv_of(p).items() if mgr or k != 'vm'}} if p.svc else {}), **({'sug': p.sug} if p.sug else {}),
         **({'nopos': True} if p.nopos else {}),
+        **({'prio': p.prio} if prio_live(p.prio) else {}),  # UT-1: quá ngày tự gỡ = không gửi (coi như đã gỡ)
         **(ex.get(p.id) or {} if ex else {}),  # HH-6: pAt / inAt / made / sold (catalog: hh6_ex)
         'imgs': p.imgs, 'ser': p.ser, 'cut': cut_front(p, sm) if p.cut else None, 'small': p.small, 'pour': p.pour, 'ch': p.ch,
         # trường của dữ liệu mẫu frontend; vốn thật = costFix / variants.cost
@@ -287,7 +419,8 @@ def to_front(p: Product, mgr: bool, sm: dict, cc=None, ex=None):
 
 def products_by_ids(ids, user):
     ps = Product.objects.filter(pk__in=[i for i in ids if i][:500]).prefetch_related('vars', 'bars')
-    sm, ex = stock_map(), hh6_ex(user.mgr)  # L2: kèm ngày tạo / ngày nhập NCC / mốc giá (xếp Mới tạo, Mới nhập NCC đúng sau khi máy tự cập nhật)
+    ids = [i for i in ids if i][:500]
+    sm, ex = stock_map(ids), hh6_ex(user.mgr, ids)  # L2: kèm ngày tạo / ngày nhập NCC / mốc giá (xếp Mới tạo, Mới nhập NCC đúng sau khi máy tự cập nhật)
     return [to_front(p, user.mgr, sm, None, ex) for p in ps]
 
 
@@ -297,12 +430,22 @@ def products_since(since, user):
     t = parse_datetime(str(since).replace(' ', '+'))
     if not t:
         raise ApiError('bad_since', 'Thời điểm không hợp lệ')
-    ids = set(Product.objects.filter(updated__gt=t).values_list('pk', flat=True))
-    ids |= set(StockMove.objects.filter(doc__at__gt=t).values_list('product_id', flat=True))
+    ids = products_since_ids(t)
     return products_by_ids(list(ids), user) if ids else []
 
 
+def products_since_ids(t):
+    return set(Product.objects.filter(updated__gt=t).values_list('pk', flat=True)) | set(StockMove.objects.filter(doc__at__gt=t).values_list('product_id', flat=True)) | late_ids(t)
+
+
+def late_ids(t):
+    """OFF-1 Đợt 2: bill gửi bù mang giờ bán cũ → tìm theo giờ gửi."""
+    nos = list(apps.get_model('sales', 'Invoice').objects.filter(sync_at__gt=t).values_list('no', flat=True))
+    return set(StockMove.objects.filter(doc__no__in=nos).values_list('product_id', flat=True)) if nos else set()
+
+
 SVC_SYS = ('dv-khac', 'dv-phikt', 'dv-phibh')  # dịch vụ gõ giá của hệ thống (công ngoài danh mục, phí kiểm tra / BH)
+GO, GO_APPR, GO_PCT = 'hang-go', Decimal(500000), 70  # LV: Hàng gõ tay (món hệ thống, lưu trữ = ẩn khỏi danh sách; không kho) · dòng > 500.000đ cần duyệt · vốn % giá bán
 
 
 def sv_of(p):
@@ -314,49 +457,99 @@ def sv_of(p):
             'vm': s.get('vm') or ('cd' if p.cost_fix is not None or p.id in ('dv-phikt', 'dv-phibh') else 'tg')}
 
 
+def go_item():
+    """LV: món hệ thống bán hàng chưa có trong danh mục (tên + giá gõ trên bill); tạo lại sau resetall."""
+    p = Product.objects.filter(pk=GO).first()
+    if not p:
+        cat_tree()
+        p = Product.objects.get_or_create(id=GO, defaults=dict(code='GO-TAY', name='Hàng gõ tay', cat_id=KHAC, units=[{'n': 'cái', 'f': 1}], sale_unit='cái',
+                                          buy_unit='cái', warranty='Không', st='luu'))[0]  # get_or_create: 2 request cùng lúc không 500
+    return p
+
+
 def free_svc():
     """HH-5b b1: dịch vụ gõ giá luôn có (giá lẻ 0 → POS gõ nội dung vào ghi chú + giá trên dòng), như nhóm mặc định; tạo lại sau resetall."""
     if not Product.objects.filter(svc=True, base=0).exists() and not Product.objects.filter(pk='dv-khac').exists():
         cat_tree()  # bảo đảm có nhóm mặc định
-        Product.objects.create(id='dv-khac', code='DV-KHAC', name='Công lắp / sửa (khác)', cat_id=KHAC, units=[{'n': 'lần', 'f': 1}],
-                               sale_unit='lần', buy_unit='lần', warranty='Không', svc=True)
+        Product.objects.get_or_create(id='dv-khac', defaults=dict(code='DV-KHAC', name='Công lắp / sửa (khác)', cat_id=KHAC, units=[{'n': 'lần', 'f': 1}],
+                                      sale_unit='lần', buy_unit='lần', warranty='Không', svc=True))
+    go_item()
     for pid, code, name in (('dv-phikt', 'DV-PHIKT', 'Phí kiểm tra'), ('dv-phibh', 'DV-PHIBH', 'Phí bảo hành')):  # DV-4: dòng phí khi trả hàng sửa / BH
         if not Product.objects.filter(pk=pid).exists():
             cat_tree()
-            Product.objects.create(id=pid, code=code, name=name, cat_id=KHAC, units=[{'n': 'lần', 'f': 1}], sale_unit='lần', buy_unit='lần',
-                                   warranty='Không', svc=True)
+            Product.objects.get_or_create(id=pid, defaults=dict(code=code, name=name, cat_id=KHAC, units=[{'n': 'lần', 'f': 1}], sale_unit='lần',
+                                          buy_unit='lần', warranty='Không', svc=True))
 
 
-def catalog(user):
+def attr_defs(ps=None):
+    """Thuộc tính dùng chung = danh sách đã lưu + mọi thuộc tính / giá trị hàng đang dùng (người dùng 2026-11-21: tạo ở hộp Hàng mới POS / thêm
+    thành loại / gộp hàng chỉ ghi vào hàng → tab Thuộc tính không thấy). Một chỗ cho danh mục, Excel; lưu lại khi Chủ / Người nhà sửa thuộc tính."""
+    import copy
+    defs = copy.deepcopy(setting('attrDefs'))
+    by = {a['key']: a for a in defs}
+    for p in ps if ps is not None else Product.objects.exclude(attrs=None).only('attrs'):
+        for x in p.attrs or []:
+            if not isinstance(x, dict) or not x.get('key') or x.get('kind') == 'so':
+                continue
+            a = by.get(x['key'])
+            if a is None:
+                a = by[x['key']] = {'key': x['key'], 'label': x.get('label') or x['key'], 'values': [],
+                                    **{k: x[k] for k in ('pre', 'suf', 'sp', 'codes') if x.get(k)}}
+                defs.append(a)
+            if a.get('kind') == 'so':
+                continue
+            new = [str(v) for v in x.get('values') or [] if str(v) not in a.setdefault('values', [])]
+            a['values'] += list(dict.fromkeys(new))
+    return defs
+
+
+def catalog(user, only=None):
+    """only=[]: phần danh mục trừ hàng (OFF-1 bản sao cập nhật từng phần)."""
     from . import pics
     if getattr(settings, 'SEED_SVC', True):
         free_svc()
     sm = stock_map()
     # gửi cả danh mục một lần (POS tìm tức thì ở máy). PERF-1: loại + mã vạch lấy 2 truy vấn rồi gom theo hàng
     # (prefetch_related + .all() từng hàng tốn ~4 s / 20.000 mã); máy quầy vẽ dần nên 20.000 mã vẫn mượt
-    ps = list(Product.objects.order_by('code'))
+    ps = list(Product.objects.order_by('code')) if only is None else []
     vm, bm = {}, {}
-    for v in Variant.objects.order_by('id'):
+    for v in Variant.objects.order_by('id') if only is None else ():
         vm.setdefault(v.product_id, []).append(v)
-    for b in Barcode.objects.order_by('id'):
+    for b in Barcode.objects.order_by('id') if only is None else ():
         bm.setdefault(b.product_id, []).append(b)
     for p in ps:
         p._vs, p._bs = vm.get(p.id, []), bm.get(p.id, [])
-    ex = hh6_ex(user.mgr)
+    ex = hh6_ex(user.mgr, only)
     shop = dict(setting('shop'))
     cc = shop.get('cc') if not user.mgr else None
     if not user.mgr:
         shop.pop('cc', None)  # P23: bảng mã không gửi cho nhân viên ngoài (đọc ra được vốn)
-    return {'cats': cat_tree(), 'shop': shop, 'groups': setting('groups'), 'attrDefs': setting('attrDefs'), 'pinned': setting('pinned'),
-            'zones': setting('zones'), 'reprint': setting('reprint'), 'cmpSets': setting('cmpSets'), 'codes': bars_.cfg(), 'svcPrint': svc_print(),
+        shop.pop('gopct', None)  # LV: % vốn hàng gõ tay
+    return {'cats': cat_tree(), 'shop': shop, 'groups': setting('groups'), 'attrDefs': attr_defs(ps if only is None else None), 'pinned': setting('pinned'), 'brNo': setting('brNo'),
+            'zones': setting('zones'), **_rp(), 'cmpSets': setting('cmpSets'), 'kmSets': setting('kmSets'), 'codes': bars_.cfg(), 'svcPrint': svc_print(),
             'products': [to_front(p, user.mgr, sm, cc if cc and cc.get('nv') else None, ex) for p in ps], 'hold': hold_front(),
-            'links': pics.links()}
+            'links': pics.links(), **({'ud': setting('ud')} if user.mgr else {})}  # UD-1: % lãi chỉ Chủ / Người nhà
+
+
+def _rp():
+    """Cần in lại tem kệ + lý do KM (TKM-1). Bộ KM hết hạn không ai lưu → kiểm lúc tải danh mục."""
+    km_rp()
+    return {'reprint': setting('reprint'), 'rpWhy': setting('rpWhy')}
+
+
+def kmsets_front():
+    """TKM-1 K7: bộ KM mới nhất trước khi in tem (máy khác vừa sửa bộ)."""
+    return {'kmSets': setting('kmSets'), **_rp()}
 
 
 def hold_front():
     """MH-2: hàng đã đóng gói chờ trả NCC {"pid|loại": SL gốc} — POS trừ ra khỏi tồn bán được."""
     from purchase.services import tn_hold  # purchase phụ thuộc catalog: nhập trễ
-    return {f'{pid}|{k}': num(q) for (pid, k), q in tn_hold().items()}
+    from .rl import hold as rl_hold  # RL-1: nguồn / vỏ giữ cho phiếu ra lẻ đã giao
+    h = tn_hold()
+    for k, q in rl_hold().items():
+        h[k] = h.get(k, Decimal(0)) + q
+    return {f'{pid}|{k}': num(q) for (pid, k), q in h.items()}
 
 
 # ---------------- ghi ----------------
@@ -385,12 +578,20 @@ def svc_print():
 
 def _cfg(c):
     c = dict(c or {})
+    if 'xe' in c:  # BH-5 phí xe gửi NCC của nhóm (None = theo nhóm cha)
+        c['xe'] = xe_of(c['xe'], 'cats')
+        if c['xe'] is None:
+            del c['xe']
     if 'warN' in c:  # DV-4 điều kiện BH riêng của nhóm
         c['warN'] = str(c['warN'] or '').strip()[:150]
         if not c['warN']:
             del c['warN']
     if 'small' in c:
         c['small'] = anchors(c['small'], 'cfg.small')
+    if 'ts' in c:  # TS-1 mẫu thông số (nhóm con = mẫu nhóm cha + trường riêng)
+        c['ts'] = ts_tpl(c['ts'])
+        if not c['ts']:
+            del c['ts']
     if 'sz' in c:
         c['sz'] = size.khuon(c['sz'])
         if not c['sz']:
@@ -409,10 +610,17 @@ def pour(v):
 
 
 def _leaf(cat_id):
-    c = Category.objects.filter(pk=cat_id).first()
+    m = memo.get()
+    if m is not None and ('leaf', cat_id) in m:  # IMP-P1 (tạo / sửa nhóm → bỏ nhớ, catalog/memo.py)
+        c, kids = m[('leaf', cat_id)]
+    else:
+        c = Category.objects.filter(pk=cat_id).first()
+        kids = bool(c) and c.children.exists()
+        if m is not None:
+            m[('leaf', cat_id)] = (c, kids)
     if not c:
         raise ApiError('invalid', 'Nhóm hàng không tồn tại', {'field': 'cat'})
-    if c.children.exists():
+    if kids:
         raise ApiError('invalid', 'Hàng chỉ gắn vào nhóm lá (nhóm không có nhóm con)', {'field': 'cat'})
     return c
 
@@ -426,8 +634,48 @@ def _base_ok(p, ob):
     if (p.cut or sm) and any(0 < dec(u.get('f') or 0, 'units.f') < 1 for u in p.units):
         what = 'Hàng cắt lẻ' if p.cut else 'Hàng bán lượng nhỏ'
         raise ApiError('invalid', f'{what} cần đơn vị đầu tiên là đơn vị bán nhỏ nhất (VD mét); đơn vị khác hệ số ≥ 1 (VD 1 kg = 5 m)', {'field': 'units'})
-    if ob and ob != p.units[0]['n'] and any(q for (pid, _), q in stock_map().items() if pid == p.id):
+    # người dùng 2026-11-28: chỉ khác hoa / thường hoặc khoảng trắng (Cái → cái) là cùng đơn vị, không bắt chỉnh tồn về 0
+    if ob and ob.strip().casefold() != str(p.units[0]['n']).strip().casefold() and any(q for (pid, _), q in stock_map().items() if pid == p.id):
         raise ApiError('in_use', f'Còn tồn theo {ob}: chỉnh tồn về 0 rồi mới đổi đơn vị gốc sang {p.units[0]["n"]}, sau đó nhập lại tồn', {'field': 'units'})
+
+
+def _rebase_k(p, ob, bf):
+    """HHU-1 ("đồng ý" 2026-11-28): đơn vị chính đổi (ob → mới) mà còn tồn: k = 1 ob bằng bao nhiêu đơn vị chính mới
+    (baseF máy khách gửi, không có thì hệ số của ob trong danh sách mới, VD 100g = 0,1 kg). Không đổi / hết tồn / không biết k → None."""
+    if not ob or ob.strip().casefold() == str(p.units[0]['n']).strip().casefold() or not p.pk:
+        return None
+    if not any(q for (pid, _), q in stock_map().items() if pid == p.id):
+        return None
+    k = dec(bf, 'baseF') if bf not in (None, '') else next((dec(u.get('f') or 0, 'units.f') for u in p.units if u.get('n') == ob), Decimal(0))
+    return k if k > 0 else None
+
+
+def _rebase(p, k, ob, user):
+    """Tồn × k (phiếu điều chỉnh "Đổi đơn vị chính"), vốn ÷ k, mức tối thiểu × k, mốc lượng nhỏ × k (mốc ra ngoài 0…1 thì bỏ)."""
+    nu = p.units[0]['n']
+    vs = {v.key: v for v in p.vars.all()} if p.attrs is not None else {}
+    ls = [(key, q) for (pid, key), q in stock_map().items() if pid == p.id and q and (not key or key in vs)]
+    if ls:
+        doc = StockDoc.objects.create(no=_next_no('dc'), kind='dc', why=f'Đổi đơn vị chính {ob} → {nu} (1 {ob} = {num(k)} {nu})'[:200], by=user)
+        for key, q in ls:
+            StockMove.objects.create(doc=doc, product=p, variant=vs.get(key), qty=q * k - q)
+    src = f'Đổi đơn vị chính {ob} → {nu}'
+    if p.cost_fix:
+        CostLog.objects.create(product=p, key='', o=p.cost_fix, v=(p.cost_fix / k).quantize(Decimal('0.01')), by=user, src=src)
+        p.cost_fix = (p.cost_fix / k).quantize(Decimal('0.01'))
+    p.min = p.min * k if p.min else p.min
+    if p.small:
+        p.small = [{**a, 'at': round(a['at'] * float(k), 6)} for a in p.small if 0 < a['at'] * float(k) < 1]
+    p.save(update_fields=['cost_fix', 'min', 'small'])
+    for v in vs.values():
+        f = []
+        if v.cost:
+            CostLog.objects.create(product=p, key=v.key, o=v.cost, v=(v.cost / k).quantize(Decimal('0.01')), by=user, src=src)
+            v.cost, f = (v.cost / k).quantize(Decimal('0.01')), ['cost']
+        if v.min is not None:
+            v.min, f = v.min * k, [*f, 'min']
+        if f:
+            v.save(update_fields=f)
 
 
 def _units(us):
@@ -441,7 +689,29 @@ def _units(us):
             raise ApiError('invalid', f'Hệ số quy đổi của {u["n"]} không được âm', {'field': 'units'})
     if dec(us[0]['f'], 'units.f') != 1:
         raise ApiError('invalid', 'Đơn vị đầu tiên là đơn vị nhỏ nhất (hệ số 1)', {'field': 'units'})
+    for i, u in enumerate(us):  # CN-1: đơn vị chính kg = tịnh / 1 đơn vị chính; đơn vị phụ kgb = cân cả bì (chỉ khi có bì, chỉ để chở)
+        k = 'kg' if i == 0 else 'kgb'
+        x = _kg(u.get(k), u['n'])
+        u.pop('kg', None), u.pop('kgb', None)
+        if x:
+            u[k] = x
+    rv = [i for i, u in enumerate(us) if u.pop('rv', None)]  # QD-1: hiện quy đổi ngược theo 1 đơn vị phụ (bỏ ở đơn vị chính, nhiều thì giữ cái đầu)
+    rv = [i for i in rv if i > 0]
+    if rv:
+        us[rv[0]]['rv'] = True
+    if any([u.pop('nkg', None) for u in us]):  # NKG-1: "NCC tính tiền theo kg" là cờ của hàng → luôn ở đơn vị chính (đổi đơn vị chính vẫn giữ)
+        us[0]['nkg'] = True
     return names
+
+
+def _kg(v, what):
+    """CN-1 cân nặng (kg): trống / 0 = chưa có; 0 – 100.000 (trên 1.000 máy khách hỏi lại)."""
+    if v in (None, ''):
+        return None
+    x = dec(v, f'Cân nặng {what}')
+    if x < 0 or x > 100000:
+        raise ApiError('invalid', f'Cân nặng {what}: từ 0 tới 100.000 kg', {'field': 'kg'})
+    return num(x) if x else None
 
 
 def unit_f(p, key, unit):
@@ -540,7 +810,7 @@ def _tiers(ts, groups, names, field, gs=()):
     return out
 
 
-OV = {'u', 'gp', 'tiers', 'img', 'alias', 'spec', 'shelf', 'sz', 'cm', 'gx', 'ugp', 'us', 'su', 'bu', 'po'}
+OV = {'ts', 'qc', 'u', 'gp', 'tiers', 'img', 'alias', 'spec', 'shelf', 'sz', 'cm', 'gx', 'ugp', 'us', 'su', 'bu', 'po', 'kg', 'st'}
 
 
 def _us(us, main, bad):
@@ -559,6 +829,10 @@ def _us(us, main, bad):
             raise bad(f'% giảm của {n} phải dưới 100')
         if d:
             y['disc'] = num(d)
+        if x.get('mul'):  # HHM-1 B1: "= giá loại × hệ số" (trống = chưa có giá)
+            y['mul'] = True
+        if _kg(x.get('kgb'), n):  # CN-1 cân cả bì
+            y['kgb'] = _kg(x['kgb'], n)
         out.append(y)
     return out
 
@@ -573,6 +847,14 @@ def _ov(o, k, names, groups, gs=()):
     if not isinstance(o, dict) or set(o) - OV:
         raise bad('phần riêng không hợp lệ')
     out = {}
+    if _kg(o.get('kg'), f'loại {k}'):  # CN-1 cân nặng tịnh riêng của loại
+        out['kg'] = _kg(o['kg'], f'loại {k}')
+    if o.get('ts'):  # TS-1 thông số riêng của loại (khoá có = ghi đè chung)
+        out['ts'] = ts_of(o['ts'], 'variants.ov')
+        if not out['ts']:
+            del out['ts']
+    if o.get('qc') is not None:  # QC-1 quy cách riêng của loại ([] = không có)
+        out['qc'] = qc_of(o['qc'], 'variants.ov') or []
     if o.get('us') is not None:
         out['us'] = _us(o['us'], names[0], bad)
     own = [x['n'] for x in out.get('us') or []]
@@ -622,6 +904,10 @@ def _ov(o, k, names, groups, gs=()):
         out['img'] = True
     if o.get('po'):  # Hồ sơ v4 · T-3: giá lẻ sửa tay, Khung & giá không đè
         out['po'] = True
+    if o.get('st'):  # HHG-1 W3: trạng thái riêng của loại — trống = Đang bán · ngung = Ngừng bán · ncc = Chưa bán (NCC có)
+        if o['st'] not in ('ngung', 'ncc'):
+            raise bad('trạng thái loại: Đang bán / Ngừng bán / Chưa bán (NCC có)')
+        out['st'] = o['st']
     return out
 
 
@@ -634,11 +920,40 @@ def _keys_ok(attrs, keys):
             raise ApiError('invalid', f'Loại "{k}" không khớp giá trị thuộc tính', {'field': 'variants', 'key': k})
 
 
+# Chống ghi đè ("đồng ý" 2026-12-06): máy gửi kèm bản gốc nó đã sửa (base0) → máy chủ ghép từng ô với hồ sơ thật trong cơ sở dữ liệu.
+# Ô máy chủ tự ghi (tồn, ảnh, mốc, số cấp…) luôn lấy bản máy chủ, không tính là trùng.
+_OWN = {(k,) for k in ('stock', 'no', 'by', 'imgs', 'merged', 'prio', 'pAt', 'tA', 'cA', 'inAt', 'made', 'sold', 'lastSold', 'costAt', 'lastAt', 'lastNcc',
+                       'costR', 'lastR', 'quoteR', 'quoteNcc', 'costCode', 'lost', 'base0')} | {('variants', 'stock'), ('variants', 'no'), ('cut', 'rem'), ('cut', 'rolls'), ('pour', 'open')}
+def merge3(base, mine, cur):
+    from core.ghep import merge3 as m3
+    return m3(base, mine, cur, own=_OWN)
+
+
 @transaction.atomic
-def save_product(d: dict, user, request=None, create=False, src='Sửa tay'):
+def put_product(pid, d, user, request=None, src='Sửa tay', cnote=''):
+    """PUT hồ sơ hàng có chống ghi đè. Trả (hàng, ô trùng giữ bản máy khác)."""
+    d = {**d, 'id': pid}
+    b0 = d.pop('base0', None)
+    if b0 is None:
+        from core.ghep import stale
+        stale(request)  # trình duyệt thiếu bản gốc = máy chưa F5 → 409 · script / test: lưu như cũ
+        return save_product(d, user, request, src=src, cnote=cnote), []
+    old = Product.objects.select_for_update(of=('self',)).filter(pk=pid).first()
+    if not old:
+        raise ApiError('not_found', 'Không có hàng này', status_code=404)
+    cur = to_front(old, user.mgr, {})
+    m, lost = merge3(b0, d, cur)
+    if m == cur:  # không ô nào thật sự khác (VD máy tưởng sửa dở) → không ghi gì
+        return old, lost
+    return save_product(m, user, request, src=src, cnote=cnote), lost
+
+
+@transaction.atomic
+def save_product(d: dict, user, request=None, create=False, src='Sửa tay', cnote=''):
     """Thêm / sửa một hàng theo dạng frontend. Tồn không sửa ở đây (đi qua phiếu: adjust)."""
     pid = str(d.get('id') or '').strip()
-    old = Product.objects.filter(pk=pid).first() if pid else None
+    # lỗi 2026-12-05 (giá đổi không có dòng nhật ký): hai lần lưu cùng hàng chồng nhau cùng đọc bản cũ → lần sau tưởng giá không đổi. Khoá dòng tới hết lệnh (ATOMIC_REQUESTS)
+    old = Product.objects.select_for_update(of=('self',)).filter(pk=pid).first() if pid else None
     if create and old:
         raise ApiError('exists', 'Mã nội bộ đã có', {'field': 'id'})
     if not create and not old:
@@ -651,7 +966,12 @@ def save_product(d: dict, user, request=None, create=False, src='Sửa tay'):
     if Product.objects.filter(code=code).exclude(pk=pid).exists():
         raise ApiError('duplicate', f'Mã SP {code} đã có', {'field': 'code'})
     cat = _leaf(d.get('cat'))
+    from .ttval import keep_old, skus
+    sk0 = skus(old) if old and old.code == code else {}  # TT-1 C5: Mã SP loại trước khi sửa (đổi tên trong mã → giữ làm mã cũ)
     names = _units(d.get('units'))
+    if not user.mgr:  # QD-1: chỉ Chủ / Người nhà bật quy đổi ngược
+        for u in d['units']:
+            u.pop('rv', None), u.pop('nkg', None)
     su, bu = d.get('saleUnit') or names[0], d.get('buyUnit') or names[0]
     if su not in names or bu not in names:
         raise ApiError('invalid', 'Đơn vị bán / mua phải có trong danh sách đơn vị', {'field': 'saleUnit'})
@@ -669,6 +989,14 @@ def save_product(d: dict, user, request=None, create=False, src='Sửa tay'):
     groups = {g if isinstance(g, str) else g.get('n', '') for g in setting('groups')}
     p.gp = d.get('gp') or {}
     gs = [g for g in p.gp if g in groups]
+    if 'xe' in d or not old:  # BH-5: máy khách cũ không gửi → giữ
+        p.xe = xe_of(d.get('xe'))
+    if 'qc' in d or not old:  # QC-1
+        p.qc = qc_of(d.get('qc'))
+    if 'ts' in d or not old:  # TS-1: máy khách cũ không gửi → giữ
+        p.ts = ts_of(d.get('ts'))
+    if 'tso' in d or not old:  # TS-1 thứ tự dòng: máy khách cũ không gửi → giữ
+        p.tso = tso_of(d.get('tso'))
     if 'warNote' in d or not old:  # DV-4: máy khách cũ không gửi → giữ
         p.war_note, p.war_note_own = str(d.get('warNote') or '').strip()[:150], bool(d.get('warNoteOwn'))
     p.warranty_own, p.tiers = bool(d.get('warrantyOwn')), _tiers(d.get('tiers'), groups | {'Lẻ'}, names, 'tiers', gs)
@@ -685,13 +1013,22 @@ def save_product(d: dict, user, request=None, create=False, src='Sửa tay'):
     p.small, p.pour = anchors(d.get('small')), pour(d.get('pour'))
     if p.pour and op:
         p.pour['open'] = op
-    _base_ok(p, ob)
+    rb = _rebase_k(p, ob, d.get('baseF'))  # HHU-1: đổi đơn vị chính khi còn tồn → quy đổi (không bắt tồn về 0)
+    if rb and not user.mgr:
+        raise ApiError('forbidden', 'Đổi đơn vị chính khi còn tồn: Chủ / Người nhà', status_code=403)
+    _base_ok(p, None if rb else ob)
     cm = d.get('costMode') or ''
     p.cost_mode = cm if cm in ('bq', 'cd') else ''
     if create and not user.mgr:  # A7: nhân viên tạo hàng → chờ duyệt · QNV hang_moi: bán ngay, vốn trống (Việc cần làm nhắc Chủ điền vốn)
         p.st, p.by = 'ban' if user.can('hang_moi') else 'cho', user.name
     else:
-        p.st, p.by = d.get('st') or 'ban', str(d.get('by') or '')
+        st0 = old.st if old else None
+        nst = d.get('st') or 'ban'
+        if nst not in dict(Product.ST):
+            raise ApiError('invalid', 'Trạng thái hàng không hợp lệ', {'field': 'st'})
+        if nst == 'ncc' and st0 != 'ncc' and not user.mgr:  # HHD-1 đợt 2: Chủ / Người nhà
+            raise ApiError('forbidden', 'Đặt "Chưa bán (NCC có)": Chủ / Người nhà', status_code=403)
+        p.st, p.by = nst, str(d.get('by') or '')
     if user.mgr and ('nopos' in d or not old):  # HH-6 (Chủ + Người nhà); máy khách cũ không gửi → giữ
         p.nopos = bool(d.get('nopos'))
     v = d.get('variants')
@@ -713,15 +1050,16 @@ def save_product(d: dict, user, request=None, create=False, src='Sửa tay'):
         p.cb = _cb(d['cb'] if 'cb' in d else old.cb, d, old, p, user)
     _svc(d, old, p)
     cf_old = old.cost_fix if old else None
+    csrc = f'{src} · {cnote}'[:40] if cnote else src  # VDV-1: nhật ký vốn ghi cách nhập ("310.000/thùng"), nhật ký giá bán giữ nguồn gốc
     if user.mgr:
         cf = d.get('costFix')
         if create and cf is None and not v:  # HM-1C3: hàng mới tính BQ → vốn đầu là vốn hiện tại (bán ngay có lãi, kể cả tồn 0)
             cf = d.get('cost0') or None
         p.cost_fix = dec(cf, 'costFix', allow_none=True)
     _sv(d, old, p, user)
-    p.save()
+    p.save(force_insert=not old)  # IMP-P1: hàng mới INSERT thẳng (khỏi UPDATE thử trước)
     if not v and p.cost_fix != cf_old:
-        CostLog.objects.create(product=p, o=cf_old, v=p.cost_fix, by=user, src='Tạo hàng' if create else src)
+        CostLog.objects.create(product=p, o=cf_old, v=p.cost_fix, by=user, src='Tạo hàng' if create else csrc)
     if v:
         keys = list(dict.fromkeys([*(v.get('price') or {}), *(v.get('stock') or {})]))  # giữ thứ tự khai (H7 số loại)
         _keys_ok(p.attrs, keys)
@@ -738,9 +1076,12 @@ def save_product(d: dict, user, request=None, create=False, src='Sửa tay'):
                 kept.add(n)
             x.gone = False  # thêm lại giá trị của loại đã tách: dùng lại dòng cũ (tồn đã chuyển hết qua phiếu Rã hàng)
             x.price = dec(v.get('price', {}).get(k, 0) or 0, 'variants.price')
-            if x.price <= 0:  # Hồ sơ v3: bắt buộc chỉ còn giá lẻ + hệ số đơn vị mua
-                raise ApiError('invalid', f'Loại {k}: thiếu giá lẻ', {'field': 'variants.price', 'key': k})
+            st0v = (x.ov or {}).get('st') if x.pk else None
             x.ov = _ov(ovs.get(k), k, names, groups, gs)
+            if x.price <= 0 and x.ov.get('st') != 'ncc':  # Hồ sơ v3: bắt buộc chỉ còn giá lẻ + hệ số đơn vị mua · HHG-1: loại Chưa bán chưa cần giá
+                raise ApiError('invalid', f'Loại {k}: thiếu giá lẻ', {'field': 'variants.price', 'key': k})
+            if x.ov.get('st') == 'ncc' and st0v != 'ncc' and not user.mgr:
+                raise ApiError('forbidden', 'Đặt loại "Chưa bán (NCC có)": Chủ / Người nhà', status_code=403)
             # đơn vị mua mặc định phải đổi được ra đơn vị chính cho mọi loại (VD 1 kg = ? m), không thì phiếu nhập không tính được
             if p.ch.get('u') is False:  # đơn vị riêng: đơn vị mua mặc định của loại phải có hệ số
                 kb = x.ov.get('bu') or names[0]
@@ -754,7 +1095,7 @@ def save_product(d: dict, user, request=None, create=False, src='Sửa tay'):
             if user.mgr:
                 c = dec((v.get('cost') or {}).get(k), 'variants.cost', allow_none=True)
                 if x.pk and x.cost != c:
-                    CostLog.objects.create(product=p, key=k, o=x.cost, v=c, by=user, src=src)
+                    CostLog.objects.create(product=p, key=k, o=x.cost, v=c, by=user, src=csrc)
                 x.cost = c
             x.save()
         if have:  # bỏ loại: chỉ khi chưa có sổ kho, không còn chứng từ đang mở
@@ -772,9 +1113,16 @@ def save_product(d: dict, user, request=None, create=False, src='Sửa tay'):
         if StockMove.objects.filter(product=p, variant__isnull=False).exists() and p.vars.exists():
             raise ApiError('in_use', 'Hàng đã có tồn theo loại, không chuyển về một loại được', {'field': 'variants'})
         p.vars.all().delete()
+    if rb:
+        _rebase(p, rb, ob, user)
     bars_.save(p, d.get('bars'), d.get('barcode'), fresh=create)
     bars_.issue(p, fresh=create)
+    if sk0:
+        keep_old(p, sk0)
+    if not old and p.attrs is None:
+        p._vs = []  # IMP-P1: hàng một loại vừa tạo chưa có loại → khỏi đọc lại
     after = to_front(p, True, {})
+    p.__dict__.pop('_vs', None)
     price_log(p, before, after, user, src)
     if before:  # H2: giá lẻ đổi → tem kệ cũ sai giá
         ch = [f'{p.id}|'] if before['base'] != after['base'] else []
@@ -797,7 +1145,11 @@ def _psig(o, k):
     """HH-6: phần giá bán của một loại (k = '' hàng một loại): giá lẻ + giá nhóm + đơn vị (giá theo đơn vị) + bậc giá, kể cả phần riêng của loại."""
     v = o.get('variants') or {}
     ov = {f: x for f, x in ((v.get('ov') or {}).get(k) or {}).items() if f in ('gp', 'gx', 'ugp', 'tiers')}
-    return (v.get('price') or {}).get(k) if k else o['base'], json.dumps([o.get('gp'), o.get('units'), o.get('tiers'), ov], sort_keys=True, default=str)
+    us = [{f: u.get(f) for f in PU if u.get(f) not in (None, {}, False)} for u in o.get('units') or []]  # lỗi 2026-12-05: cân nặng / Mã số đơn vị không phải giá
+    return (v.get('price') or {}).get(k) if k else o['base'], json.dumps([o.get('gp'), us, o.get('tiers'), ov], sort_keys=True, default=str)
+
+
+PU = ('n', 'f', 'mul', 'fixed', 'gp', 'disc', 'gd')  # phần giá của một đơn vị (Unit frontend)
 
 
 def price_log(p, before, after, user, src):
@@ -813,6 +1165,10 @@ def price_log(p, before, after, user, src):
                                 by=user, src=src[:40])
 
 
+DG = 'Đã duyệt giá'  # HHG-1: dòng nhật ký "Đã duyệt giá" (giá không đổi) — tính vào pAt, ghi riêng tA[k][2]
+QW = 'báo giá NCC'  # GP-1: dòng nhật ký giá của báo giá NCC (what bắt đầu bằng chữ này)
+
+
 def rp_keys(p):
     """Khoá Cần in lại tem của cả hàng (mỗi loại một tem)."""
     return [f'{p.id}|{v.key}' for v in p.vars.all() if not v.gone] if p.attrs is not None else [f'{p.id}|']
@@ -823,24 +1179,44 @@ def reprint_add(keys):
         Setting.objects.update_or_create(key='reprint', defaults={'value': sorted(set(setting('reprint')) | set(keys))})
 
 
-def hh6_ex(mgr):
+def hh6_ex(mgr, ids=None):
     """HH-6 thêm vào danh mục: made (ngày tạo, Xếp Mới tạo), inAt (phiếu nhập NCC gần nhất), pAt (mốc đổi giá: mốc gần nhất từng loại, lấy loại cũ nhất;
-    chỉ Chủ / Người nhà), sold / lastSold (hàng tạm: số HĐ bán, lần bán gần nhất). 4 truy vấn gộp, không theo từng hàng."""
+    chỉ Chủ / Người nhà), sold / lastSold (hàng tạm: số HĐ bán, lần bán gần nhất). 4 truy vấn gộp, không theo từng hàng. ids: chỉ các hàng đó (A2: lưu một hàng không quét cả danh mục)."""
+    F = (lambda qs, f='product_id': qs.filter(**{f + '__in': ids}) if ids is not None else qs)  # noqa: E731
     ex = {}
-    for pid, c in Product.objects.exclude(created=None).values_list('id', 'created'):
+    for pid, c in F(Product.objects.exclude(created=None), 'pk').values_list('id', 'created'):
         ex.setdefault(pid, {})['made'] = c.isoformat()
-    for r in StockMove.objects.filter(doc__kind='nh').values('product_id').annotate(t=Max('doc__at')):
+    for r in F(StockMove.objects.filter(doc__kind='nh')).values('product_id').annotate(t=Max('doc__at')):
         ex.setdefault(r['product_id'], {})['inAt'] = r['t'].isoformat()
     if mgr:
-        live = {(v.product_id, v.key) for v in Variant.objects.filter(gone=False)}
-        live |= {(i, '') for i in Product.objects.filter(attrs__isnull=True).values_list('id', flat=True)}
+        live = {(v.product_id, v.key) for v in F(Variant.objects.filter(gone=False))}
+        live |= {(i, '') for i in F(Product.objects.filter(attrs__isnull=True), 'pk').values_list('id', flat=True)}
         per = {}
-        for r in PriceLog.objects.values('product_id', 'key').annotate(t=Max('at')):
+        for r in F(PriceLog.objects.exclude(what__startswith=QW)).values('product_id', 'key').annotate(t=Max('at')):  # GP-1: báo giá NCC không phải đổi giá bán
             if (r['product_id'], r['key']) in live:
                 per.setdefault(r['product_id'], []).append(r['t'])
         for pid, ts in per.items():
             ex.setdefault(pid, {})['pAt'] = min(ts).isoformat()
-    for r in StockMove.objects.filter(product__st='tam', doc__kind='bh').values('product_id').annotate(t=Max('doc__at'), n=Count('doc', distinct=True)):
+        # TGC-1 ("đồng ý" 2026-11-24): mốc mới nhất từng hàng / loại — tA[key] = [giá lẻ đổi, giá bán đổi (giá nhóm / đơn vị, chung)],
+        # cA[key] = [vốn đổi, nguồn]. Gộp theo (hàng, loại) bằng Max(id) (id tăng theo thời gian) rồi đọc một lượt — không truy vấn từng hàng.
+        lg = F(PriceLog.objects.exclude(what__startswith=QW).exclude(what=DG))
+        for pid, k, t in F(PriceLog.objects.filter(what=DG)).values('product_id', 'key').annotate(t=Max('at')).values_list('product_id', 'key', 't'):
+            if (pid, k) in live:
+                ex.setdefault(pid, {}).setdefault('tA', {}).setdefault(k, ['', '', ''])[2:] = [t.isoformat()]
+        ids = {}
+        for r in lg.values('product_id', 'key', 'what').annotate(m=Max('id')):
+            ids[(r['product_id'], r['key'], r['what'] == '')] = max(ids.get((r['product_id'], r['key'], r['what'] == ''), 0), r['m'])
+        at = dict(PriceLog.objects.filter(id__in=ids.values()).values_list('id', 'at'))
+        for (pid, k, le), i in ids.items():
+            t = ex.setdefault(pid, {}).setdefault('tA', {}).setdefault(k, ['', ''])
+            iso = at[i].isoformat()
+            if le:
+                t[0] = iso
+            t[1] = max(t[1], iso)
+        cm = F(CostLog.objects).values('product_id', 'key').annotate(m=Max('id')).values_list('m', flat=True)
+        for pid, k, a, src in CostLog.objects.filter(id__in=list(cm)).values_list('product_id', 'key', 'at', 'src'):
+            ex.setdefault(pid, {}).setdefault('cA', {})[k] = [a.isoformat(), src]
+    for r in F(StockMove.objects.filter(product__st='tam', doc__kind='bh')).values('product_id').annotate(t=Max('doc__at'), n=Count('doc', distinct=True)):
         ex.setdefault(r['product_id'], {}).update(sold=r['n'], lastSold=r['t'].isoformat())
     return ex
 
@@ -896,8 +1272,14 @@ def _cb(cb, d, old, p, user):
         raise ApiError('invalid', 'Hàng đã có không đổi thành combo: tạo combo mới', {'field': 'cb'})
     if d.get('variants'):
         raise ApiError('invalid', 'Combo là hàng một loại (thành phần chọn được loại cụ thể)', {'field': 'cb'})
-    from .combo import clean
+    from .combo import clean, show_of
     out = clean(cb, p.id)
+    if old and old.cb:  # máy khách cũ không gửi trường SX-1 → giữ như cũ (combo cũ: Hiện)
+        out.update({k: (show_of(old.cb) if k == 'show' else old.cb.get(k, v)) for k, v in (('job', 'db'), ('back', True), ('show', '')) if k not in cb})
+        if 'mb' not in cb and old.cb.get('mb') and out['pack']:  # SX-2: máy khách cũ không gửi mỗi mẻ → giữ
+            out['mb'] = old.cb['mb']
+    if out['show'] != (show_of(old.cb) if old and old.cb else 'noi') and user.role != 'chu':
+        raise ApiError('forbidden', 'Hiện thành phần khi bán: chỉ Chủ đổi', status_code=403)
     left = stock_map().get((p.id, ''), Decimal(0)) if old else 0
     if old and old.cb.get('pack') and not out['pack'] and left:
         raise ApiError('invalid', f'Còn {num(left)} bộ đóng sẵn: rã hết mới tắt được "Có tồn riêng"', {'field': 'cb'})
@@ -981,6 +1363,109 @@ def _cmp_sets(v):
             raise ApiError('invalid', f'Bộ so giá {n}: các dòng hàng không có thuộc tính chung, không lập bảng so được', {'field': 'cmpSets', 'n': n})
 
 
+def _km_sets(v):
+    """KM-1 đợt 2 (wireframe km-1.html W5): bộ KM = {id, n tên, on, auto tự thêm, from / to (yyyy-mm-dd, trống = không hạn), min mua từ N,
+    per 'moi' (mỗi N tặng M) | 'lan' (một lần / bill), gifts [{opts [{pid, vid, unit, q}]}] (opts > 1 = chọn 1 trong), giam {k vnd | pct, x} | None, pids}."""
+    if not isinstance(v, list) or len(v) > 100:
+        raise ApiError('invalid', 'Bộ KM: tối đa 100 bộ', {'field': 'kmSets'})
+    out, ids, names = [], set(), set()
+    known = set(Product.objects.values_list('id', flat=True))
+    day = re.compile(r'\d{4}-\d{2}-\d{2}')
+    for s in v:
+        s = s if isinstance(s, dict) else {}
+        i, n = str(s.get('id') or '').strip()[:20], str(s.get('n') or '').strip()
+        if not i or i in ids or not n or len(n) > 60 or n.lower() in names:
+            raise ApiError('invalid', 'Bộ KM: cần tên (tối đa 60 ký tự), không trùng', {'field': 'kmSets', 'n': n})
+        ids.add(i)
+        names.add(n.lower())
+        f, t = str(s.get('from') or ''), str(s.get('to') or '')
+        if (f and not day.fullmatch(f)) or (t and not day.fullmatch(t)) or (f and t and f > t):
+            raise ApiError('invalid', f'Bộ KM {n}: thời hạn sai (từ ngày phải trước đến ngày)', {'field': 'kmSets', 'n': n})
+        try:
+            mn = int(s.get('min') or 1)
+        except (TypeError, ValueError):
+            mn = 0
+        if not 1 <= mn <= 100000:
+            raise ApiError('invalid', f'Bộ KM {n}: "mua từ" là số nguyên ≥ 1', {'field': 'kmSets', 'n': n})
+        gifts = []
+        for g in (s.get('gifts') or [])[:5]:
+            opts = []
+            for o in ((g or {}).get('opts') or [])[:5]:
+                q = Decimal(str((o or {}).get('q') or 0))
+                if (o or {}).get('pid') not in known or q <= 0:
+                    raise ApiError('invalid', f'Bộ KM {n}: quà tặng chưa chọn hàng / SL', {'field': 'kmSets', 'n': n})
+                opts.append({'pid': o['pid'], 'vid': o.get('vid') or None, 'unit': str(o.get('unit') or '')[:20], 'q': num(q)})
+            if opts:
+                gifts.append({'opts': opts})
+        gm = s.get('giam') if isinstance(s.get('giam'), dict) else None
+        if gm:
+            x = Decimal(str(gm.get('x') or 0))
+            if gm.get('k') not in ('vnd', 'pct') or x <= 0 or (gm['k'] == 'pct' and x > 100):
+                raise ApiError('invalid', f'Bộ KM {n}: mức giảm sai', {'field': 'kmSets', 'n': n})
+            gm = {'k': gm['k'], 'x': num(x)}
+        if not gifts and not gm:
+            raise ApiError('invalid', f'Bộ KM {n}: cần ít nhất một ưu đãi (tặng hàng / giảm)', {'field': 'kmSets', 'n': n})
+        pids = [p for p in dict.fromkeys(map(str, s.get('pids') or [])) if p in known][:2000]
+        out.append({'id': i, 'n': n, 'on': bool(s.get('on', True)), 'auto': bool(s.get('auto', True)), 'from': f, 'to': t, 'min': mn,
+                    'per': 'lan' if s.get('per') == 'lan' else 'moi', 'gifts': gifts, 'giam': gm, 'pids': pids})
+    return out
+
+
+def km_sig(pid, live):
+    """TKM-1 K5: dấu nội dung KM in trên tem của hàng (bộ đang chạy có hàng này: mức, cách tặng, quà, giảm, hạn) — đổi là tem cũ sai."""
+    ss = sorted((s for s in live.values() if pid in s.get('pids', [])), key=lambda s: s['id'])
+    return json.dumps([[s['id'], s.get('min'), s.get('per'), s.get('gifts'), s.get('giam'), s.get('to')] for s in ss], ensure_ascii=False, sort_keys=True) if ss else ''
+
+
+def km_rp():
+    """TKM-1 K5: tem kệ đã in KM mà bộ đổi / tắt / bỏ hàng / hết hạn → vào Cần in lại tem kệ (một lần, kèm lý do). Gọi khi lưu bộ KM và khi tải danh mục
+    (hết hạn không có ai bấm lưu). Chỉ hàng đã in tem có KM (vài chục)."""
+    tk = setting('temKm')
+    if not tk:
+        return
+    live, today, add, why = km_live(), timezone.localdate().isoformat(), [], setting('rpWhy')
+    for pid, r in list(tk.items()):
+        cur = km_sig(pid, live)
+        if cur == r.get('sig'):
+            continue
+        to = r.get('to') or ''
+        why[pid + '|'] = f'KM hết hạn {to[8:10]}/{to[5:7]} — gỡ tem cũ' if not cur and to and to < today else 'KM thay đổi'
+        add.append(pid + '|')
+        if cur:
+            r['sig'] = cur
+        else:
+            tk.pop(pid)
+    if add:
+        with transaction.atomic():
+            Setting.objects.update_or_create(key='reprint', defaults={'value': sorted(set(setting('reprint')) | set(add))})
+            Setting.objects.update_or_create(key='rpWhy', defaults={'value': why})
+            Setting.objects.update_or_create(key='temKm', defaults={'value': tk})
+
+
+def tem_km(printed):
+    """TKM-1: lệnh in tem kệ / bảng giá {pid: True (có in KM) | False} → nhớ dấu nội dung KM đã in; in lại thì bỏ lý do cũ."""
+    if not isinstance(printed, dict) or not printed:
+        return
+    live, tk, why = km_live(), setting('temKm'), setting('rpWhy')
+    for pid, on in list(printed.items())[:2000]:
+        pid = str(pid)[:40]
+        sig = km_sig(pid, live) if on else ''
+        if sig:
+            tos = [s['to'] for s in live.values() if pid in s.get('pids', []) and s.get('to')]
+            tk[pid] = {'sig': sig, 'to': min(tos) if tos else ''}
+        else:
+            tk.pop(pid, None)
+        why.pop(pid + '|', None)
+    Setting.objects.update_or_create(key='temKm', defaults={'value': tk})
+    Setting.objects.update_or_create(key='rpWhy', defaults={'value': why})
+
+
+def km_live(day=None):
+    """bộ KM đang chạy (bật + trong hạn) theo id"""
+    d = (day or (timezone.localdate(GIO.get()) if GIO.get() else timezone.localdate())).isoformat()  # OFF-1: bill gửi bù xét KM theo ngày bán
+    return {s['id']: s for s in setting('kmSets') if s.get('on') and (not s.get('from') or s['from'] <= d) and (not s.get('to') or d <= s['to'])}
+
+
 def _attr_defs(value, before):
     """Lát 0 · 0-2 / 0-5: thuộc tính đang có hàng dùng không xoá được (chỉ lưu trữ); trùng mã trong SKU MỚI thì chặn
     (trùng có sẵn từ dữ liệu cũ vẫn lưu được để người dùng sửa dần)."""
@@ -997,6 +1482,16 @@ def _attr_defs(value, before):
         num = isinstance(step, (int, float)) and not isinstance(step, bool) and step > 0
         if a.get('kind') not in (None, 'so') or len(str(a.get('unit') or '')) > 10 or not num:
             raise ApiError('invalid', f'{lb}: kiểu Chữ hoặc Số; đơn vị ≤ 10 ký tự; bước > 0', {'field': 'attrDefs', 'key': a['key']})
+        for f, n in (('names', 40), ('alias', 120)):  # TT-1: tên hiển thị ≤ 40 · tên khác (nhiều tên cách dấu phẩy) ≤ 120
+            m = a.get(f, {})
+            if not (isinstance(m, dict) and all(isinstance(x, str) and len(x) <= n for x in m.values())):
+                raise ApiError('invalid', f'{lb}: {"tên hiển thị" if f == "names" else "tên khác"} tối đa {n} ký tự', {'field': 'attrDefs', 'key': a['key']})
+    old_n = {a['key']: name_clash(a) for a in before}
+    for a in value:  # TT-1: tên trùng MỚI trong cùng thuộc tính thì chặn (trùng có sẵn vẫn lưu được để sửa dần)
+        for n, vs in name_clash(a).items():
+            if not set(vs) <= set(old_n.get(a['key'], {}).get(n, [])):
+                raise ApiError('invalid', f'{a.get("label")}: tên "{n}" trùng giữa giá trị {" và ".join(vs)}, đặt tên khác',
+                               {'field': 'attrDefs', 'key': a['key'], 'name': n})
     gone, inuse, names = {a['key'] for a in before} - {a['key'] for a in value}, {}, []
     for p in Product.objects.exclude(attrs=None):
         ks = [x for x in p.attrs or [] if isinstance(x, dict) and x.get('key')]
@@ -1071,6 +1566,19 @@ def put_setting(key, value, user, request=None):
         raise ApiError('forbidden', 'Chỉ Chủ đổi bảng mã vốn / hạn đổi trả / hạn nháp / thông tin cửa hàng / vốn mặc định / chip thương hiệu', status_code=403)
     if key == 'shop' and 'brandChips' in (value or {}) and not isinstance(value['brandChips'], bool):
         raise ApiError('invalid', 'Chip thương hiệu: bật hoặc tắt', {'field': 'brandChips'})
+    if key == 'shop' and (value or {}).get('lsMay') != before.get('lsMay'):  # LS-1 tem khách lấy sau: máy in tem / K80, chung mọi máy (Chủ / Người nhà)
+        if user.role not in ('chu', 'nha'):
+            raise ApiError('forbidden', 'Chỉ Chủ / Người nhà đổi máy in tem khách lấy sau', status_code=403)
+        if value.get('lsMay') not in ('tem', 'k80', None):
+            raise ApiError('invalid', 'Tem khách lấy sau: máy in tem hoặc K80', {'field': 'lsMay'})
+    if key == 'shop' and (value or {}).get('kgShow') != before.get('kgShow'):  # CN-1 hiện tổng cân nặng: chung mọi máy (Chủ / Người nhà)
+        if user.role not in ('chu', 'nha'):
+            raise ApiError('forbidden', 'Chỉ Chủ / Người nhà bật / tắt hiện cân nặng', status_code=403)
+        ks = value.get('kgShow')
+        if ks is not None and not (isinstance(ks, dict) and set(ks) <= {'on', 'pos', 'pg', 'ps', 'pn'} and all(isinstance(x, bool) for x in ks.values())):
+            raise ApiError('invalid', 'Hiện cân nặng: công tắc bật / tắt', {'field': 'kgShow'})
+    if key == 'brNo' and not (isinstance(value, list) and len(value) <= 500 and all(isinstance(x, str) and len(x) <= 2000 for x in value)):
+        raise ApiError('invalid', 'Danh sách không trùng không hợp lệ', {'field': 'brNo'})
     if key == 'zones' and user.role != 'chu' and value != before:
         raise ApiError('forbidden', 'Chỉ Chủ sửa bảng phí giao theo khu vực', status_code=403)  # B1 · V6
     good = lambda z: isinstance(z, dict) and str(z.get('n') or '').strip() and isinstance(z.get('fee'), (int, float)) and z['fee'] >= 0  # noqa: E731
@@ -1082,7 +1590,10 @@ def put_setting(key, value, user, request=None):
     if key == 'shop' and 'store' in (value or {}):
         st = value['store']
         lim = {'name': 60, 'addr': 120, 'phone': 60, 'foot': 160}  # IN-C3: nhiều SĐT ≤ 60
-        txt = isinstance(st, dict) and set(st) <= set(lim) | {'banks', 'logo', 'logoW', 'fz', 'font'}
+        txt = isinstance(st, dict) and set(st) <= set(lim) | {'banks', 'logo', 'logoW', 'fz', 'font', 'hi'}
+        hi = st.get('hi', {}) if isinstance(st, dict) else {}  # BKH-1: dòng chào khách lẻ theo loại phiếu ("Kính gửi Quý Khách"), '' = không in
+        if not (isinstance(hi, dict) and len(hi) <= 10 and all(isinstance(k, str) and len(k) <= 30 and isinstance(v, str) and len(v) <= 40 for k, v in hi.items())):
+            raise ApiError('invalid', 'Dòng chào khách lẻ: tối đa 40 ký tự', {'field': 'store.hi'})
         txt = txt and all(isinstance(st[k], str) and len(st[k]) <= lim[k] for k in st if k in lim)
         if not txt:
             raise ApiError('invalid', 'Thông tin cửa hàng: tên ≤ 60, địa chỉ ≤ 120, SĐT ≤ 60, dòng cuối ≤ 160 ký tự', {'field': 'store'})
@@ -1094,6 +1605,19 @@ def put_setting(key, value, user, request=None):
             raise ApiError('forbidden', 'Chỉ Chủ đổi % hoa hồng giới thiệu', status_code=403)
         if not isinstance(h, (int, float)) or isinstance(h, bool) or not 0 <= h <= 100:
             raise ApiError('invalid', '% hoa hồng giới thiệu: từ 0 tới 100', {'field': 'hh'})
+    if key == 'shop' and (value or {}).get('gopct', GO_PCT) != before.get('gopct', GO_PCT):  # LV: % vốn hàng gõ tay, chỉ Chủ, 0–100
+        h = value.get('gopct', GO_PCT)
+        if user.role != 'chu':
+            raise ApiError('forbidden', 'Chỉ Chủ đổi % vốn hàng gõ tay', status_code=403)
+        if not isinstance(h, (int, float)) or isinstance(h, bool) or not 0 <= h <= 100:
+            raise ApiError('invalid', '% vốn hàng gõ tay: từ 0 tới 100', {'field': 'gopct'})
+    if key == 'shop' and (value or {}).get('bg') != before.get('bg'):  # BGL-1 hạn báo giá mặc định: chỉ Chủ
+        g = value.get('bg')
+        if user.role != 'chu':
+            raise ApiError('forbidden', 'Chỉ Chủ đổi hạn báo giá mặc định', status_code=403)
+        lim = {'tel': (0, 3), 'le': (1, 30), 'quen': (1, 30), 'off': (0, 7)}
+        if not (isinstance(g, dict) and set(g) <= set(lim) and all(isinstance(g[k], int) and not isinstance(g[k], bool) and lim[k][0] <= g[k] <= lim[k][1] for k in g)):
+            raise ApiError('invalid', 'Hạn báo giá: ĐT 0–3 ngày, khách 1–30 ngày, nhãn hết hạn 0–7 ngày', {'field': 'bg'})
     if key == 'shop' and (value or {}).get('bot', 1000) not in BOT:
         raise ApiError('invalid', 'Tự bớt số lẻ: không bớt, dưới 500đ hoặc dưới 1.000đ', {'field': 'bot'})
     if key == 'shop' and (value or {}).get('cost', 'bq') not in ('bq', 'cd'):  # B9: mặc định cửa hàng (nhóm / hàng để trống thì theo)
@@ -1106,6 +1630,16 @@ def put_setting(key, value, user, request=None):
             raise ApiError('invalid', 'Bảng mã giá vốn: mỗi bảng 10 chữ cái in hoa không dấu, không trùng', {'field': 'cc'})
     if key == 'cmpSets':
         _cmp_sets(value)
+    if key == 'ud':  # UD-1
+        from sales.ud import check as ud_check
+        value = ud_check(value)
+    if key == 'kmSets':
+        value = _km_sets(value)
+        Setting.objects.update_or_create(key=key, defaults={'value': value})
+        if request:
+            audit(request, 'setting:' + key, key, before, value)
+        km_rp()  # TKM-1 K5: tem kệ đã in KM của bộ vừa đổi → Cần in lại tem kệ
+        return value
     if key == 'codes':  # H7 / H8: chỉ Chủ; số đã cấp (seq) chỉ máy chủ tăng, không nhận từ máy khách
         if user.role != 'chu':
             raise ApiError('forbidden', 'Chỉ Chủ đổi tiền tố Mã số / mã vạch', status_code=403)
@@ -1152,8 +1686,14 @@ def _svc_print(v):
         last, bo = 0, 0
     if not (1 <= last <= 365 and last < bo <= 365):
         raise ApiError('invalid', 'Nhắc lấy lần cuối / gợi ý khách bỏ: 1–365 ngày, khách bỏ sau nhắc lần cuối', {'field': 'last'})
+    try:  # SCX-1: hạn kiểm tra sau tiếp nhận (giờ)
+        kt = int(v.get('kt', d0['kt']))
+    except (TypeError, ValueError):
+        kt = 0
+    if not 1 <= kt <= 24:
+        raise ApiError('invalid', 'Hạn kiểm tra 1–24 giờ', {'field': 'kt'})
     return {'war': war, 'ck': num(dec(v.get('ck') or 0, 'ck')), 'how': v['how'], 'kh': bool(v.get('kh')), 'bh': num(dec(v.get('bh') or 0, 'bh')),
-            'rule': rule, 'ask': ask, 'last': last, 'bo': bo}
+            'rule': rule, 'ask': ask, 'last': last, 'bo': bo, 'kt': kt}
 
 
 def _next_no(kind):
@@ -1168,8 +1708,9 @@ def adjust(lines, why, user, kind='dc', batch='', request=None):
     if kind == 'dc' and not str(why or '').strip():
         raise ApiError('invalid', 'Cần lý do điều chỉnh tồn', {'field': 'why'})
     sm, moves = stock_map(), []
+    ps = Product.objects.in_bulk({ln.get('pid') for ln in lines if isinstance(ln.get('pid'), str)})  # IMP-P1: một truy vấn cho cả phiếu
     for i, ln in enumerate(lines):
-        p = Product.objects.filter(pk=ln.get('pid')).first()
+        p = ps.get(ln.get('pid')) if isinstance(ln.get('pid'), str) else None
         if not p:
             raise ApiError('invalid', 'Không có hàng', {'row': i, 'field': 'pid'})
         if p.svc:  # HH-5b dịch vụ không có tồn
@@ -1197,8 +1738,11 @@ def adjust(lines, why, user, kind='dc', batch='', request=None):
             continue
     for m in moves:
         m.doc = doc
-        m.save()
+    StockMove.objects.bulk_create(moves, batch_size=1000)  # IMP-P1: phiếu tồn đầu 18.000 dòng = vài truy vấn (chỉ thêm mới, như save())
     if request:
         ls = [{'pid': m.product_id, 'vid': m.variant.key if m.variant else '', 'qty': str(m.qty)} for m in moves]
         audit(request, 'stock_' + kind, doc.no, None, {'lines': ls})
     return doc.no
+
+
+memo.connect(Setting, Category)

@@ -17,7 +17,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
   const pg = await br.newPage({ viewport: { width: W, height: H } });
   const errs = []; pg.on('pageerror', (e) => errs.push(e.message));
   const kb = pg.keyboard, w = (t = 120) => pg.waitForTimeout(t);
-  const toast = async () => (await pg.locator('[role=status]').allTextContents()).join(' ');
+  const toast = async () => (await pg.locator('[role=status], [data-testid=toast-err]').allTextContents()).join(' ');
   const txt = async (s) => ((await pg.locator(s).first().textContent()) ?? '').replace(/\s+/g, ' ').trim();
   const val = (s) => pg.inputValue(s);
   const noH = () => pg.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1);

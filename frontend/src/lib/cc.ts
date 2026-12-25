@@ -24,7 +24,9 @@ export function ccErr(v: string) {
   return !/^[A-Z]*$/.test(v) ? 'Chỉ chữ cái không dấu' : v.length !== 10 ? `Cần đủ 10 chữ (đang ${v.length})` : dup.length ? 'Chữ bị trùng: ' + [...new Set(dup)].join(', ') : '';
 }
 /* Alt+V: Chủ / Người nhà xem số tạm (usePos đặt + tự về chữ sau 30 giây) */
-export const ccView = { num: false };
+/* VON-1 ("đồng ý" 2026-12-09): shop.cc.show = 'so' → mặc định hiện SỐ, Alt+V tạm che bằng chữ. flip = đang đảo tạm (Alt+V, 30 giây) */
+/* force: OFF-2 đang mở giá vốn lúc mất kết nối (bảng mã chữ không có trên máy) → luôn số */
+export const ccView = { flip: false, force: false, get num() { return this.force || (shop.cc.show === 'so') !== this.flip; }, set num(v: boolean) { this.flip = v !== (shop.cc.show === 'so'); } };
 /* 0 = chưa có (giá nhập / NCC chưa có): hiện "—" ở cả hai chế độ; trước đây ra chữ "O" (mã của 0) trông như số 0 nên tưởng Alt+V không đổi */
 export const cf = (n: number) => (!n ? '—' : ccView.num ? fmt(n) : ccCode(n));
 /* lãi % cũng lộ vốn khi biết giá bán (bước 5 Hàng hoá): mã hoá từng chữ số, không làm tròn */

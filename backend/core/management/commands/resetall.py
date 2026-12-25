@@ -1,4 +1,5 @@
-"""Xoá giao dịch + cả danh mục (hàng, nhóm, thuộc tính, khách, NCC); giữ tài khoản, thông tin cửa hàng, máy in, khoá Print Agent. Xem resetdata.py."""
+"""Xoá giao dịch + cả danh mục (hàng, nhóm, thuộc tính, khách, NCC) + tài khoản Nhân viên;
+giữ tài khoản Chủ / Người nhà, thông tin cửa hàng, máy in, khoá Print Agent. Xem resetdata.py."""
 from .resetdata import Command as Base
 
 

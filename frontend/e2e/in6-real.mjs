@@ -60,7 +60,8 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     n0 = jobs.length; await pg.click('#pk-ok'); await lastJob(n0);
     /* 3 · thanh toán, in kèm phiếu soạn A5: cách cắt lúc chốt (trước khi máy chủ trừ đoạn) */
     while (await pg.locator('[data-modal]').count()) { await kb.press('Escape'); await w(200); }
-    await kb.press('F9'); await pg.waitForSelector('#py-ok'); await w();
+    /* PSD-1 (6a): bill đã in phiếu soạn → đối chiếu soạn trước Thanh toán (Khớp hết) */
+    await pg.evaluate(() => dispatchEvent(new Event('psd-chk'))); await pg.waitForSelector('#ck-all'); await pg.click('#ck-all'); await pg.click('#ck-go'); await pg.waitForSelector('#py-ok'); await w();
     await M().getByTestId('pay-print').click(); await w(); /* tab In bill */
     const pk = M().locator('label', { hasText: 'Phiếu soạn hàng (nội bộ)' }).locator('input[type=checkbox]');
     if (!(await pk.isChecked())) await pk.check();

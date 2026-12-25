@@ -8,10 +8,10 @@ export function DraftPick({ title, list, onPick, onNew, onDel, onClose, id, test
   title: string; list: Drafts.Drf[]; onPick: (id: string) => void; onNew: () => void; onDel: (id: string) => void; onClose: () => void; id: string; testid: string;
 }) {
   return (
-    <Modal size="sm" title={title} onClose={onClose}
+    <Modal size="sm" sheet title={title} onClose={onClose} /* MH-13 W7: điện thoại khung nhỏ từ dưới lên */
       footer={<><button className="btn" onClick={onClose}>Đóng</button><button className="btn" onClick={onNew}>LẬP MỚI</button></>}>
       <div data-testid={testid} onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onNew(); } }}>
-        <p className="mt-0">Tiếp tục nháp? <span className="text-[11.5px] text-muted">Enter = tiếp tục nháp mới nhất · Esc = lập mới</span></p>
+        <p className="mt-0">Tiếp tục nháp? <span className="text-[11.5px] text-muted max-sm:hidden">Enter = tiếp tục nháp mới nhất · Esc = lập mới</span></p>
         {list.map((d, i) => (
           <div key={d.id} className="flex items-center gap-2 py-1.5 border-b border-line">
             <span className="flex-1 min-w-0"><b>{d.title}</b><span className="block text-[11.5px] text-muted">{Drafts.when(d)} · {d.by} · {d.quay} · <ExpTag d={d} /></span></span>

@@ -14,5 +14,10 @@ describe('shipTasks', () => {
     expect(t[1].due).toBeUndefined(); expect(t[3].due).toBeUndefined();
     expect(t[2].info).toBe('Đang giao · Lan · COD 50.000');
   });
+  it('GN-11 chờ nộp: đã thu bao nhiêu, ai đang giữ, ai bấm ở máy nào', () => {
+    const at = new Date(); at.setHours(14, 5, 0, 0);
+    const t = shipTasks([s('PG3', 'nop', '', { drvName: 'Lan', got: 50000, log: [{ st: 'dang', at: at.toISOString(), by: 'Chủ' }, { st: 'nop', at: at.toISOString(), by: 'Chủ', may: 'Quầy 2' }] })], true);
+    expect(t[0].info).toBe('Đã thu 50.000đ · Lan đang giữ · Chủ bấm ở Quầy 2 14:05');
+  });
   it('Nhân viên ngoài: không thấy phiếu chờ nộp tiền', () => expect(shipTasks(ss, false).map((x) => x.code)).toEqual(['PG5', 'PG1', 'PG2']));
 });

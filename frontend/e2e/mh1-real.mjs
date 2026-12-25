@@ -63,10 +63,11 @@ try {
   const t = await ph.evaluate(() => [...document.querySelectorAll('[data-testid=kk-oth]')].map((x) => ({ t: x.textContent, ti: x.title, row: x.closest('[data-id]')?.dataset.id })));
   ok(t.length === 1 && t[0].t.startsWith('↔ ') && t[0].t.includes(B) && /keo/.test(t[0].row ?? '') && t[0].ti.includes(`Đang ở đợt ${B} (đang đếm) · người đếm: Chủ`), /* chạy chung: bộ khác có thể để lại đợt trùng keo */ `KK-1 (Lan, màn đếm 390): nhãn gọn trên dòng Keo · ${t[0]?.ti}`);
   await ph.locator('[data-testid=kk-oth]').first().click(); await ph.waitForTimeout(300);
-  ok(/người đếm: Chủ/.test((await ph.locator('[role=status]').allTextContents()).join(' ')), 'KK-1: chạm nhãn → báo đợt nào, ai đếm');
+  ok(/người đếm: Chủ/.test((await ph.locator('[role=status], [data-testid=toast-err]').allTextContents()).join(' ')), 'KK-1: chạm nhãn → báo đợt nào, ai đếm');
   await call('POST', `stock/audits/${A}/count`, { pid: 'keo', q: 5 }); await call('POST', `stock/audits/${A}/done`); /* đếm 1 món + Xong đếm (giao diện đã kiểm ở kho-real) */
   /* Chủ duyệt */
   await pg.evaluate(() => { location.hash = '#/kho'; }); await w(1200);
+  await pg.click('[data-tab=kk]'); await w(600); /* KHO-2 (12-02): Kho mở mặc định Tổng quan */
   await pg.locator(`[data-testid=kk-list] [data-no="${A}"] button`, { hasText: 'Mở' }).click(); await w(1200);
   const s = await pg.getByTestId('kk-other').innerText();
   ok(/^↔ 1 món đang ở đợt khác chưa duyệt \(.*\) · vẫn duyệt được\.$/.test(s) && s.includes(B) && (await pg.locator('[data-testid=kk-diff] [data-testid=kk-oth], table [data-testid=kk-oth]').count()) === 1, 'KK-1 (Chủ, màn duyệt): một câu tóm tắt + nhãn trên dòng · ' + s);

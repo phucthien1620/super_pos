@@ -1,6 +1,7 @@
 /* Bước 2–5 của Nhập Excel (tải file → ghép cột khi file khác mẫu (NX-2) → kiểm tra, chưa ghi gì → xác nhận), dùng chung cho trang Hệ thống › Nhập / xuất (#/nhap-xuat)
    và hộp Nhập ngay tại từng màn (Excel từng danh mục, T-4: một bộ code, không hai bản). Gợi ý sắp xếp (I2), nhóm mới (IMP-14), nghi trùng,
    thuộc tính mới từ trang tính Thuộc tính (T-2) giữ nguyên như trang cũ. step / setStep do nơi dùng giữ (trang có thanh 4 bước). */
+import { K } from '../ui/Modal';
 import { useQueryClient } from '@tanstack/react-query';
 import { Upload } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -15,7 +16,7 @@ const ST7s = ST7.map((t) => t.split(' (')[0].toLowerCase());
 
 export type Kind = 'dm' | 'ton' | 'kh' | 'ncc' | 'tt' | 'nhom';
 export type K = 'new' | 'upd' | 'same' | 'skip' | 'err' | 'dup';
-interface Row { r: number; k: K; code: string; merged?: number; sg?: number[]; name?: string; cat?: string; attrs?: string; u1?: string; base?: string; cost?: string; stock?: string; barcode?: string;
+interface Row { r: number; k: K; code: string; role?: 'cha' | 'con'; merged?: number; sg?: number[]; name?: string; cat?: string; attrs?: string; u1?: string; base?: string; cost?: string; stock?: string; barcode?: string;
   vals?: string; unit?: string; qty?: string; phone?: string; grp?: string; addr?: string; debt?: string; pts?: string; mst?: string; ck?: string; err?: { col: string; m: string }; diff?: Record<string, [unknown, unknown]>; dkeys?: string[]; dup?: { pid: string; code: string; name: string } }
 type NewAttr = { key: string; label: string; vals: string[]; new: boolean };
 interface Check { id: number; rows: Row[]; counts: Record<K | 'all', number>; ferr: string[]; need?: Need; split?: boolean; map?: { sheet: string; hr: number }; sug?: Sug[]; newcats?: { path: string; n: number }[]; uncat?: number; debt?: number; newattrs?: NewAttr[] }
@@ -30,7 +31,7 @@ const SHOW: Record<Kind, [string, string, string[]][]> = {
   dm: [['code', 'Mã SP', ['code']], ['name', 'Tên hàng', ['name']], ['cat', 'Nhóm', ['cat']], ['attrs', 'Loại', ['a1', 'v1']], ['u1', 'ĐV', ['u1', 'u2', 'f2', 'p2', 'u3', 'f3', 'p3', 'su', 'bu']],
     ['base', 'Giá lẻ', ['base', 'floor']], ['cost', 'Vốn', ['cost', 'cm']], ['stock', 'Tồn đầu', ['stock']], ['barcode', 'Mã vạch', ['barcode']]],
   ton: [['code', 'Mã SP', ['code']], ['vals', 'Loại', ['vals']], ['unit', 'ĐV', ['unit']], ['qty', 'Số lượng', ['qty']], ['cost', 'Vốn đầu kỳ', ['cost']]],
-  kh: [['name', 'Tên', ['name']], ['phone', 'SĐT', ['phone']], ['grp', 'Nhóm giá', ['grp', 'type']], ['addr', 'Địa chỉ', ['addr']], ['debt', 'Nợ đầu kỳ', ['debt', 'limit']], ['pts', 'Điểm', ['pts', 'note']]],
+  kh: [['name', 'Tên', ['name', 'nick', 'kind', 'mst', 'org', 'orgaddr']], ['phone', 'SĐT', ['phone']], ['grp', 'Nhóm giá', ['grp', 'type']], ['addr', 'Địa chỉ', ['addr']], ['debt', 'Nợ đầu kỳ', ['debt', 'limit']], ['pts', 'Điểm', ['pts', 'note']]],
   ncc: [['name', 'Tên', ['name']], ['phone', 'SĐT', ['phone']], ['mst', 'MST', ['mst', 'contact']], ['addr', 'Địa chỉ', ['addr']], ['debt', 'Nợ phải trả', ['debt']], ['ck', 'CK %', ['ck']]],
   tt: [['name', 'Thuộc tính', ['attr', 'pre', 'arch']], ['attrs', 'Giá trị', ['val', 'alias']], ['code', 'Mã giá trị', ['code']]],
   nhom: [['name', 'Đường dẫn nhóm', ['path']], ['code', 'Mã nhóm', ['id', 'cm', 'war', 'wn', 'pre']]],
@@ -41,12 +42,21 @@ const show = (v: unknown) => (v == null || v === '' ? '—' : typeof v === 'numb
 export const rowAt = (r: number, split?: boolean) => (r >= 200000 ? `Bổ sung ${r - 200000}` : r >= 100000 ? `Loại ${r - 100000}` : split ? `Cơ bản ${r}` : String(r));
 export const msgOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
+/* IMP-P1 C3: thời gian đã chạy (file nghìn dòng mất vài phút) — người dùng biết máy vẫn đang làm, không bấm lại */
+function Took() {
+  const [t0] = useState(Date.now()), [, tick] = useState(0);
+  useEffect(() => { const i = window.setInterval(() => tick((x) => x + 1), 1000); return () => clearInterval(i); }, []);
+  const s = Math.floor((Date.now() - t0) / 1000);
+  return s < 3 ? null : <span className="text-[12px] text-muted" data-testid="took"><span className="whitespace-nowrap">· {Math.floor(s / 60)}:{String(s % 60).padStart(2, '0')}</span> · file lớn có thể mất vài phút, đừng bấm lại</span>;
+}
+
 export function ImportFlow({ kinds, step, setStep, onLot, inModal, onMap }: { kinds: Kind[]; step: number; setStep: (n: number) => void; onLot?: (l: Lot) => void; inModal?: boolean;
   onMap?: (s: 'need' | 'skip' | null) => void /* NX-2: thanh bước biết có bước Ghép cột không */ }) {
   const pos = usePos(), qc = useQueryClient();
   const [kind, setKind] = useState<Kind>(kinds[0]), [mode, setMode] = useState<'add' | 'upsert'>('upsert');
   const [chk, setChk] = useState<Check | null>(null), [fname, setFname] = useState(''), [busy, setBusy] = useState(''), [err, setErr] = useState(''), [flt, setFlt] = useState<K | 'all' | 'sug'>('all');
   const [more, setMore] = useState(50), [picks, setPicks0] = useState<Record<string, 'new' | 'upd' | 'skip'>>({}), [all, setAll] = useState(true), [done, setDone] = useState<Lot | null>(null);
+  const [cerr, setCerr] = useState(''); /* lỗi khi ghi: hiện cố định ở bước Xác nhận (trước: thông báo nhỏ tự tắt, người dùng không kịp đọc) */
   const [over, setOver] = useState(false), [ckind, setCkind] = useState<Kind>(kinds[0]);
   const [need, setNeed] = useState<Need | null>(null), [mv, setMv] = useState<MapV | null>(null);  // NX-2 Ghép cột
   const ppl = PEOPLE(ckind), who = ckind === 'kh' ? 'khách' : 'NCC';
@@ -55,17 +65,25 @@ export function ImportFlow({ kinds, step, setStep, onLot, inModal, onMap }: { ki
   const setDec = (d: Dec) => { setDec0(d); setDirty(true); };
   const file = useRef<HTMLInputElement>(null);
   const kOf = (x: Row): K => (x.k === 'dup' && picks[x.r] ? (picks[x.r] === 'skip' ? 'skip' : picks[x.r] === 'new' ? 'new' : 'upd') : x.k);
-  /* nghi trùng: chọn theo dòng đầu của Mã SP, các dòng cùng mã theo */
-  const first = (x: Row) => chk?.rows.find((y) => y.code === x.code && y.dup)?.r ?? x.r;
+  /* nghi trùng: hàng nhiều dòng (máy chủ gắn role + grp) chọn ở dòng nhỏ nhất của hàng (đúng khoá máy chủ đọc), các dòng cùng hàng theo; dòng lẻ chọn riêng.
+     Sửa 2026-11-16: trước gom theo Mã SP → file để trống Mã SP (máy cấp mã) dồn mọi dòng nghi trùng vào một ô chọn, máy chủ chặn "còn dòng nghi trùng" */
+  const first = (x: Row) => (x.role ? Math.min(...(chk?.rows ?? []).filter((y) => y.role && y.grp === x.grp).map((y) => y.r)) : x.r);
   const rows = (chk?.rows ?? []).map((x) => ({ ...x, k: x.dup && picks[first(x)] ? kOf({ ...x, r: first(x) }) : x.k }));
   const c = rows.reduce((a, x) => ({ ...a, [x.k]: a[x.k] + 1 }), { all: rows.length, new: 0, upd: 0, same: 0, skip: 0, err: 0, dup: 0 } as Record<K | 'all', number>);
   const setPicks = (f: (p: Record<string, 'new' | 'upd' | 'skip'>) => Record<string, 'new' | 'upd' | 'skip'>) => { setPicks0(f); setDirty(true); };
   const opts = () => ({ picks, sug: dec, ren, drop, into });
   /* kiểm tra lại trên máy chủ theo quyết định (không ghi gì): số dòng, lỗi, nhóm mới đúng như lúc ghi */
+  /* IMP-P1 C3: đang có lệnh kiểm tra chạy → không gửi chồng (trước: mỗi lần chọn nhóm mới gửi thêm một lần, file 18.000 dòng xếp hàng 10 lần
+     chiếm hết máy chủ). Lựa chọn trong lúc chờ gom lại, xong lần đang chạy thì kiểm một lần theo lựa chọn mới nhất. */
+  const fly = useRef(false), next = useRef<ReturnType<typeof opts> | null>(null);
   const recheck = async (o = opts()) => {
     if (!chk) return;
-    setBusy('Đang kiểm tra lại theo lựa chọn…');
-    try { const r = await api.post<Check>(`imports/${chk.id}/check`, o); setChk(r); setDirty(false); } catch (e) { pos.toast(msgOf(e)); } finally { setBusy(''); }
+    if (fly.current) { next.current = o; return; }
+    fly.current = true; setBusy('Đang kiểm tra lại theo lựa chọn…');
+    try {
+      for (let x: typeof o | null = o; x; x = next.current) { next.current = null; setChk(await api.post<Check>(`imports/${chk.id}/check`, x)); }
+      setDirty(false);
+    } catch (e) { pos.toast(msgOf(e)); } finally { fly.current = false; next.current = null; setBusy(''); }
   };
   /* HH-9C5: mọi nhóm có sẵn (id, đường dẫn) để "Đưa vào nhóm có sẵn"; nhóm mới trùng tên nhóm có sẵn ở chỗ khác → máy chọn sẵn đưa vào (một lần mỗi nhóm) */
   const tree: CatRef[] = (() => { const out: CatRef[] = []; const walk = (ns: typeof catTree, pre: string[]) => ns.forEach((n) => { const p = [...pre, n.name]; out.push({ id: n.id, path: p.join(' > '), name: n.name, lv: pre.length }); if (n.children?.length) walk(n.children, p); }); walk(catTree, []); return out; })();
@@ -90,6 +108,8 @@ export function ImportFlow({ kinds, step, setStep, onLot, inModal, onMap }: { ki
   const dl = (p: string, n: string) => api.download(p, n).then((f) => pos.toast('Đã tải ' + f)).catch((e) => pos.toast(msgOf(e)));
 
   const send = async (f: File) => {
+    if (fly.current) return;
+    fly.current = true;
     setErr(''); setChk(null); setNeed(null); setDone(null); setPicks0({}); setDec0({}); setRen({}); setDrop([]); setInto({}); seen.current.clear(); setDirty(false); setSge(null); setFname(f.name); setCkind(kind); setBusy('Đang kiểm tra ' + f.name + '…');
     const fd = new FormData();
     fd.append('file', f); fd.append('kind', kind); fd.append('mode', mode);
@@ -98,7 +118,7 @@ export function ImportFlow({ kinds, step, setStep, onLot, inModal, onMap }: { ki
       if (r.ferr.length) { setErr(r.ferr.join('\n')); return; }
       if (r.need) { setChk(r); setNeed(r.need); setMv(mapInit(r.need)); onMap?.('need'); setStep(3); return; }  // NX-2: file khác mẫu → Ghép cột
       onMap?.('skip'); shown(r);
-    } catch (e) { setErr(msgOf(e)); } finally { setBusy(''); if (file.current) file.current.value = ''; }
+    } catch (e) { setErr(msgOf(e)); } finally { fly.current = false; setBusy(''); if (file.current) file.current.value = ''; }
   };
   /* NX-2: kết quả kiểm tra → bước Kiểm tra (lọc sẵn mục cần xem) */
   const shown = (r: Check) => {
@@ -106,22 +126,22 @@ export function ImportFlow({ kinds, step, setStep, onLot, inModal, onMap }: { ki
     if (r.sug?.length) setTimeout(() => document.getElementById('sg-0')?.focus(), 30);
   };
   const sendMap = async () => {
-    if (!chk || !mv) return;
-    setBusy('Đang đọc file theo cách ghép…');
+    if (!chk || !mv || fly.current) return;
+    fly.current = true; setBusy('Đang đọc file theo cách ghép…');
     try {
       const r = await api.post<Check>(`imports/${chk.id}/map`, { sheet: mv.sheet, hr: mv.hr, cols: mv.cols, mem: mv.mem });
       if (r.ferr.length) { pos.toast(r.ferr.join(' · ')); return; }
       setPicks0({}); setDec0({}); setRen({}); setDrop([]); setInto({}); seen.current.clear(); setDirty(false); shown(r);
-    } catch (e) { pos.toast(msgOf(e)); } finally { setBusy(''); }
+    } catch (e) { pos.toast(msgOf(e)); } finally { fly.current = false; setBusy(''); }
   };
   const blocked = c.dup ? `${c.dup} dòng nghi trùng chưa chọn cách xử lý (ở bước 3)` : all && c.err ? `Còn ${c.err} dòng lỗi: sửa file rồi tải lại, hoặc chọn "Chỉ nhập dòng đúng"` : !(c.new + c.upd) ? 'Không có dòng nào để ghi' : '';
   const commit = async () => {
-    if (!chk || blocked || busy) return;
-    setBusy(c.all >= 500 ? 'Đang sao lưu rồi ghi…' : 'Đang ghi…');
+    if (!chk || blocked || busy || fly.current) return;
+    fly.current = true; setCerr(''); setBusy(c.all >= 500 ? 'Đang sao lưu rồi ghi…' : 'Đang ghi…');
     try {
       const lot = await api.post<Lot>(`imports/${chk.id}/commit`, { all, ...opts() });
       setDone(lot); onLot?.(lot); qc.invalidateQueries({ queryKey: ['catalog'] });
-    } catch (e) { pos.toast(msgOf(e)); } finally { setBusy(''); }
+    } catch (e) { setCerr(msgOf(e)); } finally { fly.current = false; setBusy(''); }
   };
   useEffect(() => {
     const k = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && step === 5 && !done && (inModal || !document.querySelector('[data-modal]'))) { e.preventDefault(); commit(); } };
@@ -146,7 +166,7 @@ export function ImportFlow({ kinds, step, setStep, onLot, inModal, onMap }: { ki
         : [['add', 'Chỉ thêm mới', `${keyOf[kind] ?? 'Mã'} đã có thì bỏ qua`], ['upsert', `Thêm + cập nhật theo ${keyOf[kind] ?? 'mã'}`, 'Đã có thì cập nhật các ô có ghi; ô trống giữ nguyên' + (kind === 'tt' || kind === 'nhom' ? '; không xoá gì' : '')]] as const).map(([v, t, d]) => (
         <label key={v} className={`flex-1 min-w-[200px] flex gap-2 items-start border-2 rounded-lg px-3 py-1.5 cursor-pointer ${mode === v ? 'border-primary bg-surface-2' : 'border-line'}`}>
           <input type="radio" name="mode" value={v} className="mt-1" checked={mode === v} onChange={() => setMode(v)} /><span><b>{t}</b><br /><span className="text-[12px] text-muted">{d}</span></span></label>))}</div>}
-      {busy ? <div className="border-2 border-line rounded-lg p-6 text-center" data-testid="busy" aria-live="polite"><b>{busy}</b><br /><span className="text-[12px] text-muted">Chưa ghi gì vào dữ liệu.</span></div>
+      {busy ? <div className="border-2 border-line rounded-lg p-6 text-center" data-testid="busy" aria-live="polite"><b>{busy}</b> <Took /><br /><span className="text-[12px] text-muted">Chưa ghi gì vào dữ liệu.</span></div>
         : <label htmlFor="file" id="drop" className={`block border-[3px] border-dashed rounded-xl p-6 text-center cursor-pointer ${over ? 'border-primary bg-surface-2' : 'border-line'}`}
           onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={(e) => { e.preventDefault(); setOver(false); const f = e.dataTransfer.files[0]; if (f) send(f); }}>
           <Upload className="mx-auto mb-1" /><b>Kéo thả file .xlsx / .csv vào đây</b><br />hoặc <span className="btn sm" data-k="f" id="xl-pick" onClick={() => file.current?.click()}>Chọn file…</span><br />
@@ -164,7 +184,7 @@ export function ImportFlow({ kinds, step, setStep, onLot, inModal, onMap }: { ki
       {nas.length > 0 && <div className="border-2 border-text rounded-lg px-3 py-2 text-[12.5px]" data-testid="newattr"><b>Thuộc tính mới ({nas.length})</b> từ trang tính <b>Thuộc tính</b>, tạo trước khi ghi hàng:
         {nas.map((a) => <div key={a.key}>{a.new ? <b>{a.label}</b> : a.label}{a.new ? ' (mới)' : ''}: {a.vals.slice(0, 12).join(' · ')}{a.vals.length > 12 ? ` · … ${a.vals.length - 12} giá trị nữa` : ''}</div>)}
         <span className="text-muted">Thuộc tính đã có: chỉ thêm giá trị mới, không xoá, không đổi mã.</span></div>}
-      {busy && <div className="border-2 border-line rounded-lg p-2 text-center" data-testid="busy" aria-live="polite"><b>{busy}</b> <span className="text-[12px] text-muted">Chưa ghi gì.</span></div>}
+      {busy && <div className="border-2 border-line rounded-lg p-2 text-center" data-testid="busy" aria-live="polite"><b>{busy}</b> <Took /> <span className="text-[12px] text-muted">Chưa ghi gì.</span></div>}
       {(chk.newcats?.length || drop.length || Object.keys(into).length) ? <NewCats cats={chk.newcats ?? []} ren={ren} drop={drop} into={into} tree={tree}
         onRen={(p, v) => { const n = { ...ren, [p]: v }; setRen(n); recheck({ ...opts(), ren: n }); }} onSet={setNc} /> : null}
       <div className="flex gap-1 flex-wrap items-center" role="group" aria-label="Lọc">
@@ -214,8 +234,9 @@ export function ImportFlow({ kinds, step, setStep, onLot, inModal, onMap }: { ki
           {ckind === 'tt' || ckind === 'nhom' ? ' Lô Thuộc tính / Nhóm hàng chưa hoàn tác được: sửa lại ở màn Hàng hoá (nhật ký có giá trị cũ → mới).' : ' Muốn trả lại như trước: Hoàn tác lô ở Lịch sử (khi chưa có giao dịch dùng tới).'}</p>
         {!inModal && <div className="flex gap-1.5 flex-wrap">{ckind === 'ncc' ? <a className="btn pri" href="#/mua-hang" id="b-open">Mở Mua hàng</a> : !ppl && <a className="btn pri" href="#/hang-hoa" id="b-open">Mở Hàng hoá</a>}<button className="btn" onClick={() => { setChk(null); setDone(null); setStep(2); }}>Nhập file khác</button></div>}
       </div>
-    ) : busy ? <div className="border-2 border-line rounded-lg p-6 text-center" data-testid="busy" aria-live="polite"><b>{busy}</b><br /><span className="text-[12px] text-muted">Đừng tắt máy. Lỗi giữa chừng thì không ghi gì (tất cả hoặc không).</span></div> : (
+    ) : busy ? <div className="border-2 border-line rounded-lg p-6 text-center" data-testid="busy" aria-live="polite"><b>{busy}</b> <Took /><br /><span className="text-[12px] text-muted">Đừng tắt máy. Lỗi giữa chừng thì không ghi gì (tất cả hoặc không).</span></div> : (
       <div className="border border-line rounded-lg p-3 flex flex-col gap-2" data-testid="confirm">
+        {cerr && <div className="border-2 border-danger rounded-lg p-2" role="alert" data-testid="cerr"><b>Chưa ghi được:</b> {cerr}<br /><span className="text-[12px] text-muted">Chưa ghi gì vào dữ liệu. Sửa theo lý do trên rồi bấm Nhập lại.</span></div>}
         <p className="m-0"><b>{fname}</b> · sẽ ghi: <b>{fmt(c.new)} {NEWS[ckind]}</b>{c.upd > 0 && <> · <b>{fmt(c.upd)} cập nhật</b></>}{c.skip + c.same > 0 && ` · bỏ qua ${fmt(c.skip + c.same)}`}{c.err > 0 && ` · ${c.err} dòng lỗi`}</p>
         <div className="flex gap-2 flex-wrap" role="radiogroup" aria-label="Cách ghi">
           <label className={`flex-1 min-w-[200px] flex gap-2 items-start border-2 rounded-lg px-3 py-1.5 cursor-pointer ${all ? 'border-primary bg-surface-2' : 'border-line'}`}><input type="radio" id="o-all" name="all" className="mt-1" checked={all} onChange={() => setAll(true)} /><span><b>Tất cả hoặc không</b> (khuyên dùng)<br /><span className="text-[12px] text-muted">Còn một dòng lỗi thì không ghi dòng nào</span></span></label>
@@ -229,7 +250,7 @@ export function ImportFlow({ kinds, step, setStep, onLot, inModal, onMap }: { ki
         {c.all >= 500 && <p className="text-[12px] text-muted m-0">Lô từ 500 dòng: máy tự sao lưu dữ liệu trước khi ghi.</p>}
         {blocked && <div className="border-2 border-text rounded-lg px-3 py-2" id="blk" role="alert">{blocked}</div>}
         <div className="flex gap-2"><button className="btn" onClick={() => setStep(4)}>← Xem lại</button><span className="flex-1" />
-          <button className="btn pri xl" id="b-go" disabled={!!blocked} onClick={commit}>Nhập {fmt(c.new + c.upd)} dòng · Ctrl+Enter</button></div>
+          <button className="btn pri xl" id="b-go" disabled={!!blocked} onClick={commit}>Nhập {fmt(c.new + c.upd)} dòng<K>Ctrl+Enter</K></button></div>
       </div>))}
   </>;
 }

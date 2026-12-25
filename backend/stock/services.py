@@ -19,6 +19,7 @@ from core.models import User, audit, next_no
 from purchase.models import Pn, Supplier
 
 from .models import Audit, Turn
+from .overview import KE, QK, quick_keys
 
 BIG = 200000  # cùng ngưỡng Chờ duyệt tồn (lib/pur.ts BIG)
 Z = Decimal(0)
@@ -29,13 +30,13 @@ K = lambda pid, vid: f'{pid}|{vid or ""}'  # noqa: E731
 
 def _prods(ids=None):
     qs = Product.objects.prefetch_related('vars')
-    ps = qs.filter(pk__in=ids) if ids is not None else qs.exclude(st='luu')
+    ps = qs.filter(pk__in=ids) if ids is not None else qs.exclude(st__in=('luu', 'ncc'))  # HHD-1: hàng chưa bán không kiểm kho
     # HH-5a: combo bán kèm không có tồn riêng → không kiểm kho · HH-5b: dịch vụ không tồn
     return {p.id: p for p in ps if not p.svc and (ids is not None or not (p.cb and not p.cb.get('pack')))}
 
 
 def _vkeys(p):
-    return [v.key for v in p.vars.all() if not v.gone] if p.attrs is not None else ['']
+    return [v.key for v in p.vars.all() if not v.gone and (v.ov or {}).get('st') != 'ncc'] if p.attrs is not None else ['']  # HHG-1: loại Chưa bán không kiểm kho
 
 
 def _var(p, vid):
@@ -55,6 +56,16 @@ def _cost(p, vid):
 def _cur(p, vid):
     qs = StockMove.objects.filter(product=p, **({'variant__key': vid} if vid else {'variant__isnull': True}))
     return qs.aggregate(q=Sum('qty'))['q'] or Z
+
+
+def pour_size(p, vid):
+    """VAR-10: lít mỗi lon của loại (hàng đong lẻ); 0 = loại này không đong lẻ. Giống lib/small.ts pourSize / pourVids."""
+    pr = p.pour or {}
+    ix = next((i for i, a in enumerate(p.attrs or []) if a.get('key') == pr.get('key')), -1)
+    if not vid or ix < 0:
+        return Z
+    k = vid.split('-')[ix] if ix < len(vid.split('-')) else ''
+    return Decimal(str(pr.get('size', {}).get(k) or 0)) if k in (pr.get('on') or []) else Z
 
 
 def _item(p, vid, row=None):
@@ -93,15 +104,17 @@ def _sc(d):
     ls = lambda k: [str(x)[:80] for x in sc.get(k) or [] if isinstance(x, str)][:500]  # noqa: E731
     m = sc.get('m', 6)
     return {'cats': ls('cats'), 'shelves': ls('shelves'), 'ncc': ls('ncc'), 'm': m if m in MS else 6,
-            'picks': [[str(x[0]), str(x[1] or '')] for x in sc.get('picks') or [] if isinstance(x, list) and len(x) == 2][:2000]}
+            'picks': [[str(x[0]), str(x[1] or '')] for x in sc.get('picks') or [] if isinstance(x, list) and len(x) == 2][:20000],  # KHO-2: tạo đợt từ danh sách Tổng quan
+            **({'q': q, 'ke': sc.get('ke') if sc.get('ke') in KE else 30} if (q := [x for x in sc.get('q') or [] if x in QK]) else {})}  # KHO-2 Chọn nhanh
 
 
 def scope_keys(sc, ps):
     """món trong phạm vi (cộng các cách); hàng chọn tay không ghi loại = mọi loại"""
     cats, shelves, picks = _desc(sc['cats']), set(sc['shelves']), {K(*x) for x in sc['picks']}
     nk = {K(*k) for ks in (ncc_keys(sc['m'], sc['ncc']).values() if sc['ncc'] else []) for k in ks}
+    qk = {K(*k) for k in quick_keys(sc['q'], sc.get('ke', 30))} if sc.get('q') else set()
     return [[p.id, v] for p in ps.values() for v in _vkeys(p)
-            if p.cat_id in cats or _shelf(p, v) in shelves or K(p.id, v) in picks or K(p.id, '') in picks or K(p.id, v) in nk]
+            if p.cat_id in cats or _shelf(p, v) in shelves or K(p.id, v) in picks or K(p.id, '') in picks or K(p.id, v) in nk or K(p.id, v) in qk]
 
 
 def _sort(keys, ps):
@@ -117,6 +130,8 @@ def sc_txt(sc):
         a.append('Kệ: ' + ', '.join(sc['shelves']))
     if sc.get('ncc'):
         a.append('NCC: ' + ', '.join(names.get(s, s) for s in sc['ncc']) + (f' (nhập trong {sc["m"]} tháng)' if sc.get('m') else ' (mọi lần nhập)'))
+    if sc.get('q'):
+        a.append('Nhanh: ' + ', '.join(QK[x] + (f' > {sc.get("ke", 30)} ngày' if x == 'ke' else '') for x in sc['q']))
     if sc.get('picks'):
         a.append(f'Chọn tay {len(sc["picks"])} món')
     return ' + '.join(a) or '—'
@@ -143,7 +158,15 @@ def _lines(a, mgr):
         us.update({t.by_id: t.by.name for t in tt})
         cnt = sum((t.q for t in tt), Z) if tt else None
         x = {'pid': pid, 'vid': vid or None, 'name': p.name, 'shelf': _shelf(p, vid), 'ext': [pid, vid] in a.ext,
-             't': [{'by': t.by.name, 'uid': t.by_id, 'shelf': t.shelf, 'q': num(t.q)} for t in tt], 'cnt': num(cnt) if tt else None}
+             't': [{'by': t.by.name, 'uid': t.by_id, 'shelf': t.shelf, 'q': num(t.q), **({'ol': num(t.ol)} if t.ol is not None else {})} for t in tt],
+             'cnt': num(cnt) if tt else None}
+        if (sz := pour_size(p, vid)):  # VAR-10: lon đang khui — lượt đếm mới nhất có ghi lít
+            x['size'] = num(sz)
+            ol = [t.ol for t in tt if t.ol is not None]
+            if ol:
+                x['ol'] = num(ol[-1])
+            if mgr:
+                x['olSys'] = num(Decimal(str((p.pour.get('open') or {}).get(vid, 0))))
         if K(pid, vid) in a.done:  # KK-3: món đã duyệt — khoá, không tính lệch nữa (tồn máy đã gồm phiếu điều chỉnh)
             x['dn'] = a.done[K(pid, vid)] or 'không lệch'
             if mgr:
@@ -255,6 +278,18 @@ def count(no, d, user):
         a.save(update_fields=['ext'])
     shelf = str(d.get('shelf') or '').strip()[:60] or _shelf(p, vid)
     t = Turn.objects.filter(audit=a, product=p, vid=vid, by=user, shelf=shelf).first()
+    if 'ol' in d:  # VAR-10: lít còn trong lon đang khui (đi cùng lượt đếm lon nguyên)
+        sz = pour_size(p, vid)
+        if not sz:
+            raise ApiError('invalid', f'{p.name}: loại này không đong lẻ', {'field': 'ol'})
+        ol = None if d['ol'] in (None, '') else dec(d['ol'], 'ol')
+        if ol is not None and not (Z <= ol < sz):
+            raise ApiError('invalid', f'Lon đang khui: gõ từ 0 tới dưới {num(sz)} lít', {'field': 'ol'})
+        if not t:
+            raise ApiError('invalid', 'Đếm số lon nguyên trước rồi gõ lít lon đang khui', {'field': 'ol'})
+        t.ol = ol
+        t.save(update_fields=['ol'])
+        return detail(a, user)
     if d.get('q') in (None, '') and not d.get('add'):
         if t:
             t.delete()
@@ -306,6 +341,12 @@ def act(no, d, user, request):
         by = use_appr(d.get('appr'), user, f'Duyệt kiểm kho {a.no}' + (f' ({len(lines)} món)' if part else ''), chu=big, force=True)
         ls = [{'pid': x['pid'], 'vid': x['vid'], 'v': x['neu']} for x in lines if 'neu' in x]
         adj = adjust(ls, f'Kiểm kho · {a.no}', user, request=request) if ls else ''
+        for x in lines:  # VAR-10: lít lon đang khui ngoài sổ kho → ghi thẳng vào hàng, có vết
+            if 'ol' in x and x['ol'] != x.get('olSys'):
+                p = Product.objects.select_for_update().get(pk=x['pid'])
+                p.pour.setdefault('open', {})[x['vid']] = float(x['ol'])
+                p.save(update_fields=['pour'])
+                audit(request, 'kk_ol', a.no, x.get('olSys'), {'pid': x['pid'], 'vid': x['vid'], 'ol': x['ol']})
         a.done = {**a.done, **{K(x['pid'], x['vid']): adj if 'neu' in x and x['neu'] != x['cur'] else '' for x in lines}}
         a.adj = a.adj or adj
         if not part or all(K(*k) in a.done for k in a.keys + a.ext):

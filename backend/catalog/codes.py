@@ -80,6 +80,10 @@ def code_sugs(name, brand='', used=()):
     while len(out) < 3 and n < 20:
         add(mk(f'-{n}'))
         n += 1
+    # danh mục lớn (20.000 mã): các gợi ý trên đã dùng hết → số tiếp theo (trước đây trả rỗng → Gộp hàng / Nhập Excel báo "Thiếu mã SP")
+    while not out and n < 100000:
+        add(mk(f'-{n}') if len(mk(f'-{n}')) <= 8 else f'SP{n}')
+        n += 1
     return out[:3]
 
 
@@ -106,3 +110,42 @@ def freeze(defs, attr_lists):
             if d and d.get('codes'):
                 a['codes'] = d['codes']
     return n
+
+
+# ---- TT-1 (DUYỆT WIREFRAME tt-1.html, "đồng ý"): tên hiển thị · tên khác (nhiều tên) của giá trị thuộc tính dùng chung ----
+def vlab(a, v, d=None):
+    """Tên hiển thị: tên đặt riêng (d = thuộc tính dùng chung) hoặc tiền tố + giá trị + hậu tố. Bản Python của lab() (frontend/src/lib/attr.ts)."""
+    d = d or a
+    if n := (d.get('names') or {}).get(v):
+        return n
+    suf = d.get('suf') or a.get('suf') or ''
+    return (a.get('pre') or d.get('pre') or '') + str(v) + (((' ' if d.get('sp', a.get('sp')) else '') + suf) if suf else '')
+
+
+def als(d, v):
+    """Tên khác của giá trị: nhiều tên cách dấu phẩy / chấm phẩy."""
+    return [x.strip() for x in re.split('[,;]', (d.get('alias') or {}).get(v) or '') if x.strip()]
+
+
+def low(s):
+    return re.sub(r'\s+', '', str(s or '')).lower()
+
+
+def val_names(d, v):
+    """Mọi tên gõ ra giá trị v: giá trị · tên hiển thị · tên khác."""
+    return [str(v), vlab(d, v), *als(d, v)]
+
+
+def val_find(d, x):
+    """Ô Excel ghi giá trị / tên hiển thị / tên khác → giá trị (None = không khớp)."""
+    t = low(x)
+    return next((v for v in d.get('values') or [] if t in {low(n) for n in val_names(d, v)}), None) if t else None
+
+
+def name_clash(d):
+    """{tên (đã low): [giá trị]} trùng trong cùng thuộc tính: tên hiển thị / tên khác của giá trị này trùng tên / giá trị khác."""
+    m = {}
+    for v in d.get('values') or []:
+        for n in set(map(low, val_names(d, v))):
+            m.setdefault(n, []).append(v)
+    return {n: vs for n, vs in m.items() if len(vs) > 1}

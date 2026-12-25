@@ -28,7 +28,7 @@ await call('PUT', 'catalog/settings/shop', { ...shop, store: { name: 'Ngũ kim M
 
 const br = await chromium.launch(), pg = await br.newPage({ viewport: { width: 1440, height: 900 } }), errs = [];
 pg.on('pageerror', (e) => errs.push(e.message));
-const w = (t = 150) => pg.waitForTimeout(t), toast = () => pg.locator('[role=status]').last().innerText();
+const w = (t = 150) => pg.waitForTimeout(t), toast = () => pg.locator('[role=status], [data-testid=toast-err]').last().innerText();
 await pg.goto(BASE + '#/'); await pg.waitForSelector('[data-testid=login]');
 await pg.locator('[role=option]', { hasText: 'Lan' }).click(); await pg.keyboard.type('204816', { delay: 20 }); await pg.waitForSelector('[data-testid=login]', { state: 'detached' });
 await pg.waitForSelector('[data-pid]'); await w(500); while (await pg.locator('[data-modal]').count()) { await pg.keyboard.press('Escape'); await w(); }
@@ -56,14 +56,14 @@ await pg.getByRole('button', { name: /BILL MỚI/ }).click(); await w();
 
 /* 3 · máy in lỗi (L4): Agent tắt, lệnh do "Agent" báo lỗi (hết giấy) → máy quầy báo kèm In lại; bật Agent → In lại ra giấy */
 stop(); await w(1500);
-await pg.keyboard.press('Alt+o'); await w(400); await pg.getByTestId('h-reprint').click(); await w(300);
+await pg.keyboard.press('Alt+o'); await w(400); await pg.getByTestId('h-reprint').click(); await pg.getByTestId('rp-go').click(); /* BHI-1 hộp In lại… */ await w(300);
 const ag = async (path, body) => (await fetch(BASE + 'api/v1/' + path, { method: 'POST', headers: { Authorization: 'Agent ' + KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
 const x = await ag('print/agent/next', {});
 await ag(`print/agent/${x.id}`, { ok: false, err: 'Hết giấy' });
-await pg.waitForFunction(() => /In lỗi/.test(document.querySelector('[role=status]')?.textContent ?? ''), null, { timeout: 15000 }).catch(() => {});
+await pg.waitForFunction(() => /In lỗi/.test(document.querySelector('[role=status], [data-testid=toast-err]')?.textContent ?? ''), null, { timeout: 15000 }).catch(() => {});
 ok(/In lỗi: .*Hết giấy/.test(await toast()), 'máy in báo hết giấy → máy quầy báo lỗi (hoá đơn vẫn đã lưu)');
 start();
-await pg.locator('[role=status]').last().getByRole('button', { name: 'In lại' }).click();
+await pg.locator('[role=status], [data-testid=toast-err]').last().getByRole('button', { name: 'In lại' }).click();
 const j3 = await until(async () => (await jobs()).find((j) => j.ref === j1.ref && j.n >= 4 && j.st === 'xong'));
 ok(!!j3 && j3.n === 4, `bấm In lại trên thông báo → lệnh mới (lần ${j3?.n}) đã in`);
 while (await pg.locator('[data-modal]').count()) { await pg.keyboard.press('Escape'); await w(); }
@@ -73,6 +73,7 @@ const ctx2 = await br.newContext({ viewport: { width: 1440, height: 900 } }), pc
 pc.on('pageerror', (e) => errs.push('Chủ: ' + e.message));
 await pc.goto(BASE + '#/hang-hoa?tem=keo*3&kind=sp'); await pc.waitForSelector('[data-testid=login]');
 await pc.locator('[role=option]', { hasText: 'Chủ' }).click(); await pc.keyboard.type('204816', { delay: 20 }); await pc.waitForSelector('[data-testid=tem-rows]');
+{ const d = pc.getByTestId('tm-sec-giay'); if (await d.getAttribute('open') === null) await d.locator('summary').click(); } /* TEM: khổ tem nằm trong mục gập Khổ & giấy */
 await pc.getByRole('radio', { name: /35×22/ }).click(); await w();
 ok((await pc.locator('#tem-go').innerText()).includes('IN 3 TEM'), 'hộp In tem: 3 tem Keo (SL từ đường dẫn)');
 await pc.click('#tem-go'); await w(300);
@@ -102,7 +103,7 @@ const jR = await until(async () => (await jobs()).find((j) => j.id > x.id && j.t
 ok(failed?.st === 'loi' && !!jR, `bảng 20 lệnh: In lại lệnh lỗi "${failed?.err}" → lệnh mới cùng nội dung (lần ${failed?.n}), đã in`);
 await pc.click('nav [data-t=shop]'); await pc.fill('#s-phone', '0909 999 888'); await pc.keyboard.press('Control+Enter');
 const saved = await until(async () => (await call('GET', 'catalog')).shop.store?.phone === '0909 999 888', 10000);
-ok(saved && /Đã lưu thông tin cửa hàng/.test(await pc.locator('[role=status]').last().innerText()), 'Thông tin cửa hàng: Ctrl+Enter lưu máy chủ (SĐT mới)');
+ok(saved && /Đã lưu thông tin cửa hàng/.test(await pc.locator('[role=status], [data-testid=toast-err]').last().innerText()), 'Thông tin cửa hàng: Ctrl+Enter lưu máy chủ (SĐT mới)');
 
 /* 6 · In tem TK1–TK4 với máy chủ thật: tem kệ mở cho loại Ø21 (vừa đổi giá → Cần in lại tem kệ) → chỉ chọn sẵn Ø21, có tên cửa hàng → in 2 tem, bỏ khỏi Cần in lại */
 const ong = (await call('GET', 'catalog')).products.find((p) => p.id === 'ong');
@@ -124,11 +125,11 @@ ok(await until(async () => !(await call('GET', 'catalog')).reprint.includes('ong
 /* 7 · Dịch vụ (lỗi 2026-11-04: phiếu sửa / BH gửi lệnh nhưng Agent không ra giấy — thiếu [data-page]) → phiếu tiếp nhận K80 + tem 50×30 ra trang thật */
 const scv = await call('POST', 'svc/sc', { name: 'Chị Mai in thử', phone: '0912 555 999', hen: new Date(Date.now() + 864e5).toLocaleDateString('sv'), items: [{ name: 'Máy khoan in thử', kind: 'sc', loi: 'Không chạy', tt: 'Trầy nhẹ', pk: 'Sạc' }] });
 await pc.goto(BASE + '#/'); await pc.goto(BASE + '#/dich-vu'); await pc.waitForTimeout(1500);
-if (!(await pc.getByTestId('sc-in-tn').isVisible())) { await pc.click(`[data-sc="${scv.no}"]`); await pc.waitForTimeout(600); }
-await pc.getByTestId('sc-in-tn').click();
+if (!(await pc.getByTestId('sc-in').isVisible())) { await pc.click(`[data-sc="${scv.no}"]`); await pc.waitForTimeout(600); }
+await pc.getByTestId('sc-in').click(); await pc.getByTestId('sc-in-tn').click();
 const jTmc = await until(async () => (await jobs()).find((j) => j.ref === scv.no && j.dev === 'k80' && j.st !== 'cho' && j.st !== 'in'), 60000);
 ok(jTmc?.st === 'xong' && existsSync(join(OUT, `${jTmc.id}-k80-1.png`)) && size(join(OUT, `${jTmc.id}-k80-1.png`))[0] === 576, `Dịch vụ: phiếu tiếp nhận ${scv.no} ra 1 trang K80 (${jTmc?.st} ${jTmc?.err ?? ''})`);
-await pc.getByTestId('sc-tem').click(); await pc.waitForTimeout(500);
+await pc.getByTestId('sc-in').click(); await pc.getByTestId('sc-tem').click(); await pc.waitForTimeout(500);
 await pc.locator('#tem-ok').click();
 const jTm = await until(async () => (await jobs()).find((j) => j.ref === scv.no + '-tem' && j.st !== 'cho' && j.st !== 'in'), 60000);
 const nTm = jTm ? readdirSync(OUT).filter((f) => f.startsWith(`${jTm.id}-`) && f.endsWith('.png')).length : 0;

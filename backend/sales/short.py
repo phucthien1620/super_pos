@@ -15,13 +15,13 @@ from core.models import audit
 
 from .models import Invoice, Short
 from .services import Z, _ret_check, give, r0
-from .ship import make_bu
+from .ship import ln_name, make_bu
 
 HOW = {'bu': 'giao bù', 'tra': 'hoàn tiền', 'khong': 'không thiếu'}
 
 
 def _name(ln):
-    return ln.product.name + (' ' + ln.variant.key if ln.variant else '')
+    return ln_name(ln)
 
 
 def _front(x, ls):

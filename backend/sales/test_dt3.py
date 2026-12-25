@@ -68,7 +68,7 @@ def test_hd_nguon_mot_hd(shop):  # noqa: F811
     # nhãn nguồn khác
     mk = lambda info, no='HD9': NS(no=no, info=info)  # noqa: E731
     assert _src(mk({'src': {'no': 'BG000045', 'kind': 'quote'}}), {}) == 'Từ báo giá BG000045'
-    assert _src(mk({'src': {'no': 'DH000012', 'kind': 'order', 'batch': 2}}), {}) == 'Đơn đặt DH000012 · đợt 2'
+    assert _src(mk({'src': {'no': 'DH000012', 'kind': 'order', 'batch': 2}}), {}) == 'Đơn đặt DH000012 · lần 2'
     assert _src(mk({}), {'HD9': 'SC000031'}) == 'Từ phiếu sửa SC000031'
     assert _src(mk({'delivery': {'on': True}}), {}) == 'Giao tận nơi'
 

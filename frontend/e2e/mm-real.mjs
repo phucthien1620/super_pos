@@ -18,8 +18,8 @@ const open = async (name, quay) => {
   await pg.locator('[role=option]', { hasText: name }).click(); await kb.type('204816', { delay: 20 }); await pg.waitForSelector('[data-testid=login]', { state: 'detached' });
   await pg.waitForSelector('[data-pid]'); await w(500); while (await pg.locator('[data-modal]').count()) { await kb.press('Escape'); await w(); }
   /* đặt tên máy ở Các quầy */
-  await pg.click('[data-testid=b-mm]'); await w(); await pg.fill('[data-testid=mm-quay]', quay); await pg.press('[data-testid=mm-quay]', 'Enter'); await w(); await kb.press('Escape'); await w();
-  return { pg, kb, w, toast: async () => (await pg.locator('[role=status]').allTextContents()).join(' ') };
+  await pg.evaluate(() => document.activeElement?.blur()); await kb.press('Alt+w'); await w(); await pg.fill('[data-testid=mm-quay]', quay); await pg.press('[data-testid=mm-quay]', 'Enter'); await w(); await kb.press('Escape'); await w();
+  return { pg, kb, w, toast: async () => (await pg.locator('[role=status], [data-testid=toast-err]').allTextContents()).join(' ') };
 };
 const until = async (f, ms = 12000) => { const t = Date.now(); for (;;) { const v = await f(); if (v || Date.now() - t > ms) return v; await new Promise((r) => setTimeout(r, 400)); } };
 const lines = (pg) => pg.evaluate(() => [...document.querySelectorAll('[data-testid=line] [data-testid=ln-name]')].map((x) => x.textContent));
@@ -58,7 +58,7 @@ try {
   await until(async () => /Chủ/.test(await L.pg.getByTestId('rq-to').innerText()));
   await L.pg.fill('#rq-msg', 'khách quen'); await L.pg.click('#rq-go'); await L.w(800);
   ok(await L.pg.getByTestId('ln-req').isVisible() && /chờ Chủ duyệt/.test(await L.pg.getByTestId('ln-req').innerText()), 'Lan gửi xin duyệt: hộp đóng, dòng "⏳ chờ Chủ duyệt"');
-  ok(/Chưa thanh toán được: 1 dòng chờ duyệt từ xa/.test(await L.pg.locator('body').innerText()), 'dòng chờ duyệt chặn thanh toán ("1 dòng chờ duyệt từ xa")');
+  ok(/1 dòng chờ duyệt từ xa/.test(await L.pg.locator('[data-testid=nhac] [data-lv=bad]').first().innerText()) && /Chưa thanh toán được/.test(await L.pg.locator('body').innerText()), 'dòng chờ duyệt chặn thanh toán (dải Nhắc POS-21: "1 dòng chờ duyệt từ xa")');
   const card = await until(async () => (await C.pg.getByTestId('rqc').count()) && /Giá dưới sàn/.test(await C.pg.getByTestId('rqc').innerText()));
   ok(card, 'Chủ: thẻ 🔔 Xin duyệt từ xa · Giá dưới sàn');
   await C.pg.getByTestId('rqc-open').click(); await C.w();

@@ -2,7 +2,7 @@
    C1 Hàng hoá điện thoại: tìm + Lọc (số) + ⋯, nhãn lọc bỏ được, dòng gọn bấm mở hồ sơ, Chọn + thanh dưới, xem dạng bảng (máy nhớ) · máy tính giữ bảng
    C2 Mua hàng / Báo giá điện thoại cùng khung · C3 hộp thoại: ô cùng hàng thẳng nhau, không tràn · C4 chữ quan trọng kèm chữ (không chỉ màu) */
 import { chromium } from 'playwright';
-import { asUser, BASE } from './seed.mjs';
+import { asUser, BASE, selAct } from './seed.mjs';
 
 let fail = 0;
 const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fail++; };
@@ -73,19 +73,19 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
       await pg.click('#b-pick'); await w(200);
       ok(await pg.locator('#sel-price').isDisabled(), `${W}: Chọn: thanh dưới, nút mờ khi chưa chọn`);
       await pg.locator('#sp-l > button').nth(0).click(); await pg.locator('#sp-l > button').nth(1).click(); await w(200);
-      ok(/2 hàng đã chọn/.test(await txt('[data-testid=sel-n]')), `${W}: chọn 2 hàng`);
+      ok(/^2 hàng/.test(await txt('[data-testid=sel-n]')), `${W}: chọn 2 hàng`);
       ok(await pg.evaluate(() => { const s = document.querySelector('#selbar').getBoundingClientRect(); return s.bottom <= innerHeight + 1 && s.top > innerHeight / 2; }), `${W}: thanh chọn nằm dưới cùng`);
-      await pg.click('#sel-more'); await w(200);
-      ok(await pg.evaluate(() => { const b = document.querySelector('[data-testid=pop-selm]').getBoundingClientRect(); return b.top >= 0 && b.bottom <= innerHeight; }), `${W}: Sửa khác ▾ mở lên trên, không ra ngoài màn hình`);
+      await pg.getByTestId('sel-act').click(); await w(200);
+      ok(await pg.evaluate(() => { const b = document.querySelector('[data-drop]').getBoundingClientRect(); return b.top >= 0 && b.bottom <= innerHeight + 1 && b.left >= 0 && b.right <= innerWidth + 1; }), `${W}: Thao tác ▾ là tấm dưới đáy, không ra ngoài màn hình (HHO-2)`);
       await pg.click('#sel-min'); await w(400); await mis('hộp Tồn tối thiểu'); await esc();
       await pg.click('#sel-x'); await w(300);
       ok(await pg.locator('#selbar').isHidden() && await pg.evaluate(() => document.activeElement?.id === 'b-pick'), `${W}: Bỏ chọn: ẩn thanh, con trỏ về Chọn`);
-      const nm = await pg.locator('#sp-l > button span').first().innerText();
+      const nm = await pg.locator('#sp-l > button').first().innerText(); /* chữ cả dòng (ô ảnh hiện chữ viết tắt trước tên) */
       await pg.locator('#sp-l > button').first().click(); await w(1000);
-      ok((await pg.locator('main, [role=main], body').first().innerText()).includes(nm.split('\n')[0]) && !(await pg.locator('#sp-l').count()), `${W}: bấm dòng mở hồ sơ hàng`);
+      ok(await pg.locator('#e-save').isVisible() && nm.includes((await pg.inputValue('#e-name').catch(() => '')).trim() || '\u0000'), `${W}: bấm dòng mở hồ sơ hàng`);
       await kb.press('Escape'); await w(800);
       await pg.click('#b-tools'); await w(300);
-      ok(/Combo mới/.test(await txt('[data-modal]')) && /Xem dạng bảng/.test(await txt('[data-modal]')), `${W}: ⋯ có công cụ + xem dạng bảng`);
+      ok(/Xem dạng bảng/.test(await txt('[data-modal]')), `${W}: ⋯ có công cụ + xem dạng bảng (Combo mới ở ▾ cạnh Hàng mới, HHX-1)`);
       await pg.click('[data-testid=t-al]'); await w(300);
       ok(await pg.evaluate(() => JSON.parse(localStorage.getItem('spos.hh.al'))), `${W}: bật tên phụ, máy nhớ`);
       await pg.click('#b-tools'); await w(300); await pg.click('[data-testid=v-bang]'); await w(500);
@@ -124,15 +124,14 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     const it = (i, s) => pg.locator(`[data-it="${sc.no}-${i}"] ${s}`);
     await it(1, '[data-go=bg]').click(); await w(500); await mis('Báo giá sửa', `[data-it="${sc.no}-1"]`);
     await it(2, '[data-go=gui]').click(); await w(500); await mis('Gửi thợ ngoài', '[data-testid=g-form]');
-    await go('#/mau-in'); await pg.click('[data-t=svc]'); await w(600); await mis('Mẫu in › Dịch vụ', 'main');
+    await go('#/cai-dat?m=svc'); await w(600); await mis('Mẫu in › Dịch vụ', 'main');
     await go('#/hang-hoa');
     await (ph ? pg.locator('#sp-l > button').first() : pg.locator('#sp-t tbody tr[data-id] button[aria-label^="Mở hồ sơ"]').first()).click(); await w(1200);
     await mis('Hồ sơ hàng', 'body'); await kb.press('Escape'); await w(800); await esc();
     if (!ph) {
       await pg.locator('#sp-t tbody input[type=checkbox]').nth(0).check(); await pg.locator('#sp-t tbody input[type=checkbox]').nth(1).check(); await w(200);
-      for (const [b, n, m] of [['#sel-price', 'Đổi giá lẻ'], ['#sel-gp', 'Giá nhóm'], ['#sel-war', 'Đặt bảo hành', 1], ['#sel-min', 'Tồn tối thiểu', 1]]) {
-        if (m) { await pg.click('#sel-more'); await w(150); }
-        await pg.click(b); await w(500); await mis(n); await esc();
+      for (const [b, n] of [['#sel-price', 'Đổi giá lẻ'], ['#sel-gp', 'Giá nhóm'], ['#sel-war', 'Đặt bảo hành'], ['#sel-min', 'Tồn tối thiểu']]) {
+        await selAct(pg, b.slice(1)); await w(500); await mis(n); await esc();
       }
     }
   } catch (e) { ok(false, `${W}: lỗi ${e.message.split('\n').slice(0, 4).join(' | ')}`); }

@@ -15,6 +15,7 @@ const kb = pg.keyboard, w = (t = 150) => pg.waitForTimeout(t);
 const dl = async (sel) => { const [d] = await Promise.all([pg.waitForEvent('download'), pg.click(sel)]); return d.suggestedFilename(); };
 /* Excel từng danh mục (T-1): nút xuất ở thẻ mở hộp Xuất (xem trước, quyền C) → XUẤT FILE */
 const dlx = async (sel) => { await pg.click(sel); await pg.waitForSelector('[data-testid=xl-cnt]'); const [d] = await Promise.all([pg.waitForEvent('download'), pg.click('#xl-go')]); return d; };
+const xx = async (sel) => { await pg.evaluate(() => { location.hash = '#/xuat-excel'; }); await pg.waitForSelector(sel); const d = await dlx(sel); await pg.evaluate(() => { location.hash = '#/nhap-xuat'; }); await pg.waitForSelector('#st-1'); return d; }; /* HT-2 C8: Xuất Excel là trang riêng */
 const csv = (rows) => Buffer.from('﻿' + rows.map((r) => r.map((x) => `"${String(x).replace(/"/g, '""')}"`).join(',')).join('\n'));
 const login = async () => { if (await pg.locator('[data-testid=login]').count()) { await pg.locator('[role=option]', { hasText: 'Chủ' }).click(); await kb.type('204816', { delay: 20 }); await w(800); } };
 const { call } = await asUser('Chủ');
@@ -28,9 +29,16 @@ const commit = async () => { await pg.click('#go4'); await w(300); await pg.clic
 
 await pg.goto(BASE + '#/nhap-xuat'); await pg.waitForSelector('[data-testid=login]'); await login();
 await pg.waitForSelector('#t-kh');
-ok(/mau-khach-no-dau-ky-v1\.xlsx/.test(await dl('#t-kh')) && /nha-cung-cap-\d{4}-\d{2}-\d{2}\.xlsx/.test((await dlx('#x-ncc')).suggestedFilename()), 'thẻ Khách / NCC: tải mẫu, xuất NCC hiện tại');
+await call('POST', 'purchase/suppliers', { name: 'NCC xuất thử ' + Date.now() % 100000, phone: '' }); /* DB mới không có NCC: 0 dòng thì XUẤT FILE khoá (đúng) */
+ok(/mau-khach-no-dau-ky-v1\.xlsx/.test(await dl('#t-kh')) && /nha-cung-cap-\d{4}-\d{2}-\d{2}\.xlsx/.test((await xx('#x-ncc')).suggestedFilename()), 'thẻ Khách / NCC: tải mẫu, xuất NCC hiện tại');
 
-/* 1 · khách + nợ đầu kỳ */
+/* 1 · khách + nợ đầu kỳ · real.sh làm mới DB mỗi bài → tự tạo khách "Anh Tùng 7a" đã có giao dịch (trước đây nhờ sale7a-real) */
+if (!(await call('GET', 'sales/customers')).some((c) => c.id === 'c7a')) {
+  await call('POST', 'sales/customers', { id: 'c7a', name: 'Anh Tùng 7a', type: 'than', member: true, group: 'Thợ', phone: '0903 777 412', limit: 100000 });
+  await call('POST', 'catalog/products', { id: 'p7b', code: 'P7B', name: 'Hàng thử 7b', alias: '', spec: '', brand: '', barcode: '', cat: 'dn-van', base: 10000, floor: 0, units: [{ n: 'cái', f: 1 }], saleUnit: 'cái', buyUnit: 'cái', warranty: 'Không', gp: {} });
+  await call('POST', 'inventory/adjust', { why: 'e2e 7b', lines: [{ pid: 'p7b', v: 5 }] });
+  await call('POST', 'sales/invoices', { uid: 'imp7b-' + Date.now(), cid: 'c7a', group: 'Thợ', need: 10000, pay: { cash: 10000 }, discount: { type: 'vnd', val: 0 }, lines: [{ pid: 'p7b', vid: null, unit: 'cái', qty: 1, total: 10000 }] });
+}
 await send('kh', 'khach-no-dau-ky.csv', [
   ['Tên khách', 'SĐT', 'Nhóm giá', 'Loại khách', 'Địa chỉ', 'Hạn mức nợ', 'Nợ đầu kỳ', 'Điểm đầu kỳ', 'Ghi chú'],
   ['Thợ Lâm 7b', '0910 700 001', 'Thợ', '', '3 Lê Lợi', '5.000.000', '1.200.000', '40', ''],

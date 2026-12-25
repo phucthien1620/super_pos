@@ -82,7 +82,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
       ok(ns && ns.photos.length === 1 && ns.photos[0].st === 'nhan', `${W}: lưu tiếp nhận → máy chủ có 1 ảnh "lúc nhận" (${ns?.no})`);
     }
     /* C4 · Dữ liệu & sao lưu */
-    await pg.evaluate(() => { location.hash = '#/du-lieu'; }); await w(1500);
+    await pg.evaluate(() => { location.hash = '#/cai-dat?m=anh'; }); await w(1500); /* HT-2: Cài đặt › Ảnh sửa chữa */
     ok(/Đang dùng .* ảnh\) · ổ còn trống/.test(await txt('[data-testid=ph-disk]')), `${W}: Dữ liệu & sao lưu: dung lượng ảnh + ổ còn trống`);
     await pg.selectOption('#ph-tt', '180'); await pg.click('#ph-save'); await w(1000);
     ok((await call('GET', 'svc/photo-cfg')).cfg.tt === 180, `${W}: đổi ảnh tình trạng 180 ngày → máy chủ lưu`);

@@ -14,9 +14,10 @@ mkdir -p "$OUT"
 rsync -a --delete --delete-excluded \
   --exclude=node_modules --exclude=dist --exclude=dist-real --exclude=__pycache__ --exclude=.pytest_cache --exclude=.ruff_cache \
   --exclude='*.pyc' --exclude='*.sqlite3' --exclude=media --exclude=.env --exclude='.env.*.local' --exclude='*.crt' --exclude='*.pem' --exclude='*.key' \
-  --exclude=deploy/github --exclude=test-results --exclude=playwright-report --exclude='*.log' --exclude=.vscode --exclude=.claude \
+  --exclude=deploy/github --exclude=out-win --exclude=test-results --exclude=playwright-report --exclude='*.log' --exclude=.vscode --exclude=.claude \
   backend frontend agent deploy "$OUT/"
 cp docker-compose.yml .env.example dev.sh deploy/github/README.md deploy/github/HUONG-DAN.md deploy/github/LICENSE "$OUT/"
+mkdir -p "$OUT/.github/workflows" && cp deploy/github/windows.yml "$OUT/.github/workflows/windows.yml"  # WIN-1: kiểm bản Windows trên GitHub Actions
 cat > "$OUT/.gitignore" <<'EOF'
 .env
 backups/
@@ -31,6 +32,7 @@ backend/media/
 frontend/node_modules/
 frontend/dist/
 frontend/dist-real/
+out-win/
 EOF
 
 # ---- quét: bất kỳ dòng nào khớp → DỪNG ----

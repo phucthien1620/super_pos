@@ -3,6 +3,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { products } from '../data/mock';
 import { cbAsk, inCombos, kidRefund, leOf, mkFix, rbFix, usedOf } from './combo';
 import { canMake, costOf, stockOf } from './pricing';
+import { noCost } from './items';
 import type { Line, Product } from './types';
 
 const keo = products.find((p) => p.id === 'keo')!, co = products.find((p) => p.id === 'co')!;
@@ -16,6 +17,13 @@ let k = 0;
 const ln = (pid: string, qty: number, x: Partial<Line> = {}) => ({ key: ++k, pid, vid: null, unit: pid === 'keo' ? 'lon' : pid === 'co' ? 'cái' : 'bộ', qty, ...x });
 
 describe('HH-5a combo', () => {
+  it('combo không vốn riêng lấy vốn thành phần → không báo "chưa có vốn" (góp ý 2026-12-08)', () => {
+    const z = { ...b1, costR: 0, costFix: null }, zp = { ...b2, costR: 0, costFix: null };
+    expect(noCost(z)).toBe(false); expect(noCost(zp)).toBe(false);
+    const k0 = { ...keo, costR: 0, costFix: null }, i = products.indexOf(keo);
+    products[i] = k0;
+    try { expect(noCost(z)).toBe(true); } finally { products[i] = keo; }
+  });
   it('bộ bán kèm: tồn = số bộ ghép được, thành phần ít nhất; vốn = tổng vốn thành phần', () => {
     expect(stockOf(b1, null)).toBe(Math.min(keo.stock, Math.floor(co.stock / 10)));
     expect(canMake(b1).lim).toBe(keo.stock < co.stock / 10 ? keo.name : co.name);

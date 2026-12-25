@@ -12,7 +12,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
   const pg = await br.newPage({ viewport: { width: W, height: H } }), errs = [];
   pg.on('pageerror', (e) => errs.push(e.message));
   const kb = pg.keyboard, w = (t = 200) => pg.waitForTimeout(t), act = () => pg.evaluate(() => document.activeElement?.id ?? '');
-  const toast = async () => (await pg.locator('[role=status]').allTextContents()).join(' ');
+  const toast = async () => (await pg.locator('[role=status], [data-testid=toast-err]').allTextContents()).join(' ');
   const hash = async (h) => { await pg.evaluate(() => { location.hash = '#/'; }); await w(); await pg.evaluate((h) => { location.hash = h; }, h); await w(400); };
   const attr = async (t) => { await pg.click('#a-new'); await w(80); await kb.type(t); await w(); await kb.press('Enter'); await w(); };
   await pg.goto(URL + '?fresh'); await pg.waitForSelector('[data-pid]');

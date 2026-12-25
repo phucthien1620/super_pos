@@ -12,7 +12,7 @@ import type { Product, Who } from '../lib/types';
 import { blank } from '../items/ItemEditor';
 import { svOf } from '../items/SvcBox';
 import { SYS } from '../items/SvcTab';
-import { Modal } from '../ui/Modal';
+import { K, Modal } from '../ui/Modal';
 import { NumInput } from '../ui/NumInput';
 import { usePos } from './usePos';
 import { kindOf, usePpl } from './WhoModal';
@@ -70,9 +70,9 @@ export function SvcPick({ q0 = '', me, onClose }: { q0?: string; me: string; onC
   const e = (f: string) => (err?.[0] === f ? <span className="text-[11.5px] text-danger" role="alert">{err[1]}</span> : null);
   const g = sug();
   return (
-    <Modal size="md" title={sel ? ('ad' in sel ? 'Thêm công · ngoài danh mục' : 'Thêm công · ' + sel.p.name) : 'Thêm công'} onClose={onClose}
+    <Modal ce size="md" title={sel ? ('ad' in sel ? 'Thêm công · ngoài danh mục' : 'Thêm công · ' + sel.p.name) : 'Thêm công'} onClose={onClose}
       footer={sel ? <><button className="btn" onClick={() => { setSel(null); setTimeout(() => document.getElementById('tc-q')?.focus(), 20); }}>← Chọn công khác</button>
-        <button className="btn pri flex-1" id="tc-ok" disabled={busy} onClick={() => void ok()}>Thêm vào giỏ · Enter</button></> : <button className="btn" onClick={onClose}>Đóng · Esc</button>}>
+        <button className="btn pri flex-1" id="tc-ok" disabled={busy} onClick={() => void ok()}>Thêm vào giỏ<K>Enter</K></button></> : <button className="btn" onClick={onClose}>Đóng<K>Esc</K></button>}>
       {!sel ? <div className="flex flex-col gap-1.5 text-[13px]" data-testid="tc">
         <label className="lbl" htmlFor="tc-q">Tìm công (gõ tên · ↑ ↓ Enter)</label>
         <input id="tc-q" className="fld" autoFocus autoComplete="off" role="combobox" aria-expanded="true" aria-controls="tc-ops" aria-activedescendant={'tco' + h} value={q}

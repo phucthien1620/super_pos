@@ -31,7 +31,7 @@ def test_pin_hash_argon2id_peppered():
 @pytest.mark.django_db
 def test_login_refresh_me_logout():
     u, c = mk(), APIClient()
-    assert c.get('/api/v1/auth/users').json() == [{'id': u.id, 'name': 'Chủ', 'role': 'chu', 'must_change': False, 'soan': False, 'pv': False, 'perms': []}]
+    assert c.get('/api/v1/auth/users').json() == [{'id': u.id, 'name': 'Chủ', 'role': 'chu', 'must_change': False, 'soan': False, 'kt': False, 'pv': False, 'perms': []}]
     assert c.get('/api/v1/auth/me').status_code == 401  # mặc định từ chối
     r = c.post('/api/v1/auth/pin', {'user': u.id, 'pin': '204816'}, format='json')
     assert r.status_code == 200

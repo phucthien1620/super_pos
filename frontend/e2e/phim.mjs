@@ -72,7 +72,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     if (W >= 640) { await pg.click('#keys-btn'); } else { await pg.locator('[aria-label="Mở menu chức năng"]').first().click(); await w(300); await pg.click('#dr-keys'); }
     await w(500);
     const hs = await ev(() => [...document.querySelectorAll('[data-testid=keys] h3')].map((h) => h.textContent));
-    ok(hs.join('|') === 'Trên màn đang mở|Phím riêng của màn này|Dùng chung mọi nghiệp vụ', (W >= 640 ? 'nút "Phím tắt ?"' : '☰ › Phím tắt') + ' → bảng 3 nhóm ' + hs.join('|'));
+    ok(hs[0] === 'Phím F' && hs.includes('Trên màn đang mở') && hs.at(-1) === 'Dùng chung mọi nghiệp vụ', (W >= 640 ? 'nút "Phím tắt ?"' : '☰ › Phím tắt') + ' → bảng chia nhóm, Phím F đầu (POS-19) ' + hs.join('|'));
     ok((await ev(() => document.activeElement?.id)) === 'keys-q', 'ô tìm trong bảng được chọn sẵn');
     await kb.type('khach hoi'); await w(200);
     ok(/Alt\+C/.test(await pg.getByTestId('keys').innerText()), 'gõ "khach hoi" (không dấu) → có Alt+C Ghi khách hỏi');

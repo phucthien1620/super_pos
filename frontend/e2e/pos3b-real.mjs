@@ -52,10 +52,10 @@ await kb.press('Escape'); await w(400);
 const kl = pg.locator('[data-testid=line]').filter({ hasText: 'Keo dán' }).first();
 await kl.getByLabel('Đơn giá').fill('25000'); await kl.getByLabel('Đơn giá').press('Enter'); await w(400);
 if (await pg.locator('[data-modal]').count()) { await kb.press('Escape'); await w(); }
-ok((await kl.getByTestId('ln-r3').textContent()) === 'Giá sửa tay', 'Dòng giỏ v3: giá sửa tay ghi đủ chữ ở hàng 3');
+ok(!(await kl.getByTestId('ln-r3').count()) && await kl.getByTestId('ln-back').count() === 1, 'GG-1: giá sửa tay không ghi chữ ở hàng 3, có ↺ trong ô giá');
 await kl.click({ position: { x: 40, y: 8 } }); await kl.getByRole('button', { name: /Thao tác dòng/ }).click(); await w();
-await pg.getByRole('menuitem', { name: 'Giá gốc' }).click(); await w(300);
-ok(!(await kl.getByTestId('ln-r3').count()), 'menu ⋯ → Giá gốc: về giá thường, hết hàng 3');
+await pg.getByRole('menuitem', { name: /Về giá niêm yết/ }).click(); await w(300);
+ok(!(await kl.getByTestId('ln-r3').count()) && !(await kl.getByTestId('ln-back').count()), 'menu ⋯ → Về giá niêm yết: về giá thường, hết ↺');
 const n0 = await pg.locator('[data-testid=line]').count();
 await kl.click({ position: { x: 40, y: 8 } }); await kl.getByRole('button', { name: /Thao tác dòng/ }).click(); await w();
 await pg.getByRole('menuitem', { name: /Xoá dòng/ }).click(); await w(300);

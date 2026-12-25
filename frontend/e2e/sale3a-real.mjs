@@ -39,15 +39,15 @@ await esc();
 /* H11: hàng mới trên POS có tồn đầu */
 await pg.getByRole('button', { name: 'Hàng mới' }).click(); await w();
 await pg.locator('#np-name').fill('Van góc inox'); await pg.locator('#np-price').fill('55000'); await pg.locator('#np-stock').fill('5');
-await pg.locator('#np-cat').selectOption({ label: 'Điện nước › Van & phụ kiện' }); await pg.getByLabel('Thêm 1 vào giỏ ngay sau khi tạo').uncheck();
+await pg.fill('#np-cat', 'van phu kien'); await pg.waitForTimeout(300); await pg.keyboard.press('Enter'); /* 2026-12-02 gõ tìm nhóm */ await pg.getByLabel('Thêm 1 vào giỏ ngay sau khi tạo').uncheck();
 await kb.press('Control+Enter'); await w(2000);
 const vg = (await call('GET', 'catalog')).products.find((p) => p.name === 'Van góc inox');
 ok(!!vg && vg.base === 55000 && vg.stock === 5 && vg.cat === 'dn-van', 'máy chủ: hàng mới tạo trên POS, tồn đầu 5 (phiếu điều chỉnh)');
 
 /* P23: Chủ chọn bảng mã 2 + cho nhân viên ngoài xem dạng chữ */
-await pg.click('button[aria-label="Mở menu chức năng"]'); await w(); await pg.getByTestId('open-cc').click(); await w();
+await pg.evaluate(() => { location.hash = '#/cai-dat?m=cc'; }); await w(1000); await pg.getByTestId('open-cc').click(); await w();
 await pg.getByRole('radio', { name: 'Bảng 2' }).check(); await pg.getByLabel(/Nhân viên ngoài được xem vốn/).check(); await w(1500);
-await esc(); await w(800);
+await esc(); await w(800); await pg.evaluate(() => { location.hash = '#/'; }); await w(1200);
 const shop = (await call('GET', 'catalog')).shop;
 ok(shop.cc?.use === 1 && shop.cc?.nv === true && shop.cc.codes[1] === 'FLKBVREGPZ', 'máy chủ: bảng mã 2 đang dùng, nhân viên ngoài được xem chữ');
 const nv = await asUser('Lan'), nc = await nv.call('GET', 'catalog'), nk = nc.products.find((p) => p.id === 'keo');

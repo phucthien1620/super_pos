@@ -4,12 +4,17 @@
 import type { PrintDoc } from '../ui/Print';
 import { dmy as dm, offIso } from './pur';
 
-export type RRow = { d: string | null; k: string; ref: string; inc: number; dec: number; why?: string; inv?: string; inD?: string; late?: boolean; bal?: number };
+export type RRow = { d: string | null; k: string; ref: string; inc: number; dec: number; why?: string; inv?: string; inD?: string; late?: boolean; bal?: number; gs?: Record<string, number> /* MHH-2 phần của từng nhóm */ };
 export type Rcn = { no: string; kind: 'ncc' | 'kh'; id: string; from: string | null; to: string; amt: number; who: string; note: string; prev: string; by: string; at: string;
   refs: Record<string, number>; doc: { head: number; rows: RRow[]; end: number } };
-export type RState = { rows: RRow[]; list: Rcn[] };
+export type RState = { rows: RRow[]; list: Rcn[]; grp?: [string, string][] /* MHH-2: người mua hộ chịu nợ thay khách → [nhóm, tên] */ };
+/* MHH-2: chỉ phần của các nhóm đã chọn (dòng chia nhiều nhóm lấy đúng phần), bỏ dòng 0đ */
+export const inG = (rows: RRow[], S: string[]) => rows.flatMap((r) => {
+  const v = S.reduce((a, k) => a + (r.gs?.[k] ?? 0), 0);
+  return v ? [{ ...r, inc: Math.max(v, 0), dec: Math.max(-v, 0) }] : [];
+});
 
-const KN: Record<string, string> = { dau: 'Nợ đầu kỳ', pn: 'Phiếu nhập', tt: 'Đã trả', tn: 'Trả hàng', dc: 'Điều chỉnh', bh: 'HĐ ghi nợ', tr: 'Trả hàng',
+const KN: Record<string, string> = { dau: 'Nợ đầu kỳ', pn: 'Phiếu nhập', tt: 'Đã trả', tn: 'Trả hàng', dc: 'Điều chỉnh', thu: 'NCC trả tiền', gh: 'NCC giảm giá HĐ', dn: 'Điều chỉnh phiếu nhập', bh: 'HĐ ghi nợ', tr: 'Trả hàng',
   coc: 'Cọc chuyển trả trước', ck: 'CK không về', late: 'Ghi sau chốt' };
 /* khách: tn = thu nợ (NCC: tn = trả hàng) */
 export const rName = (r: RRow, kind: 'ncc' | 'kh') => (r.k === 'dau' ? KN.dau : (kind === 'kh' && r.k === 'tn' ? 'Thu nợ' : KN[r.k] ?? r.k) + ' · ' + r.ref);
@@ -52,16 +57,16 @@ export function sum(rows: RRow[], f: string | null, t: string, c: Rcn | null = n
   return { head, rows: In, inc: In.reduce((a, r) => a + r.inc, 0), dec: In.reduce((a, r) => a + r.dec, 0), end: bal };
 }
 /* biên bản: kỳ đang xem, hoặc c = biên bản đã chốt (in lại đúng số lúc chốt) */
-export function rcnDoc(o: { kind: 'ncc' | 'kh'; name: string; phone?: string; rows: RRow[]; last: Rcn | null }, f: string | null, t: string, c?: Rcn): PrintDoc {
+export function rcnDoc(o: { kind: 'ncc' | 'kh'; name: string; phone?: string; rows: RRow[]; last: Rcn | null; part?: string /* DC-2: phần mua hộ đang xem */ }, f: string | null, t: string, c?: Rcn): PrintDoc {
   const s = c ? c.doc : sum(o.rows, f, t, o.last), from = c ? c.from : f, ncc = o.kind === 'ncc';
   const head = c?.prev ? 'theo biên bản chốt ' + c.prev : !c && o.last && f === day(o.last.to, 1) ? `theo biên bản chốt ${o.last.no} ngày ${full(o.last.to)}` : '';
   return {
     type: 'Đối chiếu công nợ ' + (ncc ? 'NCC' : 'khách'), title: 'BIÊN BẢN ĐỐI CHIẾU CÔNG NỢ', no: c?.no, def: 'A5', opts: ['notes', 'sign', 'store'],
     date: (from ? `từ ${full(from)} ` : '') + 'đến ' + full(c ? c.to : t),
-    parties: [[ncc ? 'Nhà cung cấp' : 'Khách hàng', o.name + (o.phone ? ' · ' + o.phone : '')], ['Theo', ncc ? 'ngày chứng từ (ngày HĐ của NCC)' : 'ngày chứng từ'],
+    parties: [[ncc ? 'Nhà cung cấp' : o.part ? 'Người chịu nợ' : 'Khách hàng', o.name + (o.phone ? ' · ' + o.phone : '')], ...(o.part ? [['Phần', o.part] as [string, string]] : []), ['Theo', ncc ? 'ngày chứng từ (ngày HĐ của NCC)' : 'ngày chứng từ'],
       ...(head ? [['Nợ đầu kỳ', head] as [string, string]] : []), ...(c ? [['Đã chốt', `${c.at} · ${c.who} xác nhận`] as [string, string]] : [])],
     cols: [{ k: 'd', t: 'Ngày' }, { k: 'name', t: 'Chứng từ', main: true }, { k: 'inc', t: 'Tăng', m: true }, { k: 'dec', t: 'Giảm', m: true }, { k: 'amt', t: 'Còn nợ', m: true }],
-    lines: s.rows.map((r) => ({ d: r.d ? dm(r.d) : 'đầu kỳ', name: rName(r, o.kind), sub: [r.late ? 'ghi sau chốt' : '', r.inv ? 'HĐ ' + r.inv : r.why ?? ''].filter(Boolean).join(' · '),
+    lines: s.rows.map((r) => ({ ref: r.ref, d: r.d ? dm(r.d) : 'đầu kỳ', name: rName(r, o.kind), sub: [r.late ? 'ghi sau chốt' : '', r.inv ? 'HĐ ' + r.inv : r.why ?? ''].filter(Boolean).join(' · '),
       inc: r.inc || '', dec: r.dec || '', amt: r.bal ?? 0, l80: `${r.d ? dm(r.d) : 'đầu kỳ'} · ${rName(r, o.kind)}` })),
     totals: [['Nợ đầu kỳ', s.head], ['NỢ CUỐI KỲ', s.end, 'big']], notes: (c?.note ? c.note + '. ' : '') + 'Hai bên thống nhất số liệu trên.',
     signs: [ncc ? 'Đại diện NCC' : 'Đại diện khách hàng', 'Đại diện cửa hàng'],

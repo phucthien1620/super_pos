@@ -1,7 +1,7 @@
 /* BH-4 hàng tự do trong đơn đặt + BH-3 in tổng hợp trên MÁY CHỦ THẬT ("đồng ý BH-C3, BH-C4"): giỏ → Lưu thành Đơn đặt + ＋ Hàng tự do (giá mua, nơi mua)
    → mã hàng tạm TMP… (ẩn khỏi POS) → Việc "Chạy hàng" → nhập mua lẻ → "đã mua về" → giao đợt → In tổng hợp (không tràn, 1440 + 390). Chạy qua e2e/real.sh */
 import { chromium } from 'playwright';
-import { asUser, BASE } from './seed.mjs';
+import { asUser, BASE, edPg } from './seed.mjs';
 
 let fail = 0;
 const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fail++; };
@@ -9,7 +9,7 @@ const { call } = await asUser('Chủ');
 const T = Date.now() % 100000;
 await call('POST', 'sales/customers', { id: 'cb4' + T, name: 'Anh Bốn ' + T, type: 'than', member: false, group: 'Lẻ', phone: '0903 44' + String(T).padStart(5, '0').slice(-4), limit: 0 });
 const br = await chromium.launch(), errs = [];
-const pg = await (await br.newContext({ viewport: { width: 1440, height: 900 } })).newPage(), kb = pg.keyboard, w = (t = 500) => pg.waitForTimeout(t);
+const pg = await edPg(await br.newContext({ viewport: { width: 1440, height: 900 } })), kb = pg.keyboard, w = (t = 500) => pg.waitForTimeout(t);
 pg.on('pageerror', (e) => errs.push(e.message)); pg.on('dialog', (d) => d.accept());
 const esc = async () => { while (await pg.locator('[data-modal]').count()) { await kb.press('Escape'); await w(200); } };
 const fits = (sel) => pg.evaluate((s) => [...document.querySelectorAll(s)].every((e) => e.scrollWidth <= e.clientWidth + 1) && document.documentElement.scrollWidth <= innerWidth + 1, sel);
@@ -54,7 +54,7 @@ try {
   /* BH-3 in tổng hợp */
   await pg.click('#o-more'); await pg.getByRole('menuitem', { name: 'In tổng hợp' }).click(); await w(600);
   const sh = await pg.locator('.prt').first().innerText();
-  ok(/BẢNG TỔNG HỢP ĐƠN ĐẶT HÀNG/.test(sh) && /Đặt/.test(sh) && /Đã giao/.test(sh) && /Còn lại/.test(sh) && /(CÒN PHẢI THU|CỌC DƯ|PHẢI HOÀN KHÁCH)/.test(sh) && /Đang giao · 0 đợt/.test(sh), 'BH-3: In tổng hợp: bảng Đặt / Đã giao / Còn lại + tiền + trạng thái');
+  ok(/BẢNG TỔNG HỢP ĐƠN ĐẶT HÀNG/.test(sh) && /Đặt/.test(sh) && /Đã giao/.test(sh) && /Còn lại/.test(sh) && /(CÒN PHẢI THU|CỌC DƯ|PHẢI HOÀN KHÁCH)/.test(sh) && /Đang giao · 0 (đợt|lần)/.test(sh), 'BH-3: In tổng hợp: bảng Đặt / Đã giao / Còn lại + tiền + trạng thái');
   ok(await fits('.prt, .prt-tb'), 'BH-3 chống tràn: bảng in không tràn khổ A5');
   await esc();
   /* 390px */

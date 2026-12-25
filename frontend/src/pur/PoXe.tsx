@@ -7,6 +7,7 @@ import { usePos } from '../pos/usePos';
 import { Modal } from '../ui/Modal';
 import { NumInput } from '../ui/NumInput';
 import { useXeSel } from './TnParts';
+import { SupPick } from './SupPick';
 
 const msg = (x: unknown) => (x instanceof Error ? x.message : String(x));
 const today = () => new Date().toLocaleDateString('sv');
@@ -19,8 +20,8 @@ export function XeChip({ o }: { o: Po }) {
 }
 
 export function XeModal({ o, onClose, onDone }: { o: Po | null; onClose: () => void; onDone: (no: string) => void }) {
-  const pos = usePos(), S = pos.pur, x = o?.xe, xs = useXeSel('px-', x ? 'x:' + x.xe : '');
-  const [sid, setSid] = useState(''), [d, setD] = useState(x?.d ?? today()), [k, setK] = useState<number | null>(x?.k ?? 1), [bn, setBn] = useState(x?.bn ?? '');
+  const pos = usePos(), x = o?.xe, xs = useXeSel('px-', x ? 'x:' + x.xe : '');
+  const [sid, setSid] = useState(''), [d, setD] = useState(x?.d ?? today()), [hen, setHen] = useState(x?.hen ?? ''), [k, setK] = useState<number | null>(x?.k ?? 1), [bn, setBn] = useState(x?.bn ?? '');
   const [cuoc, setCuoc] = useState<number | null>(x?.cuoc || null), [cb, setCb] = useState<'ch' | 'ncc'>(x?.cuocBy ?? 'ch'), [busy, setBusy] = useState(false), [err, setErr] = useState('');
   const send = async (body: Record<string, unknown>, done: (no: string) => string) => {
     if (busy) return; setBusy(true); setErr('');
@@ -31,9 +32,10 @@ export function XeModal({ o, onClose, onDone }: { o: Po | null; onClose: () => v
     if (!k || k < 1) { setErr('Số kiện ≥ 1'); document.getElementById('px-k')?.focus(); return; }
     let xe = '';
     try { xe = await xs.pick(); } catch (e) { setErr(msg(e)); return; }
-    await send({ sid, xe, d, k, bn: bn.trim(), cuoc: cuoc ?? 0, cuocBy: cb }, (no) => `${no}: hàng ở nhà xe · nhắc đi lấy sau 1 ngày`);
+    if (hen && hen < d) { setErr('Ngày hẹn tới trước ngày gửi'); document.getElementById('px-hen')?.focus(); return; }
+    await send({ sid, xe, d, ...(hen ? { hen } : {}), k, bn: bn.trim(), cuoc: cuoc ?? 0, cuocBy: cb }, (no) => `${no}: hàng ở nhà xe · nhắc đi lấy sau 1 ngày`);
   };
-  return <Modal size="md" title={o ? 'NCC đã gửi xe · ' + o.no : 'Hàng về nhà xe (không theo đơn)'} onClose={onClose}
+  return <Modal ce fit size="md" title={o ? 'NCC đã gửi xe · ' + o.no : 'Hàng về nhà xe (không theo đơn)'} onClose={onClose}
     footer={<>{x && <button className="btn ghost mr-auto" data-testid="px-off" disabled={busy} onClick={() => void send({ off: 1 }, (no) => `${no}: đã bỏ gửi xe`)}>Bỏ gửi xe</button>}
       <button className="btn" onClick={onClose}>Huỷ</button>
       <button className="btn pri xl" id="px-ok" disabled={busy} aria-busy={busy} onClick={() => void ok()}>LƯU <kbd className="max-sm:hidden">Ctrl+Enter</kbd></button></>}>
@@ -41,10 +43,10 @@ export function XeModal({ o, onClose, onDone }: { o: Po | null; onClose: () => v
       {err && <div className="alert bad mb-2" role="alert">{err}</div>}
       <div className="grid gap-2 sm:grid-cols-2">
         {!o && <div className="min-w-0 sm:col-span-2"><label className="lbl" htmlFor="px-sid">NCC</label>
-          <select id="px-sid" className="fld" autoFocus value={sid} onChange={(e) => setSid(e.target.value)}><option value="">— chọn NCC —</option>
-            {S.sup.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></div>}
+          <SupPick id="px-sid" sid={sid} onPick={setSid} autoFocus /></div>}
         <div className="min-w-0 sm:col-span-2">{xs.el}</div>
         <div className="min-w-0"><label className="lbl" htmlFor="px-d">Ngày gửi</label><input id="px-d" type="date" className="fld" max={today()} value={d} onChange={(e) => setD(e.target.value || today())} /></div>
+        <div className="min-w-0"><label className="lbl" htmlFor="px-hen">Hẹn tới bến <span className="text-muted">(không bắt buộc · trễ thì nhắc)</span></label><input id="px-hen" type="date" className="fld" min={d} value={hen} onChange={(e) => setHen(e.target.value)} /></div>{/* PTT-1 */}
         <div className="min-w-0"><label className="lbl" htmlFor="px-k">Số kiện</label><NumInput id="px-k" className="fld text-right num" value={k} live={setK} onCommit={setK} /></div>
         <div className="min-w-0 sm:col-span-2"><label className="lbl" htmlFor="px-bn">Mã biên nhận / ghi chú <span className="text-muted">(không bắt buộc)</span></label>
           <input id="px-bn" className="fld" placeholder="vd BN 0451, 2 thùng 1 bó" value={bn} onChange={(e) => setBn(e.target.value)} /></div>

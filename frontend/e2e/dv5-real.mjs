@@ -93,13 +93,13 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     const s2 = (await call('GET', 'svc/sc?q=' + sa.no))[0];
     ok(s2.items[0].st === 'tra' && s2.logs.some((l) => l.ev === 'tra' && /giấy xác nhận đã ký \(1 ảnh\) · đã gửi Zalo chủ phiếu/.test(l.txt)) && s2.photos.some((p) => p.kind === 'xn'), `${W}: trả xong: nhật ký giấy xác nhận + đã gửi Zalo`);
     await pg.evaluate((no) => { location.hash = '#/dich-vu?sc=' + no; }, sa.no); await w(400); await pg.reload(); await w(1800); await esc();
-    await pg.click('[data-g=tra]'); await w(300); if (await pg.locator(`[data-sc="${sa.no}"]`).isVisible()) await pg.click(`[data-sc="${sa.no}"]`); await w(1000);
+    await pg.getByTestId('sc-gx').click(); await pg.click('[data-g=tra]'); await w(300); if (await pg.locator(`[data-sc="${sa.no}"]`).isVisible()) await pg.click(`[data-sc="${sa.no}"]`); await w(1000);
     await pg.locator('[data-testid=sc-recv] [data-ph] button').first().click(); await w(600);
     const capX = await txt('[data-testid=ph-cap]'); await kb.press('Escape'); await w(300);
     ok(await pg.locator('[data-testid=sc-recv] [data-ph]').count() === 1 && /giấy xác nhận/.test(capX) && /Lần 1/.test(await txt('[data-testid=sc-recv]')), `${W}: thẻ phiếu xem lại được ảnh giấy xác nhận sau khi trả`);
-    /* C5: nhân viên nhận về, không có ô tiền */
+    /* C5: nhận về chưa ghi tiền (NV-5: Chủ nhận) → nhân viên thấy nhãn, không có ô tiền */
     const c5 = await call('POST', 'svc/sc', { name: NA, phone: PA, hen, items: [{ name: 'Máy mài DV5 ' + T, kind: 'sc', tt: 'Cũ' }] }), st = (b) => lanApi('POST', `svc/sc/${c5.no}/step`, { i: 0, ...b });
-    await st({ a: 'kiem' }); await call('POST', `svc/sc/${c5.no}/step`, { i: 0, a: 'bg', cong: 100000, lk: [] }); /* DV-7: Chủ báo giá */ await st({ a: 'dong', who: '' }); await st({ a: 'gui', ref: xid }); await st({ a: 've', kq: 'sua', scan: 'q' });
+    await st({ a: 'kiem' }); await call('POST', `svc/sc/${c5.no}/step`, { i: 0, a: 'bg', cong: 100000, lk: [] }); /* DV-7: Chủ báo giá */ await st({ a: 'dong', who: '' }); const cs = (b) => call('POST', `svc/sc/${c5.no}/step`, { i: 0, ...b }); await cs({ a: 'gui', ref: xid }); await cs({ a: 've', kq: 'sua', scan: 'q' }); /* NV-5 Q4: gửi / nhận ngoài chỉ Chủ */
     await open(c5.no);
     ok(await pg.getByTestId('it-wait').isVisible() && !(await pg.locator('[data-go=cost]').count()), `${W}: nhân viên: thấy "Chưa ghi tiền hãng", không có nút ghi`);
     await ctx.close(); [ctx, pg, kb] = await mk();
@@ -107,7 +107,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     await login('Chủ');
     await call('POST', 'svc/sc', { name: NA, phone: PA, hen, items: [{ hd: ha, hdi: 0, kind: 'bh', tt: 'Cũ' }] });
     await pg.evaluate(() => { location.hash = '#/'; }); await w(600); await kb.press('Alt+J'); await w(1500);
-    ok(/Chưa ghi tiền hãng/.test(await pg.locator(`[data-rid="th${c5.no}-1"]`).innerText().catch(() => '')), `${W}: Việc cần làm: Chưa ghi tiền hãng`);
+    ok(/Chưa ghi tiền hãng/.test(await pg.locator(`[data-rid="th${c5.no}-1"], [data-rid^="g${c5.no}|"]`).innerText().catch(() => '')), `${W}: Việc cần làm: Chưa ghi tiền hãng`);
     await esc();
     const s4 = (await call('GET', 'svc/sc?q=' + encodeURIComponent(NA)))[0];
     await open(s4.no);
@@ -121,7 +121,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     const c6 = (await call('GET', 'svc/sc?q=' + c5.no))[0].items[0], wr = (await call('GET', 'sales/work')).rows.find((r) => r.no === c5.no + '-1');
     ok(c6.ext.cost === 80000 && !c6.ext.wait && wr?.pay === 80000 && !(await pg.locator('[data-go=cost]').count()), `${W}: Chủ ghi tiền hãng: vào sổ công, hết nút`);
     /* hạn giấy xác nhận */
-    await pg.evaluate(() => { location.hash = '#/du-lieu'; }); await w(1500);
+    await pg.evaluate(() => { location.hash = '#/cai-dat?m=anh'; }); await w(1500); /* HT-2 C6: Ảnh sửa chữa chuyển sang nhóm Sửa chữa / BH */
     ok(await pg.inputValue('#ph-xn') === '180', `${W}: Dữ liệu & sao lưu: giấy xác nhận 180 ngày`);
     ok(await noX('[data-testid=ph-box]'), `${W}: ô hạn ảnh không tràn`);
   } catch (e) { ok(false, `${W}: lỗi ${e.message.split('\n').slice(0, 6).join(' | ')}`); await shot('err'); }

@@ -30,13 +30,14 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     await pg.click(`[data-sid="${sid}"]`); await w(); await pg.click('[data-nt=hs]'); await w();
     if (W === 1440) {
       /* C2 tài khoản: thiếu tên TK → báo, focus ô tên */
-      await pg.click('[data-testid=bk-add]'); await w(); await kb.type('0123456789'); await pg.fill('#bk-0-b', 'ACB'); await pg.click('#nf-note'); await w(600);
+      await pg.click('[data-testid=sup-ed]'); await w(); /* MHG-1 D2: hồ sơ chỉ xem → Sửa → LƯU */
+      await pg.click('[data-testid=bk-add]'); await w(); await kb.type('0123456789'); await pg.fill('#bk-0-b', 'ACB'); await pg.click('[data-testid=sup-save]'); await w(600);
       ok(/cần Tên tài khoản và Ngân hàng/.test(await txt('[data-testid=bk-err]')) && await pg.evaluate(() => document.activeElement.id) === 'bk-0-t', `${W}: C2 tài khoản thiếu Tên TK → báo, focus ô`);
-      await kb.type('nguyen van quang'); await pg.click('#nf-note'); await w(900);
+      await kb.type('nguyen van quang'); await pg.click('[data-testid=sup-save]'); await w(900);
       const s1 = (await call('GET', 'purchase')).sup.find((x) => x.id === sid);
-      ok(JSON.stringify(s1.banks) === JSON.stringify([{ n: '0123456789', t: 'NGUYEN VAN QUANG', b: 'ACB' }]), `${W}: C2 lưu 3 ô Số TK · Tên TK · Ngân hàng`);
+      ok((s1.banks ?? []).map((x) => [x.n, x.t, x.b].join('|')).join() === '0123456789|NGUYEN VAN QUANG|ACB' /* PostgreSQL jsonb đổi thứ tự khoá */, `${W}: C2 lưu 3 ô Số TK · Tên TK · Ngân hàng`);
       /* C3 */
-      await pg.click('#nf-nodue'); await w(900);
+      await pg.click('[data-testid=sup-ed]'); await w(); await pg.click('#nf-nodue'); await pg.click('[data-testid=sup-save]'); await w(900);
       ok((await call('GET', 'purchase')).sup.find((x) => x.id === sid).nodue === true && /không tính hạn/.test(await txt('[data-testid=sup-sum]')), `${W}: C3 Không tính hạn → thẻ NCC ghi "không tính hạn"`);
       /* C4 VAT 8% cả HĐ, CK phiếu 2% */
       await pg.click('[data-nt=no]'); await w(); await pg.locator('[data-testid=sup-sum]').getByRole('button', { name: 'Nhập hàng' }).click(); await w(800);
@@ -45,6 +46,8 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
       await pg.fill('#pn-p-0', '500000'); await kb.press('Enter'); await w(); await pg.fill('#pn-d-0', '0'); await kb.press('Tab'); await w(); /* bộ khác có thể để lại CK của NCC khác (điền sẵn có chủ ý) */
       await pg.fill('#pn-od', '2'); await w(); await pg.check('#pn-vat'); await w();
       ok(await pg.inputValue('#pn-vr') === '8' && await txt('[data-testid=pn-vt]') === '+39.200' && await txt('[data-testid=pn-payable]') === '529.200đ', `${W}: C4 VAT 8% sau CK phiếu 2%: (500.000 − 10.000) × 8% = 39.200 → phải trả 529.200 · ${await txt('[data-testid=pn-payable]')}`);
+      if (await pg.getByTestId('pn-hd-sum').isVisible().catch(() => false)) { await pg.getByTestId('pn-hd-sum').click(); await w(300); } /* NH-3: điện thoại gói đầu phiếu */
+      if (!(await pg.locator('[data-testid=pn-debt][open]').count())) { await pg.getByTestId('pn-debt-sum').click(); await w(200); } /* NH-3: công nợ gọn */
       ok(/không tính hạn/.test(await txt('[data-testid=pn-sup-on]')) && /NCC không tính hạn/.test(await txt('[data-testid=pn-debt]')), `${W}: C3 phiếu nhập: NCC không tính hạn, không ghi ngày hạn`);
       await kb.press('Control+Enter'); await pg.waitForSelector('[data-testid=pn-done]', { timeout: 8000 }); await w(400);
       ok(await debt() === 529200, `${W}: công nợ NCC 529.200 (gồm VAT)`);
@@ -55,6 +58,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
       if (await pg.locator('[data-testid=pn-pick]').count()) { await kb.press('Escape'); await w(400); }
       await pg.fill('#pn-f', 'keo'); await w(400); await kb.press('Enter'); await w(300);
       ok(await pg.isChecked('#pn-vat') && await pg.inputValue('#pn-vr') === '8' && await pg.inputValue('#pn-od') === '2' && /có VAT 8% cả HĐ · CK phiếu 2%/.test(await txt('[data-testid=pn-mem]')), `${W}: C5 cùng NCC lần sau: tự tick VAT 8% + CK phiếu 2%`);
+      await pg.locator('[data-testid=pn-i-0] summary').click(); await w(200); /* NH-3: nguồn giá trong ⓘ */
       ok(/^NCC này lần trước: 500\.000/.test(await txt('[data-testid=pn-src]')), `${W}: C5 nguồn giá "NCC này lần trước: 500.000" · ${await txt('[data-testid=pn-src]')}`);
       await esc();
       /* C6 ĐCN: phiếu vừa nhập, keo 1 → 0,5 thùng? dùng giá: 500.000 → 450.000 */
@@ -62,7 +66,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
       const no = (await call('GET', 'purchase')).rc.find((r) => r.sid === sid).no;
       await pg.fill('input[aria-label^="Tìm"]', no).catch(() => {}); await w(400);
       await pg.locator(`text=${no}`).first().click(); await w(400);
-      await pg.click('[data-testid=pn-dcn-open]'); await w(400);
+      await pg.getByTestId('pn-more').click(); await pg.waitForTimeout(250); await pg.click('[data-testid=pn-dcn-open]'); await w(400);
       await pg.fill('#dc-p-0', '450000'); await kb.press('Tab'); await w();
       ok(await txt('[data-testid=dc-dn]') === '−52.920', `${W}: C6 xem trước: giá 500.000 → 450.000 → công nợ −52.920 (gồm VAT) · ${await txt('[data-testid=dc-dn]')}`);
       await kb.press('Control+Enter'); await w(300);

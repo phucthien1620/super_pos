@@ -19,7 +19,7 @@ try {
   await pg.goto(BASE + '#/mua-hang'); await pg.waitForSelector('[data-testid=login]'); await w(400);
   await pg.locator('[role=option]', { hasText: 'Chủ' }).click(); await kb.type('204816', { delay: 20 }); await pg.waitForSelector('[role=tab]'); await w(1200);
   while (await pg.locator('[data-modal]').count()) { await kb.press('Escape'); await w(200); }
-  await kb.press('n'); await pg.waitForSelector('#pn-sup');
+  await kb.press('n'); await pg.waitForSelector('#pn-sup, [data-testid=pn-pick]'); if (await pg.getByTestId('pn-pick').count()) { await pg.getByRole('button', { name: 'LẬP MỚI' }).click(); await pg.waitForSelector('#pn-sup'); } /* phiếu nháp bộ trước */
   await kb.type(NCC); await w(); await kb.press('Enter'); await pg.waitForSelector('[data-testid=pn-sup-on]');
   await kb.type('keo'); await w(); await kb.press('Enter'); await w();
   const p0 = await pg.locator('#pn-p-0').inputValue(), d0 = await pg.locator('#pn-d-0').inputValue();
@@ -28,7 +28,7 @@ try {
   const NM = 'Thước lá inox 30cm ' + T;
   await pg.fill('#pn-f', NM); await w(400); await pg.click('#pn-new'); await w(400);
   ok(await pg.inputValue('#np-name') === NM, 'L5 "+ Tạo hàng mới" mở hộp Hàng mới, tên điền sẵn');
-  await pg.fill('#np-price', '35000'); await pg.getByTestId('np-save').click(); await w(800);
+  await pg.fill('#np-price', '35000'); if (await pg.locator('#np-buy').count()) await pg.fill('#np-buy', '20000'); /* MH-14: Chủ nhập giá nhập */ await pg.getByTestId('np-save').click(); await w(800);
   ok(/Thước lá inox 30cm/.test(await pg.locator('[data-modal]').first().innerText()), 'L5 lưu xong hàng mới vào thẳng phiếu');
   /* L4 hàng chưa có giá bán → bảng đặt giá sau khi nhập */
   await pg.fill('#pn-f', 'Thước cuộn 5m chưa giá ' + T); await w(400); await kb.press('Enter'); await w(300);

@@ -63,3 +63,17 @@ export async function promote(p: Product, d: Pick<Product, 'name' | 'code' | 'ca
   srvProducts([s]);
   return s;
 }
+
+/* HHG-1 W1 ("đồng ý" 2026-12-05): "Đã duyệt giá" — không đổi giá, ghi nhật ký giá; key bỏ trống ở hàng nhiều loại = mọi loại */
+export async function priceOk(items: { pid: string; key?: string }[]) {
+  if (MOCK) {
+    const now = new Date().toISOString();
+    for (const x of items) { const p = products.find((y) => y.id === x.pid); if (!p) continue;
+      for (const k of p.variants ? (x.key ? [x.key] : Object.keys(p.variants.price)) : ['']) { p.tA ??= {}; const t = p.tA[k] ?? ['', '']; p.tA[k] = [t[0], t[1], now]; }
+      if (!p.variants || Object.keys(p.variants.price).every((k) => p.tA?.[k]?.[2])) p.pAt = now; }
+    return items.length;
+  }
+  const r = await srvPost<{ n: number; products: Product[] }>('catalog/price-ok', { items });
+  srvProducts(r.products);
+  return r.n;
+}

@@ -45,7 +45,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     ok(await pg.locator('[data-modal]').last().evaluate((m) => m.scrollWidth <= m.clientWidth + 1) && await pg.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${W}: hộp không tràn`);
     await kb.press('Control+Enter'); await w(1000);
     const lp = (await us()).find((u) => u.id === LAN).perms;
-    ok(lp.includes('bg_sc') && lp.includes('chi') && lp.length === 11 && /Đã lưu quyền Lan/.test(await pg.getByTestId('u-msg').innerText()) && /^11 quyền/.test(await pg.locator(`[data-sum="${LAN}"]`).innerText()),
+    ok(lp.includes('bg_sc') && lp.includes('chi') && lp.length === 12 && /Đã lưu quyền Lan/.test(await pg.getByTestId('u-msg').innerText()) && /^12 quyền/.test(await pg.locator(`[data-sum="${LAN}"]`).innerText()),
       `${W}: Ctrl+Enter lưu máy chủ (${lp.length} quyền), bảng cập nhật`);
     await pg.click(`[data-q="${HUNG}"]`); await w(400); await kb.press('Space'); await kb.press('Escape'); await w(400);
     ok(!(await us()).find((u) => u.id === HUNG).perms.length && await pg.locator('[data-modal]').count() === 1, `${W}: Esc huỷ, không lưu, về bảng Người dùng`);

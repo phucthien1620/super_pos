@@ -1,5 +1,5 @@
 /* POS-3 trên MÁY CHỦ THẬT ("đồng ý POS-3C1…C4", wireframe pos-3.html · t119):
-   C1 ô hàng nhiều đơn vị: "27.000đ /lít ▾" một dòng, đổi đơn vị giá đổi theo · C2 lượng nhỏ là một đơn vị (POS-6: chọn mốc = dòng riêng, ＋ trên dòng tăng), giá = số mốc × giá mốc,
+   C1 ô hàng nhiều đơn vị: "27.000đ /lít ▾" một dòng, đổi đơn vị giá đổi theo · C2 lượng nhỏ là một đơn vị (POS-6: chọn mốc = dòng riêng; PH-1: ＋ trên dòng = thêm phần đong riêng, giá = số phần × giá một phần),
    bấm ô hàng (lít) ra dòng riêng · C3 nút "giá xị ⇄ theo giá lít" (làm tròn lên 1.000đ), nổi khi có dòng lít, M → menu · thu tiền: máy chủ lưu đúng tổng.
    Hàng là ví dụ (xăng thơm, mốc 1 xị = 10.000); cách làm dùng cho mọi hàng bán lượng nhỏ. Chạy qua e2e/real.sh */
 import { chromium } from 'playwright';
@@ -10,7 +10,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fail++;
 const { call } = await asUser('Chủ');
 const T = Date.now() % 100000, PID = 'p3x' + T, NM = 'Xăng pha ba ' + T;
 await call('POST', 'catalog/products', { id: PID, code: 'P3X' + T, name: NM, alias: '', spec: '', brand: '', cat: 'dn-van', base: 27000, floor: 0, costFix: 20000, gp: {}, warranty: 'Không',
-  units: [{ n: 'lít', f: 1 }, { n: 'can 5 lít', f: 5 }], saleUnit: 'lít', buyUnit: 'lít', small: [{ at: 0.25, pct: (10000 / 6750 - 1) * 100 }] });
+  units: [{ n: 'lít', f: 1 }, { n: 'can 5 lít', f: 5, mul: true }], saleUnit: 'lít', buyUnit: 'lít', small: [{ at: 0.25, pct: (10000 / 6750 - 1) * 100 }] });
 await call('POST', 'inventory/adjust', { why: 'Kiểm kê', lines: [{ pid: PID, v: 40 }] });
 
 const br = await chromium.launch(), errs = [], seen = new Set();
@@ -18,10 +18,10 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
   const ph = W < 800, ctx = await br.newContext({ viewport: { width: W, height: H } }), pg = await ctx.newPage(), kb = pg.keyboard, w = (t = 400) => pg.waitForTimeout(t);
   pg.on('pageerror', (e) => errs.push(e.message));
   const esc = async () => { while (await pg.locator('[data-modal]').count()) { await kb.press('Escape'); await w(200); } };
-  const toast = async () => (await pg.locator('[role=status]').allTextContents()).join(' ');
+  const toast = async () => (await pg.locator('[role=status], [data-testid=toast-err]').allTextContents()).join(' ');
   const tile = () => pg.locator(`[data-pid="${PID}"]`).first();
   const lines = () => pg.locator('[data-testid=line]');
-  const tot = (i) => lines().nth(i).getByTestId('ln-tot').innerText();
+  const tot = (i) => lines().nth(i).getByTestId('ln-tot').inputValue();
   const cartOpen = async () => { if (ph && !(await lines().first().isVisible())) { await pg.getByLabel('Xem giỏ').click(); await w(); } };
   const cartClose = async () => { if (ph && await pg.getByRole('button', { name: 'Thu giỏ' }).count()) { await pg.getByRole('button', { name: 'Thu giỏ' }).click(); await w(); } };
   try {
@@ -41,22 +41,23 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
 
     /* C2 */
     await tile().locator('.nm, [data-testid=t-name]').first().click().catch(async () => { await tile().click({ position: { x: 20, y: 20 } }); }); await w();
+    await pg.locator('[data-testid=amt-pop] [data-one]').click(); await w(); /* RLN-1 C3: bấm ô hàng lượng nhỏ mở khung, chọn 1 lít */
     await tile().locator('[data-amt]').click(); await w(); await pg.locator('[data-q="1 xị"]').click(); await w();
     ok(/Đã thêm 1 xị .*dòng riêng/.test(await toast()), `${W}: chọn 1 xị → dòng riêng (POS-6: chọn lại mốc ra dòng mới, ＋ trên dòng mới tăng)`);
     await cartOpen();
     await lines().nth(1).getByLabel('Tăng').click(); await w();
-    ok(await lines().count() === 2 && await tot(0) === '27.000' && await tot(1) === '20.000', `${W}: giỏ 2 dòng: 1 lít 27.000 · 2 xị = 2 × 10.000 = 20.000 · ${await tot(0)} | ${await tot(1)}`);
-    ok(await lines().nth(1).getByLabel('Số lượng').inputValue() === '2' && /đ\/xị/.test(await lines().nth(1).getByTestId('ln-per').innerText()), `${W}: dòng xị: ô SL = 2, "đ/xị"`);
+    ok(await lines().count() === 2 && await tot(0) === '27.000' && await tot(1) === '20.000', `${W}: giỏ 2 dòng: 1 lít 27.000 · 1 xị × 2 phần = 2 × 10.000 = 20.000 · ${await tot(0)} | ${await tot(1)}`);
+    ok(await lines().nth(1).getByLabel('Số phần').inputValue() === '2' && /cho 1 xị/.test(await lines().nth(1).getByTestId('ln-per').innerText()) && /1 xị × 2 phần · đong riêng/.test(await lines().nth(1).innerText()), `${W}: PH-1 dòng xị: ô Số phần = 2, "cho 1 xị", "1 xị × 2 phần · đong riêng"`);
     await lines().nth(1).getByTestId('ln-name').click(); await pg.locator('#cart-lines').focus(); await kb.press('+'); await w();
-    ok(await tot(1) === '27.000' && /bằng 1 lít/.test(await lines().nth(1).innerText()), `${W}: chọn dòng xị, phím + → 3 xị: 3 × 10.000 > giá 1 lít → 27.000 (POS-6 trần giá 1 đơn vị gốc)`);
+    ok(await tot(1) === '30.000', `${W}: chọn dòng xị, phím + → 3 phần: PH-1 mỗi phần tính như mua lẻ → 3 × 10.000 = 30.000 (${await tot(1)})`);
     await kb.press('-'); await w();
 
     /* C3 */
     const mp = lines().nth(1).locator('[data-mp]');
-    ok(/solid/.test(await mp.getAttribute('class')) && /có dòng lít/.test(await lines().nth(1).getByTestId('ln-hot').innerText()), `${W}: có dòng lít → nút chuyển giá nổi + "có dòng lít"`);
+    ok(/solid/.test(await mp.getAttribute('class')) && /giỏ đã có dòng lít/.test(await mp.getAttribute('title')) && /^⇄ /.test(await mp.innerText()), `${W}: GG-1 có dòng lít → chip ⇄ đậm, tooltip "giỏ đã có dòng lít"`);
     await mp.click(); await w();
     ok(await tot(1) === '14.000' && /10\.000 → 7\.000đ|20\.000 → 14\.000đ/.test(await toast()) && /làm tròn lên/.test(await toast()), `${W}: theo giá lít: 27.000 × 0,25 → 7.000 × 2 = 14.000`);
-    ok(/theo giá lít/.test(await lines().nth(1).innerText()), `${W}: dòng ghi "theo giá lít"`);
+    ok(await mp.getAttribute('aria-pressed') === 'true' && /Đổi sang giá/.test(await mp.getAttribute('title')), `${W}: đang theo giá lít (chip ⇄ ghi giá phần còn lại)`);
     await lines().nth(1).click({ position: { x: 30, y: 8 } }); await pg.locator('#cart-lines').focus(); await kb.press('m'); await w();
     ok(await pg.getByRole('menuitem', { name: /Về giá xị/ }).count() === 1, `${W}: M → menu có "Về giá xị"`);
     await kb.press('Escape'); await w();
@@ -67,7 +68,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     await cartClose();
     await kb.press('F9'); await pg.waitForSelector('#py-ok'); await w();
     await pg.locator('#py-ok').click(); await pg.waitForSelector('[data-testid=rcp-saved]'); await w();
-    ok(/2 xị × 7\.000 \(theo giá lít\)/.test(await pg.getByTestId('receipt').innerText()), `${W}: bill ghi "2 xị × 7.000 (theo giá lít)"`);
+    ok(/1 xị × 2 phần × 7\.000 \(theo giá lít\)/.test(await pg.getByTestId('receipt').innerText()), `${W}: bill ghi "1 xị × 2 phần × 7.000 (theo giá lít)"`);
     const inv = (await call('GET', 'sales/invoices')).invoices.find((x) => !seen.has(x.no) && x.lines.some((l) => l.pid === PID));
     seen.add(inv?.no);
     ok(inv && inv.lines.reduce((a, l) => a + +l.total, 0) === 41000 && inv.lines.some((l) => l.pid === PID && +l.qty === 0.5 && +l.total === 14000), `${W}: máy chủ lưu HĐ ${inv?.no}: 1 lít 27.000 + 0,5 lít 14.000 = 41.000`);
@@ -77,17 +78,17 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     if (!ph) {
       await pg.fill('#q', 'xang pha ba ' + T); await w(600);
       await tile().locator('[data-amt]').click(); await w(); await pg.locator('[data-q="1 xị"]').click(); await w();
-      await lines().first().getByLabel('Tăng').click(); await w(); /* POS-6: ＋ trên dòng = 2 xị */
+      await lines().first().getByLabel('Tăng').click(); await w(); /* PH-1: ＋ trên dòng = 1 xị × 2 phần */
       await (async () => { if (await pg.locator('#b-conv').count()) return pg.click('#b-conv'); await pg.getByTestId('b-more').click(); await pg.getByTestId('b-conv').click(); })(); await w(400);
       await pg.fill('#e-nn', 'Khách báo giá ' + T); await pg.getByLabel('SĐT khách').fill('0900' + T);
       await pg.click('#qe-s-none').catch(() => {}); await pg.click('#qe-save'); await w(1800); await esc();
       const q = (await call('GET', 'docs')).filter((x) => x.kind === 'quote' && x.lines.some((l) => l.pid === PID)).pop();
-      ok(q?.lines[0].as === '2 xị' && +q.lines[0].qty === 0.5 && Math.round(q.lines[0].price * q.lines[0].qty) === 20000, `${W}: máy chủ lưu báo giá ${q?.no}: dòng "2 xị" (0,5 lít, 20.000)`);
+      ok(q?.lines[0].as === '1 xị × 2 phần' && +q.lines[0].qty === 0.5 && Math.round(q.lines[0].price * q.lines[0].qty) === 20000, `${W}: máy chủ lưu báo giá ${q?.no}: dòng "1 xị × 2 phần" (0,5 lít, 20.000) · ${q?.lines[0].as}`);
       await pg.evaluate((n) => { location.hash = '#/bao-gia?sel=' + n; }, q.no); await pg.waitForSelector('[data-testid=detail]'); await w(500);
       const body = await pg.getByTestId('detail').innerText();
-      ok(/2 xị\s+10\.000\s+20\.000/.test(body), `${W}: trang Báo giá: "2 xị · 10.000 · 20.000"`);
+      ok(/1 xị × 2 phần\s+10\.000\s+20\.000/.test(body), `${W}: trang Báo giá: "1 xị × 2 phần · 10.000 · 20.000"`);
       await pg.evaluate((n) => { location.hash = '#/?edit=' + n; }, q.no); await w(1500); await esc();
-      ok(await lines().count() === 1 && await lines().first().getByLabel('Số lượng').inputValue() === '2' && await tot(0) === '20.000', `${W}: nạp báo giá lại vào giỏ: dòng xị, SL 2, 20.000`);
+      ok(await lines().count() === 1 && await lines().first().getByLabel('Số phần').inputValue() === '2' && await tot(0) === '20.000', `${W}: nạp báo giá lại vào giỏ: 2 phần, 20.000`);
     }
   } catch (e) { ok(false, `${W}: lỗi ${e.message.split("\n")[0]}`); if (process.env.SHOT) await pg.screenshot({ path: `${process.env.SHOT}/pos3-${W}-err.png` }); console.log(e.message.split("\n").slice(0, 12).join(" / ")); }
   await ctx.close();

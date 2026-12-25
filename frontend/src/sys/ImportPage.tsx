@@ -1,14 +1,13 @@
 /* Hệ thống › Nhập / xuất dữ liệu (brd.md IMP-01..12, wireframe he-thong-nhap-xuat.html đã duyệt 2026-10-08).
    4 bước: tải mẫu / xuất cùng mẫu → tải file → kiểm tra (máy chủ chạy thử, chưa ghi gì) → xác nhận (tất cả hoặc không / chỉ dòng đúng); lịch sử lô + hoàn tác.
    I1 (bước 7b): khách / NCC + nợ đầu kỳ, khớp theo SĐT, nợ đầu kỳ vào sổ công nợ bằng phiếu NĐ-…. */
-import { KeysBtn } from '../ui/Keys';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Download, FileSpreadsheet, Menu, ShoppingCart } from 'lucide-react';
+import { Download, FileSpreadsheet } from 'lucide-react';
+import { SysShell } from './SysShell';
 import { useState } from 'react';
 import { api, ApiErr, MOCK } from '../lib/api';
 import { GR } from '../lib/items';
 import { fmt } from '../lib/pricing';
-import { Drawer } from '../pos/TopBar';
 import { usePos } from '../pos/usePos';
 import { Modal } from '../ui/Modal';
 import { ImportFlow, KIND, msgOf, PEOPLE, type Kind, type Lot } from './ImportFlow';
@@ -75,6 +74,11 @@ const COLS_KH: [string, string, string, string][] = [
   ['Nợ đầu kỳ', 'Tiền', '3.800.000', 'Khách còn nợ tiệm tới ngày bắt đầu dùng. Chỉ khách chưa có giao dịch; vào sổ công nợ bằng phiếu NĐ-…'],
   ['Điểm đầu kỳ', 'Số', '340', 'Không bắt buộc. Có điểm thì khách thành thành viên'],
   ['Ghi chú', 'Chữ', 'Chủ thầu, hay lấy ống BM', 'Không bắt buộc. Không in cho khách'],
+  ['Tên gợi nhớ', 'Chữ', 'Tùng xe ben', 'KHG-1. Tối đa 40 ký tự. Chỉ tiệm thấy, tìm được, không in / không gửi khách'],
+  ['Cá nhân / Tổ chức', 'Ô xổ', 'Tổ chức', 'Trống = Cá nhân'],
+  ['MST', 'Chữ', '0312345678', 'Khách tổ chức. Không bắt buộc; có thì in trên bill'],
+  ['Tên đơn vị', 'Chữ', 'CÔNG TY TNHH XÂY DỰNG HOÀ PHÁT', 'Khách tổ chức: tên in trên bill / báo giá / phiếu giao'],
+  ['Địa chỉ đơn vị', 'Chữ', '45 Lê Văn Lương, Q.7', 'Khách tổ chức: địa chỉ in trên bill'],
 ];
 const COLS_NCC: [string, string, string, string][] = [
   ['Tên NCC *', 'Chữ', 'Hoa Sen NPP', 'Tên gọi trong tiệm'],
@@ -103,9 +107,10 @@ const COLS_NHOM: [string, string, string, string][] = [
   ['Bộ mẫu hàng mới', 'Chữ', 'Cỡ ren: Bu lông thông dụng', 'Bộ giá trị gợi ý khi thêm hàng vào nhóm · "-" = bỏ'], ['Số hàng (chỉ xem)', 'Số', '12', 'Máy không đọc cột này'],
 ];
 
-export function ImportPage() {
+/* HT-2 C8: #/nhap-xuat = Nhập Excel (mỗi loại một dòng, hướng dẫn gập) · #/xuat-excel = Xuất Excel (một chỗ) */
+export function ImportPage({ xuat = false }: { xuat?: boolean }) {
   const pos = usePos(), qc = useQueryClient();
-  const [drawer, setDrawer] = useState(false), [step, setStep] = useState(1), [undo, setUndo] = useState<Lot | null>(null), [xl, setXl] = useState<XlCfg | null>(null), [fkey, setFkey] = useState(0);
+  const [step, setStep] = useState(1), [undo, setUndo] = useState<Lot | null>(null), [xl, setXl] = useState<XlCfg | null>(null), [fkey, setFkey] = useState(0);
   const [mapSt, setMapSt] = useState<'need' | 'skip' | null>(null);  // NX-2: file khác mẫu → có bước Ghép cột; đúng mẫu → "không cần"
   const mgr = pos.role !== 'nv';
   const lots = useQuery({ queryKey: ['lots'], queryFn: () => api.get<Lot[]>('imports'), enabled: !MOCK && mgr });
@@ -113,14 +118,13 @@ export function ImportPage() {
   /* Excel từng danh mục (T-1): xuất qua hộp Xuất (quyền C: Người nhà cần PIN Chủ), không còn tải thẳng */
   const XN: Record<Kind, string> = { dm: 'Xuất danh mục hiện tại', ton: 'Xuất tồn hiện tại', kh: 'Xuất khách hiện tại', ncc: 'Xuất NCC hiện tại', tt: 'Xuất thuộc tính hiện tại', nhom: 'Xuất nhóm hiện tại' };
   const card = (k: Kind, d: string) => (
-    <div className="border border-line rounded-lg p-3 bg-surface" data-testid={'card-' + k}>
-      <h3 className="m-0 text-[14px] font-semibold">{KIND[k]}</h3><p className="text-[12px] text-muted my-1">{d}</p>
-      <div className="flex gap-1.5 flex-wrap">
-        <button className="btn pri" id={'t-' + k} data-k={k === 'dm' ? 't' : undefined} onClick={() => dl('imports/template/' + k, 'mau.xlsx')}><Download />Tải mẫu .xlsx</button>
-        <button className="btn" onClick={() => dl(`imports/template/${k}?fmt=csv`, 'mau.csv')}>Mẫu .csv</button>
-        <button className="btn" id={'x-' + k} data-k={k === 'dm' ? 'x' : undefined} onClick={() => setXl({ kind: k, title: KIND[k], unit: 'dòng', all: -1 })}><FileSpreadsheet />{XN[k]}</button>
-      </div>
-    </div>
+    <tr className="border-b border-line align-top" data-testid={'card-' + k}>
+      <td className="py-1.5 pr-2 min-w-0"><b className="text-[13px]">{KIND[k]}</b><span className="block text-[11.5px] text-muted">{d}</span></td>
+      <td className="py-1.5"><span className="flex gap-1 flex-wrap justify-end">{xuat
+        ? <button className="btn max-sm:min-h-11" id={'x-' + k} data-k={k === 'dm' ? 'x' : undefined} onClick={() => setXl({ kind: k, title: KIND[k], unit: 'dòng', all: -1 })}><FileSpreadsheet />{XN[k]}</button>
+        : <><button className="btn pri max-sm:min-h-11" id={'t-' + k} data-k={k === 'dm' ? 't' : undefined} onClick={() => dl('imports/template/' + k, 'mau.xlsx')}><Download />Mẫu .xlsx</button>
+          <button className="btn max-sm:min-h-11" onClick={() => dl(`imports/template/${k}?fmt=csv`, 'mau.csv')}>Mẫu .csv</button></>}</span></td>
+    </tr>
   );
   const guide = (cs: [string, string, string, string][]) => (
     <div className="overflow-x-auto"><table className="w-full text-[12.5px] border-collapse"><thead><tr className="bg-surface-2 text-left">{['Cột', 'Kiểu', 'Ví dụ', 'Ghi chú'].map((h) => <th key={h} className="border border-line px-2 py-1">{h}</th>)}</tr></thead>
@@ -132,34 +136,35 @@ export function ImportPage() {
       <b className="block text-[11.5px]">Bước {n}{step > n && ' ✓'}</b>{t}</button>);
 
   return (
-    <div className="flex flex-col h-dvh">
-      <header className="flex items-center gap-2 h-12 px-2.5 bg-surface border-b border-line flex-none">
-        <button className="btn ghost ib" onClick={() => setDrawer(true)} aria-label="Mở menu chức năng"><Menu /></button><KeysBtn />
-        <span className="grid place-items-center size-7 rounded-lg bg-primary text-primary-fg text-[11px] font-extrabold">SP</span>
-        <b className="text-[13px]">Hệ thống · Nhập / xuất dữ liệu</b><span className="flex-1" />
-        <a className="btn" href="#/"><ShoppingCart /><span className="max-sm:hidden">Bán hàng</span></a>
-      </header>
-      <main className="flex-1 min-h-0 overflow-auto">
+    <SysShell title={xuat ? 'Xuất Excel' : 'Nhập Excel'}>
+      <div className="flex-1 min-h-0 overflow-auto">
         <div className="max-w-[1280px] mx-auto p-3 flex flex-col gap-2">
           {MOCK ? <div className="border-2 border-line rounded-lg p-3">Bản dữ liệu giả: nhập / xuất Excel cần máy chủ (chạy bản thật).</div>
             : !mgr ? <div className="border-2 border-line rounded-lg p-3" data-testid="noperm"><b>Không có quyền.</b> Nhập / xuất dữ liệu chỉ dành cho Chủ và Người nhà (file có giá vốn).</div>
-            : <>
-              <div className="grid grid-cols-5 max-md:grid-cols-3 max-sm:grid-cols-2 gap-1.5" role="tablist" aria-label="Các bước">{[[1, 'Tải mẫu / xuất'], [2, 'Tải file lên'], [3, mapSt === 'skip' ? 'Ghép cột · không cần' : 'Ghép cột'], [4, 'Kiểm tra'], [5, 'Xác nhận']].map(([n, t]) => stepBtn(n as number, t as string))}</div>
+            : xuat ? <>
+              <h1 className="text-[16px] font-bold m-0">Xuất Excel</h1>
+              <p className="m-0 text-[12.5px] text-muted" data-testid="xx-desc">Xuất ra cùng mẫu với file nhập (sửa hàng loạt rồi nhập lại ở Nhập Excel). Người nhà xuất file cần PIN Chủ; mỗi lần xuất ghi nhật ký. Trên từng màn danh mục có nút Excel ▾ (Alt+X) để xuất đang lọc / đã chọn.</p>
+              <div className="overflow-x-auto"><table className="w-full text-[12.5px] border-collapse" data-testid="xx-t"><tbody>
+                {card('dm', 'Nhóm, hàng, loại, đơn vị, giá, vốn, tồn (kèm trang Thuộc tính).')}{card('ton', 'Tồn hiện tại theo hàng / loại.')}{card('kh', 'Khách hàng, nhóm giá, hạn mức, nợ.')}
+                {card('ncc', 'Nhà cung cấp, MST, chiết khấu, nợ.')}{card('tt', 'Thuộc tính dùng chung.')}{card('nhom', 'Cây nhóm hàng.')}
+                <tr className="align-top" data-testid="card-pn"><td className="py-1.5 pr-2"><b className="text-[13px]">Phiếu nhập · Đơn mua NCC</b><span className="block text-[11.5px] text-muted">Ở Mua hàng › Phiếu nhập / Đơn mua NCC, nút Excel ▾.</span></td>
+                  <td className="py-1.5 text-right"><a className="btn max-sm:min-h-11" href="#/mua-hang">Mở Mua hàng →</a></td></tr></tbody></table></div>
+            </> : <>
+              <h1 className="text-[16px] font-bold m-0">Nhập Excel</h1>
+              <div className="grid grid-cols-5 max-md:grid-cols-3 max-sm:grid-cols-2 gap-1.5" role="tablist" aria-label="Các bước">{[[1, 'Chọn loại · tải mẫu'], [2, 'Tải file lên'], [3, mapSt === 'skip' ? 'Ghép cột · không cần' : 'Ghép cột'], [4, 'Kiểm tra'], [5, 'Xác nhận']].map(([n, t]) => stepBtn(n as number, t as string))}</div>
 
               {step === 1 && <>
                 <p className="m-0 text-[12.5px]" data-testid="xl-here"><b>Nhanh hơn:</b> mỗi màn danh mục có nút <b>Excel ▾</b> (Alt+X) để xuất tất cả / đang lọc / đã chọn và nhập ngay tại chỗ. Người nhà xuất file cần <b>PIN Chủ</b>; mỗi lần xuất ghi nhật ký.</p>
-                <div className="grid md:grid-cols-2 gap-2">
+                <div className="overflow-x-auto"><table className="w-full text-[12.5px] border-collapse" data-testid="nx-t"><tbody>
                   {card('dm', 'Nhóm, hàng, loại, đơn vị quy đổi, giá lẻ + giá nhóm, vốn, tồn đầu cho hàng mới. File có trang tính Thuộc tính: xuất → xoá sạch → nhập lại không mất thuộc tính. Xuất ra cùng mẫu để sửa hàng loạt rồi nhập lại.')}
                   {card('ton', 'Tồn đầu kỳ cho hàng đã có nhưng chưa có giao dịch. Vào sổ kho bằng phiếu TĐ-… kèm vốn đầu kỳ, không ghi đè tồn.')}
                   {card('kh', 'Khách hàng, nhóm giá, địa chỉ, hạn mức + nợ đầu kỳ (khách còn nợ tiệm). Khớp khách theo SĐT. Nợ vào sổ công nợ bằng phiếu NĐ-…, chỉ cho khách chưa có giao dịch.')}
                   {card('ncc', 'Nhà cung cấp, MST, chiết khấu mặc định + nợ phải trả đầu kỳ (tiệm còn nợ NCC). Khớp theo SĐT; chỉ NCC chưa có phiếu nhập.')}
                   {card('tt', 'Thuộc tính dùng chung: mỗi giá trị một dòng (tiền tố, mã trong SKU, tên gọi khác). Chỉ thêm + sửa, không xoá qua file.')}
                   {card('nhom', 'Cây nhóm hàng 3 cấp + cách tính vốn, bảo hành, bộ mẫu hàng mới. Chỉ thêm + sửa (đổi tên theo Mã nhóm), không xoá, không đổi nhóm cha qua file.')}
-                  <div className="border border-line rounded-lg p-3 bg-surface" data-testid="card-pn"><h3 className="m-0 text-[14px] font-semibold">Phiếu nhập · Đơn mua NCC (chỉ xuất)</h3>
-                    <p className="text-[12px] text-muted my-1">Một hoặc nhiều phiếu, bảng phẳng cột – hàng (Chi tiết + Tổng phiếu): ở Mua hàng › Phiếu nhập / Đơn mua NCC, nút Excel ▾ (đã chọn · đang lọc · theo ngày + NCC).</p>
-                    <a className="btn" href="#/mua-hang">Mở Mua hàng →</a></div>
-                </div>
+                </tbody></table></div>
                 <p className="text-[12.5px] m-0" data-testid="min-file"><b>Chép từ sổ tay?</b> File danh mục tối thiểu chỉ cần cột <b>Tên hàng</b> (thêm Giá lẻ, Tồn đầu nếu có). Nhóm, đơn vị, thương hiệu, hàng nhiều loại: máy gợi ý ở bước Kiểm tra, anh/chị duyệt từng gợi ý.</p>
+                <details data-testid="nx-guide"><summary className="font-semibold cursor-pointer min-h-11 flex items-center">Hướng dẫn điền file (số tiền, số lượng, 3 trang danh mục, file không theo mẫu, cột từng mẫu)…</summary>
                 <ul className="text-[12.5px] text-muted pl-5 my-1 space-y-0.5">
                   <li>File mẫu có sheet <b>Hướng dẫn</b>, sheet <b>Danh sách</b> cho ô xổ (nhóm, thuộc tính, cách tính vốn); dòng 2 là ví dụ (dòng bắt đầu bằng # được bỏ qua). File Danh mục hàng có thêm sheet <b>Thuộc tính</b>.</li>
                   <li><b>Số tiền</b>: 38.000 · 38,000 · 38000 đều là 38.000đ. <b>Số lượng, hệ số</b>: 2,5 hoặc 2.5 đều là hai phẩy năm.</li>
@@ -175,6 +180,7 @@ export function ImportPage() {
                 <details><summary className="font-semibold cursor-pointer min-h-8">Cột mẫu Nhà cung cấp + nợ đầu kỳ</summary>{guide(COLS_NCC)}</details>
                 <details><summary className="font-semibold cursor-pointer min-h-8">Cột mẫu Thuộc tính dùng chung (cũng là sheet Thuộc tính của file danh mục)</summary>{guide(COLS_TT)}</details>
                 <details><summary className="font-semibold cursor-pointer min-h-8">Cột mẫu Nhóm hàng</summary>{guide(COLS_NHOM)}</details>
+                </details>
                 <div className="flex justify-end"><button className="btn pri" id="go2" onClick={() => setStep(2)}>Tiếp: tải file lên →</button></div>
               </>}
 
@@ -195,11 +201,10 @@ export function ImportPage() {
                           : <button className="btn sm" id={'u-' + l.no} onClick={() => setUndo(l)}>Hoàn tác lô</button>}</td></tr>))}</tbody></table></div>)}
             </>}
         </div>
-      </main>
-      <Drawer open={drawer} onClose={() => setDrawer(false)} />
+      </div>
       {undo && <UndoModal lot={undo} onClose={() => setUndo(null)} onDone={(m) => { setUndo(null); pos.toast(m); lots.refetch(); qc.invalidateQueries({ queryKey: ['catalog'] }); setFkey((n) => n + 1); }} />}
       {xl && <XlExport cfg={xl} sc="all" onClose={() => setXl(null)} />}
-    </div>
+    </SysShell>
   );
 }
 
@@ -211,8 +216,8 @@ function UndoModal({ lot, onClose, onDone }: { lot: Lot; onClose: () => void; on
     try { await api.post(`imports/${lot.id}/undo`); onDone('Đã hoàn tác lô ' + lot.no); } catch (e) { setErr(e instanceof ApiErr ? e.message : String(e)); } finally { setBusy(false); }
   };
   return (
-    <Modal size="sm" title={'Hoàn tác lô ' + lot.no} onClose={onClose}
-      footer={<><button className="btn" onClick={onClose}>Không</button><button className="btn pri" id="u-ok" disabled={busy || !!err} onClick={go}>Hoàn tác lô {lot.no}</button></>}>
+    <Modal fit size="sm" title={'Hoàn tác lô ' + lot.no} onClose={onClose}
+      footer={<><button className="btn" onClick={onClose}>Huỷ</button><button className="btn pri" id="u-ok" disabled={busy || !!err} onClick={go}>Hoàn tác lô {lot.no}</button></>}>
       <div data-testid="undo">
         <p className="mt-0">{lot.file} · {fmt(lot.counts?.new ?? 0)} mới · {fmt(lot.counts?.upd ?? 0)} cập nhật</p>
         <ul className="pl-5">{lot.kind === 'ton' ? <li>Ghi phiếu đảo cho phiếu tồn đầu (sổ kho không xoá dòng)</li> : PEOPLE(lot.kind)

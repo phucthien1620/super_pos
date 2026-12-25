@@ -2,8 +2,10 @@
    Dòng "Chung" (giá · kho dùng chung, nút Sửa → hộp 5 tick) · khối Khai loại (Khai.tsx) · Bảng loại: chip lọc theo thuộc tính (G-4)
    · Điền n loại (theo lọc) · Cột ▾ · bảng loại (tiêu đề đứng yên) · chi tiết ▸ = khối Giá · kho của hàng thường (ô chung mờ) + mô tả riêng + Tách ra hàng riêng.
    Ô mờ = theo chung; gõ = riêng loại này ●; ↺ = trả về chung; - = bỏ qua. Ô đã sửa so với lúc mở tô vàng + "cũ …". */
-import { Fragment, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { applyPaste, cmOf, P, GR, grK, khuonOf, money, parseStk, pasteParse, qf, setSz, uniq, vkeys, vnE } from '../lib/items';
+import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { ChevronLeft, ChevronRight, X } from 'lucide-react';
+import { Drop, Item as DItem } from '../ui/Drop';
+import { applyPaste, cmOf, P, GR, grK, money, parseStk, pasteParse, nat, qf, setSz, uniq, vkeys, vnE } from '../lib/items';
 import { SzIn } from './SzTools';
 import { fmtSz } from '../lib/size';
 import { ccNum } from '../lib/cc';
@@ -13,7 +15,7 @@ import { norm } from '../lib/search';
 import type { ChF, Product, TStep, Tiers } from '../lib/types';
 import { preFilter, specHit, specPre, vparts } from '../lib/variant';
 import { Combo } from '../ui/Combo';
-import { Modal } from '../ui/Modal';
+import { Modal, K } from '../ui/Modal';
 import { cellPx, cmGet, cmKey, cmSet, DecIn, gsK, gsOf, Item, Items, n2, numv, ovE, PCell, sfx, tidy, tierTxt, UIn, UL, usePref } from './PriceBlock';
 import { lab, specToks } from '../lib/attr';
 import { HelpBtn } from '../ui/Help';
@@ -22,11 +24,13 @@ import { Khung } from './Khung';
 import { kHow, kPrice, kRowOf, kSplitKey, soIdx } from '../lib/khung';
 import { Gallery, mainImg, Pic } from './Gallery';
 import { usePos } from '../pos/usePos';
+import { kgFrom } from '../lib/kg';
+import { KgIn } from './KgIn';
 
 const CMN = { bq: 'Bình quân', cd: 'Cố định' } as const;
 type FD = [ChF, string, 't' | 'n' | 'u' | 'g' | 'b' | 'c' | 'i'];
-export const FS: FD[] = [['alias', 'Tên phụ', 't'], ['spec', 'Thông số', 't'], ['sz', 'Kích thước', 't'], ['u', 'Đơn vị quy đổi', 'u'], ['gp', 'Giá nhóm', 'g'], ['tier', 'Bậc thang', 'b'],
-  ['cm', 'Cách tính vốn', 'c'], ['min', 'Tồn tối thiểu', 'n'], ['shelf', 'Kệ', 't'], ['img', 'Ảnh', 'i']];
+export const FS: FD[] = [['alias', 'Tên phụ', 't'], ['spec', 'Quy cách (chữ)', 't'], ['sz', 'Kích thước', 't'], ['u', 'Đơn vị quy đổi', 'u'], ['gp', 'Giá nhóm', 'g'], ['tier', 'Bậc thang', 'b'],
+  ['cm', 'Cách tính vốn', 'c'], ['min', 'Tồn tối thiểu', 'n'], ['shelf', 'Kệ', 't'], ['kg', 'Cân nặng tịnh', 'n'], ['img', 'Ảnh', 'i']];
 const LB = Object.fromEntries(FS.map((f) => [f[0], f[1]])) as Record<ChF, string>;
 export const chung = (E: Product, f: ChF) => E.ch?.[f] !== false;
 /* số ô riêng ● của loại */
@@ -35,7 +39,6 @@ const nOv = (E: Product, k: string) => {
   return Object.entries(o).reduce((n, [f, v]) => n + (f === 'ugp' ? Object.values(v as Record<string, Record<string, number>>).reduce((m, x) => m + Object.keys(x).length, 0)
     : v && typeof v === 'object' && !Array.isArray(v) && f !== 'tiers' ? Object.keys(v).length : 1), 0) + (E.variants!.min?.[k] != null ? 1 : 0);
 };
-const hasOv = (E: Product, f: ChF) => vkeys(E).some((k) => (f === 'min' ? E.variants!.min?.[k] != null : f === 'tier' ? E.variants!.ov?.[k]?.tiers != null : f === 'u' ? !!E.variants!.ov?.[k]?.u : f === 'gp' ? !!E.variants!.ov?.[k]?.gp : E.variants!.ov?.[k]?.[f as 'alias'] != null));
 
 /* "Xem thay đổi": cũ → mới */
 export function varChanges(E: Product, o: Product | null): string[] {
@@ -64,6 +67,19 @@ export function varChanges(E: Product, o: Product | null): string[] {
   for (const k of Object.keys(OV?.stock ?? {})) if (V.stock[k] === undefined) out.push(`Bỏ loại ${vnE(o, k)}`);
   return out;
 }
+
+/* HHG-1 W3 ("đồng ý" 2026-12-05): trạng thái riêng của loại — Ngừng bán: POS ẩn, không vào Sắp hết / Cần mua, vẫn kiểm kho ·
+   Chưa bán (NCC có): POS ô xám ghi khách hỏi, không kiểm kho, chưa cần giá (chỉ Chủ / Người nhà đặt) */
+function StSel({ E, k, i, up }: { E: Product; k: string; i: number; up: () => void }) {
+  const st = E.variants!.ov?.[k]?.st ?? '', mgr = usePos().role !== 'nv';
+  return <select className={`fld !h-7 max-sm:!h-11 !w-auto ${st ? 'chg' : ''}`} id={'vst-' + i} data-col="st" aria-label={'Trạng thái ' + vnE(E, k)} value={st}
+    onChange={(e) => { const w = ovE(E, k), v = e.target.value as '' | 'ngung' | 'ncc'; if (v) w.st = v; else delete w.st; tidy(E, k); up(); }}>
+    <option value="">Đang bán</option><option value="ngung">Ngừng bán</option>{(mgr || st === 'ncc') && <option value="ncc">Chưa bán (NCC có)</option>}</select>;
+}
+/* CN-1: cân nặng tịnh riêng của loại (trống = theo hàng) */
+const KgCell = ({ E, k, id, up }: { E: Product; k: string; id: string; up: () => void }) =>
+  <KgIn id={id} col="kg" label={'Cân nặng tịnh ' + vnE(E, k)} ph={E.units[0].kg ? 'theo hàng ' + String(E.units[0].kg).replace('.', ',') : 'kg'} v={E.variants!.ov?.[k]?.kg}
+    set={(x) => { const w = ovE(E, k); if (x) w.kg = x; else delete w.kg; tidy(E, k); up(); }} />;
 
 /* ô một trường chữ / số của loại (mờ = chung; gõ = riêng ●; - = để trống) */
 export function TCell({ E, k, f, id, up }: { E: Product; k: string; f: 'alias' | 'spec' | 'shelf' | 'min'; id: string; up: () => void }) {
@@ -103,7 +119,7 @@ export function TierModal({ E, k, up, onClose, toast }: { E: Product; k: string 
   return <Modal size="md" title={<>Bậc thang · {k ? vnE(E, k) : E.variants ? 'chung mọi loại' : E.name || 'hàng mới'} {k && <span className={`tag ${own ? 'solid' : ''}`}>{own ? '● riêng' : chung(E, 'tier') ? 'đang theo chung' : 'chưa có'}</span>}</>} onClose={onClose}
     footer={<>{own && <button className="btn" id="tr-reset" onClick={() => { delete ovE(E, k!).tiers; tidy(E, k!); up(); onClose(); }}>↺ Theo chung</button>}
       {k && <button className="btn" id="tr-none" onClick={() => { ovE(E, k).tiers = {}; up(); onClose(); }}>- Không bậc</button>}<span className="flex-1" />
-      <button className="btn" onClick={onClose}>Huỷ</button><button className="btn pri" id="tr-ok" onClick={ok}>LƯU · Ctrl+Enter</button></>}>
+      <button className="btn" onClick={onClose}>Huỷ</button><button className="btn pri" id="tr-ok" onClick={ok}>LƯU<K>Ctrl+Enter</K></button></>}>
     <div onKeyDown={(e) => {
       if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); e.stopPropagation(); ok(); }
       else if (e.altKey && /^[1-9]$/.test(e.key) && +e.key <= gs.length) { e.preventDefault(); setTg(+e.key - 1); }
@@ -146,18 +162,31 @@ function TVal({ x, id, label, f, cm, mu, un, onCm, onV }: { x: TStep; id: string
     {x.t === 'đ' && (sub ? <button type="button" className={`btn sm !h-6 !px-1 !text-[11px] ${cm === 'main' ? 'pri' : ''}`} id={id + '-m'} aria-pressed={cm === 'main'} aria-label={`${label}: gõ theo ${cm === 'main' ? 'giá 1 ' + mu : 'giá 1 ' + un} · bấm để đổi`} onClick={() => onCm(cm === 'main' ? 'row' : 'main')}>đ/{cm === 'main' ? mu : un}</button> : 'đ')}</>;
 }
 
-/* hộp "Chung": 5 trường giá · kho dùng chung (☑ chung = ô loại mờ; ☐ = mỗi loại tự điền, để trống được) */
-export function ChungModal({ E, up, onClose, onTier, setCh, cm, unitsEd, toast }: {
-  E: Product; up: () => void; onClose: () => void; onTier: () => void; setCh: (f: ChF, on: boolean) => void; cm: ReactNode; unitsEd: ReactNode; toast: (t: string) => void;
+/* HHV-1 V3: phần "Chung" hiện thẳng trên bảng loại (thay hộp Sửa): đơn vị quy đổi · nhóm giá · bậc · tối thiểu · cách tính vốn.
+   tick "chung" = mọi loại dùng (ô loại mờ, gõ ở loại = riêng ●) · bỏ tick = mỗi loại tự điền. Điện thoại: thu 1 dòng tóm tắt. */
+export function ChungBox({ E, up, onTier, setCh, cm, unitsEd, toast }: {
+  E: Product; up: () => void; onTier: () => void; setCh: (f: ChF, on: boolean) => void; cm: ReactNode; unitsEd: ReactNode; toast: (t: string) => void;
 }) {
   const gs = gsOf(E), left = GR().filter((g) => !gs.includes(g));
-  const row = (f: ChF, body: ReactNode) => <div className="grid grid-cols-[130px_minmax(0,1fr)] gap-2 items-start border-b border-line py-1.5" data-f={f}>
-    <label className="inline-flex items-center gap-1.5 font-medium"><input type="checkbox" id={'ch-' + f} checked={chung(E, f)} onChange={(e) => setCh(f, e.target.checked)} /> {LB[f]}</label>
-    <div className="min-w-0">{chung(E, f) ? body : <span className="text-[11.5px] text-muted italic">mỗi loại tự điền (để trống được) · thêm cột ở bảng loại</span>}</div></div>;
-  return <Modal size="lg" title={'Giá · kho dùng chung · ' + (E.name || 'hàng mới')} onClose={onClose}
-    footer={<><span className="flex-1" /><button className="btn pri" id="chung-ok" onClick={onClose}>XONG · Ctrl+Enter</button></>}>
-    <div data-testid="chung-box" onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); e.stopPropagation(); onClose(); } }}>
-      <p className="text-[11.5px] text-muted mt-0">☑ chung = mọi loại dùng (gõ ở loại = riêng ●) · ☐ = mỗi loại tự điền · giá lẻ luôn riêng</p>
+  const [open] = useState(() => typeof matchMedia === 'undefined' || matchMedia('(min-width: 768px)').matches);
+  const chTxt = () => {
+    const a: string[] = [];
+    a.push(chung(E, 'u') ? E.units.map((u, i) => (i ? `${u.n}=${u.f ? n2(u.f) : 'mỗi loại'}${u.disc ? ' −' + n2(u.disc) + '%' : ''}` : u.n)).join(' · ') : 'đơn vị: mỗi loại');
+    a.push(!gs.length ? 'chưa có nhóm giá' : chung(E, 'gp') ? gs.map((g) => `${g} −${n2(E.gp![g].pct ?? Math.round((1 - grK(g)) * 100))}%${E.gp![g].pct == null ? ' (gợi ý)' : ''}`).join(' · ') : 'giá nhóm: mỗi loại');
+    a.push(chung(E, 'tier') ? tierTxt(E.tiers) : 'bậc: mỗi loại');
+    a.push(chung(E, 'min') ? `tối thiểu ${E.min || '—'}` : 'tối thiểu: mỗi loại');
+    a.push(chung(E, 'cm') ? `vốn ${E.costMode === 'cd' ? 'cố định' : E.costMode === 'bq' ? 'bình quân' : 'theo nhóm'}` : 'vốn: mỗi loại');
+    return a.join(' · ');
+  };
+  const row = (f: ChF, body: ReactNode) => <div className="grid grid-cols-[120px_minmax(0,1fr)] max-sm:grid-cols-1 gap-x-2 gap-y-0.5 items-start border-t border-line first:border-t-0 py-1" data-f={f}>
+    <span className="font-medium text-[12.5px] pt-1">{LB[f]}</span>
+    <div className="min-w-0 flex flex-wrap items-center gap-x-2 gap-y-1">{chung(E, f) ? body : <span className="text-[11.5px] text-muted italic">mỗi loại tự điền (để trống được) · cột ở bảng loại</span>}
+      <label className="inline-flex items-center gap-1 text-[11.5px] text-muted ml-auto"><input type="checkbox" id={'ch-' + f} checked={chung(E, f)} onChange={(e) => setCh(f, e.target.checked)} /> chung mọi loại</label></div></div>;
+  return <details className="border border-line rounded-lg mb-2 group" open={open} data-testid="chung">
+    <summary className="flex items-center gap-2 px-2 py-1.5 min-h-10 cursor-pointer text-[12.5px] list-none"><b className="whitespace-nowrap">Chung cho mọi loại</b>
+      <span className="flex-1 min-w-0 truncate text-muted group-open:hidden" id="chung-t">{chTxt()}</span><span className="hidden group-open:inline flex-1 text-[11.5px] text-muted">loại nào gõ riêng thì theo riêng · giá lẻ luôn riêng</span>
+      <span className="text-muted text-[12px] whitespace-nowrap"><span className="group-open:hidden">Sửa ▸</span><span className="hidden group-open:inline">Thu ▴</span></span></summary>
+    <div className="px-2 pb-1.5" data-testid="chung-box">
       {row('u', unitsEd)}
       {row('gp', <div className="flex flex-wrap items-center gap-1.5" data-testid="d-g">{!gs.length && <span className="text-[11.5px] text-muted">chưa có nhóm (mọi khách mua giá Lẻ)</span>}
         {gs.map((g, i) => <span key={g} className="inline-flex items-center gap-1">{g} −<DecIn className="fld !h-7 !w-14 text-right" id={'dg-' + i} aria-label={`% giảm ${g} chung`} v={E.gp![g].pct} placeholder={String(Math.round((1 - grK(g)) * 100))}
@@ -168,20 +197,29 @@ export function ChungModal({ E, up, onClose, onTier, setCh, cm, unitsEd, toast }
       {row('min', <DecIn className="fld !h-7 !w-20 text-right" id="e-min" aria-label="Tồn tối thiểu chung" v={E.min || null} set={(x) => { E.min = x ?? 0; up(); }} />)}
       {row('cm', cm)}
     </div>
-  </Modal>;
+  </details>;
 }
 
-/* cột phải của hàng nhiều loại */
-export function VarList({ E, orig, up, toast, onChung, onTier, detail, isNew, stk, setStk }: {
-  E: Product; orig: Product | null; up: () => void; toast: (t: string) => void; onChung: () => void; onTier: (k: string) => void;
+/* HHV-1 (DUYỆT WIREFRAME hhv-1.html, "đồng ý HHV-1" 2026-11-25): khung 2 "Loại & giá" của hàng nhiều loại.
+   Thuộc tính thu 1 dòng (Sửa thuộc tính) · phần Chung hiện thẳng · chip lọc + Tìm loại + Công cụ ▾ một hàng
+   · bảng loại theo bộ cột Giá / Kho / Nhận diện / Tất cả (cột Loại dính trái, cuộn ngang trong khung) · chi tiết loại ở ngăn phải / màn riêng (điện thoại), ‹ › đổi loại. */
+export const vlKhai = { open: () => {} }; /* Alt+A ở hồ sơ: mở khai thuộc tính rồi focus ô thêm */
+type VTab = 'g' | 'k' | 'n' | 'all';
+const TABS: [VTab, string][] = [['g', 'Giá'], ['k', 'Kho'], ['n', 'Nhận diện'], ['all', 'Tất cả']];
+const TF: Record<Exclude<VTab, 'all'>, ChF[]> = { g: ['gp', 'u', 'tier'], k: ['min', 'cm', 'shelf', 'kg'], n: ['alias', 'spec', 'sz', 'img'] };
+const edAll = () => { try { return localStorage.getItem('spos.ed.all') === 'true'; } catch { return false; } };
+export function VarList({ E, orig, up, toast, chungBox, onTier, detail, isNew, stk, setStk }: {
+  E: Product; orig: Product | null; up: () => void; toast: (t: string) => void; chungBox: ReactNode; onTier: (k: string) => void;
   detail: (k: string, i: number, pf: string) => ReactNode; isNew: boolean; stk: Record<string, string>; setStk: (m: Record<string, string>) => void;
 }) {
   const V = E.variants!, A = V.attrs, OV = orig?.variants, mu = E.units[0].n, mgr = usePos().canCost;
-  const [sel, setSel] = useState<Record<number, string[]>>({}), [q, setQ] = useState(''), [open, setOpen] = useState<Record<string, boolean>>({});
+  const [sel, setSel] = useState<Record<number, string[]>>({}), [q, setQ] = useState(''), [cur, setCur] = useState<{ k: string; m?: boolean } | null>(null);
   const [paste, setPaste] = useState(false), [ptxt, setPtxt] = useState('');
-  const [ff, setFf] = useState('p'), [fv, setFv] = useState(''), [colx, setColx] = usePref<string>('spos.hs.cols', '');
+  const [ff, setFf] = useState('p'), [fv, setFv] = useState(''), [fillOn, setFillOn] = useState(false), [tab, setTab] = usePref<VTab>('spos.hs.tab', 'g');
   const [sh] = usePref<'d' | 'p'>('spos.hs.sh', 'd');
   const all = vkeys(E), tk = specToks(q);
+  const [kOpen, setKOpen] = useState(() => !all.length || edAll());
+  vlKhai.open = () => { setKOpen(true); setTimeout(() => document.getElementById('a-new')?.focus(), 30); };
   /* O-1: từ số chưa khớp đúng loại nào → khớp đầu số (mờ, xếp dưới) */
   const pf = preFilter(all.filter((k) => A.every((_, i) => !sel[i]?.length || sel[i].includes(vparts(k)[i]))), tk, (k, t) => kHit(E, k, [t]), (k, t) => specPre(E, k, t)), ks = pf.list;
   const cdOf = (k: string) => (V.ov?.[k]?.cm ?? cmOf(E)) === 'cd', anyCd = all.some(cdOf), stN = 'Tồn'; /* V2-3: luôn là tồn hiện tại */
@@ -193,18 +231,16 @@ export function VarList({ E, orig, up, toast, onChung, onTier, detail, isNew, st
   const [cnt, setCnt] = useState(false), [lim, setLim] = useState(40), si = soIdx(E), kh = si >= 0 ? A[si].kh : undefined;
   /* T-3: loại nằm trong Khung & giá → dòng dải + giá theo khung; sửa tay = ● riêng (ov.po), khung không đè */
   const kInfo = (k: string) => { if (!kh) return null; const { b, n } = kSplitKey(E, k), r = kRowOf(kh.rows, b, n); return r ? { r, b, n, p: kPrice(kh.rows, kh.rnd, b, n) } : null; };
-  const g0 = gsOf(E)[0], cols = FS.filter(([f]) => (!chung(E, f) || hasOv(E, f) || colx.split(',').includes(f) || (f === 'sz' && !!khuonOf(E.cat).k) /* HH-1: nhóm có khuôn kích thước → hiện sẵn */) && !(f === 'gp' && !g0) && !(f === 'u' && chung(E, 'u') && !E.units[1]));
-  const chTxt = () => {
-    const a: string[] = [], tc = (t: Tiers | undefined) => tierTxt(t);
-    a.push(chung(E, 'u') ? E.units.map((u, i) => (i ? `${u.n}=${u.f ? n2(u.f) : 'mỗi loại'}${u.disc ? ' −' + n2(u.disc) + '%' : ''}` : u.n)).join(' · ') : 'đơn vị: mỗi loại');
-    a.push(!gsOf(E).length ? 'chưa có nhóm giá' : chung(E, 'gp') ? gsOf(E).map((g) => `${g} −${n2(E.gp![g].pct ?? Math.round((1 - grK(g)) * 100))}%${E.gp![g].pct == null ? ' (gợi ý)' : ''}`).join(' · ') : 'giá nhóm: mỗi loại');
-    a.push(chung(E, 'tier') ? tc(E.tiers) : 'bậc: mỗi loại');
-    a.push(chung(E, 'min') ? `tối thiểu ${E.min || '—'}` : 'tối thiểu: mỗi loại');
-    a.push(chung(E, 'cm') ? `vốn ${E.costMode === 'cd' ? 'cố định' : E.costMode === 'bq' ? 'bình quân' : 'theo nhóm'}` : 'vốn: mỗi loại');
-    return a.join(' · ');
-  };
+  /* HHV-1 V4: cột theo thẻ; "Tất cả" = mọi cột dùng được (cuộn ngang) */
+  const g0 = gsOf(E)[0], okF = (f: ChF) => !(f === 'gp' && !g0) && !(f === 'u' && chung(E, 'u') && !E.units[1]);
+  const cols = FS.filter(([f]) => okF(f) && (tab === 'all' || TF[tab].includes(f)));
+  const showT = tab === 'k' || tab === 'all' /* HHG-1 W3 cột Trạng thái */, showP = tab === 'g' || tab === 'all', showS = tab !== 'n', showV = vcOn && (tab === 'k' || tab === 'all');
+  const fills: [string, string, VTab[]][] = [['p', 'Giá lẻ', ['g']], ...(vcOn ? [['v', anyVd ? (anyCd ? 'Vốn (CĐ / đầu)' : 'Vốn đầu') : 'Vốn (cố định)', ['k']] as [string, string, VTab[]]] : []), ['s', stN, ['g', 'k']],
+    ['min', 'Tồn tối thiểu', ['k']], ['shelf', 'Kệ', ['k']], ['alias', 'Tên phụ', ['n']], ['spec', 'Quy cách (chữ)', ['n']]];
+  const fOpts = fills.filter((x) => tab === 'all' || x[2].includes(tab)), ff1 = fOpts.some((x) => x[0] === ff) ? ff : fOpts[0]?.[0] ?? 'p';
   const clr = () => { setSel({}); setQ(''); setTimeout(() => document.getElementById('v-q')?.focus()); };
   const fill = () => {
+    const ff = ff1;
     if (!fv.trim()) { toast('Gõ giá trị để điền'); return; }
     if (ff === 's') { const x = parseStk(E, fv); if (!x || 'err' in x) { toast(`${stN}: ${x && 'err' in x ? x.err : 'gõ số'}`); return; } setStk({ ...stk, ...Object.fromEntries(ks.map((k) => [k, fv.trim()])) }); toast(`Đã điền ${stN} cho ${ks.length} loại${ks.length < all.length ? ' đang lọc' : ''} · LƯU để ra phiếu điều chỉnh`); return; }
     if (ff === 'v') { const v = ccNum(fv), n = ks.filter(vOk); V.cost ??= {}; for (const k of n) { if (v) V.cost[k] = v; else delete V.cost[k]; } up(); toast(`Đã điền ${anyVd ? (anyCd ? 'Vốn' : 'Vốn đầu') : 'Vốn cố định'} cho ${n.length} loại`); return; }
@@ -215,11 +251,16 @@ export function VarList({ E, orig, up, toast, onChung, onTier, detail, isNew, st
     }
     up(); toast(`Đã điền ${ff === 'p' ? 'Giá lẻ' : LB[ff as ChF]} cho ${ks.length} loại${ks.length < all.length ? ' đang lọc' : ''}`);
   };
-  /* Enter → cùng cột, loại dưới; Alt+→ / Alt+← mở / đóng chi tiết */
+  /* HHV-1 V6: chi tiết loại ở ngăn phải (máy tính) / màn riêng (điện thoại) */
+  const ci = cur ? ks.indexOf(cur.k) : -1;
+  const opn = (k: string, m = false) => { setCur({ k, m }); setTimeout(() => document.getElementById('dw-x')?.focus(), 30); };
+  const step = (d: number) => { const nx = ks[ci + d]; if (cur && nx) setCur({ ...cur, k: nx }); };
+  const shut = () => { const k = cur?.k; setCur(null); if (k) setTimeout(() => document.querySelector<HTMLElement>(`[data-k="${CSS.escape(k)}"] [data-op]`)?.focus(), 30); };
+  /* Enter → cùng cột, loại dưới; Alt+→ mở chi tiết · Alt+← đóng */
   const nav = (e: KeyboardEvent<HTMLTableElement>) => {
     const t = e.target as HTMLElement, tr = t.closest('tr[data-k]') as HTMLElement | null; if (!tr) return;
     const k = tr.dataset.k!;
-    if (e.altKey && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) { e.preventDefault(); setOpen({ ...open, [k]: e.key === 'ArrowRight' }); return; }
+    if (e.altKey && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) { e.preventDefault(); if (e.key === 'ArrowRight') opn(k); else setCur(null); return; }
     if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && !e.altKey && t instanceof HTMLInputElement && t.dataset.col) { /* T-4: ←→ ở đầu / cuối ô = sang cột */
       const r = e.key === 'ArrowRight', at = t.selectionStart ?? 0; if (r ? at < t.value.length : at > 0) return;
       const cs = [...tr.querySelectorAll<HTMLInputElement>('input[data-col]')], nx = cs[cs.indexOf(t) + (r ? 1 : -1)]; if (nx) { e.preventDefault(); nx.focus(); nx.select(); } return;
@@ -230,54 +271,78 @@ export function VarList({ E, orig, up, toast, onChung, onTier, detail, isNew, st
   };
   const cell = (k: string, i: number, f: ChF) => {
     if (f === 'alias' || f === 'spec' || f === 'shelf' || f === 'min') return <TCell E={E} k={k} f={f} id={`c-${f}-${i}`} up={up} />;
-    if (f === 'u') return chung(E, 'u') ? <UIn E={E} k={k} j={1} pf="" up={up} tb /> /* đơn vị riêng: chỉ xem, sửa trong chi tiết ▸ */
+    if (f === 'u') return chung(E, 'u') ? <UIn E={E} k={k} j={1} pf="" up={up} tb /> /* đơn vị riêng: chỉ xem, sửa trong chi tiết */
       : <span className="text-[11.5px] text-muted whitespace-nowrap" id={'cs-u-' + i}>{UL(E, k).slice(1).map((u) => `${u.n}=${u.f ? n2(u.f) : '?'}`).join(' · ') || '—'}</span>;
+    if (f === 'kg') return <KgCell E={E} k={k} id={'c-kg-' + i} up={up} />;
     if (f === 'sz') return <SzIn id={'c-sz-' + i} tb label={'Kích thước riêng ' + vnE(E, k)} v={V.ov?.[k]?.sz} cat={E.cat} ph={E.sz?.length ? 'theo hàng: ' + fmtSz(E.sz) : '—'} onV={(v) => { setSz(E, k, v); up(); }} />; /* HH-1 */
     if (f === 'gp') return <PCell E={E} k={k} j={0} g={g0} id={'vg0-' + i} col="g0" sh={sh} up={up} toast={toast} />;
     const o = V.ov?.[k];
-    if (f === 'tier') return <button className={`btn sm !h-7 ${o?.tiers != null ? 'pri sel-on' : ''}`} id={'ct-' + i} onClick={() => onTier(k)}>{o?.tiers != null ? `● riêng · ${tierN(o.tiers) ? tierN(o.tiers) + ' bậc' : 'không bậc'}` : chung(E, 'tier') ? 'chung' : 'không bậc'}</button>;
+    if (f === 'tier') return <button className={`btn sm !h-7 whitespace-nowrap ${o?.tiers != null ? 'pri sel-on' : ''}`} id={'ct-' + i} onClick={() => onTier(k)}>{o?.tiers != null ? `● riêng · ${tierN(o.tiers) ? tierN(o.tiers) + ' bậc' : 'không bậc'}` : chung(E, 'tier') ? 'chung' : 'không bậc'}</button>;
     if (f === 'cm') return <select className="fld !h-7 !w-auto" id={'cc-' + i} aria-label={'Cách tính vốn ' + vnE(E, k)} value={o?.cm ?? ''} onChange={(e) => { const w = ovE(E, k); if (e.target.value) w.cm = e.target.value as 'bq' | 'cd'; else delete w.cm; tidy(E, k); up(); }}>
       <option value="">{chung(E, 'cm') ? 'chung' : 'theo hàng'} ({CMN[cmOf(E)]})</option>
       {(['bq', 'cd'] as const).filter((x) => x !== cmOf(E) || x === o?.cm).map((x) => <option key={x} value={x}>● {x === 'bq' ? 'bình quân' : 'cố định'}</option>)}</select>;
     /* HH-7: bật ảnh riêng → 3 ảnh riêng của loại (loại đã lưu); tắt / chưa có ảnh riêng = dùng ảnh của hàng */
     const live = !isNew && orig?.variants?.stock[k] !== undefined ? P(E.id) ?? null : null, mi = live && mainImg(live);
     return <span className="inline-flex items-center gap-1.5 flex-wrap">
-      <button className={`btn sm !h-7 ${o?.img ? 'pri sel-on' : ''}`} id={'ci-' + i} aria-pressed={!!o?.img} aria-label={'Ảnh riêng ' + vnE(E, k)} title="Ảnh riêng loại này (tắt: dùng ảnh của hàng)" onClick={() => { const w = ovE(E, k); if (w.img) delete w.img; else w.img = true; tidy(E, k); up(); }}>{o?.img ? '● ảnh riêng' : 'ảnh hàng'}</button>
+      <button className={`btn sm !h-7 whitespace-nowrap ${o?.img ? 'pri sel-on' : ''}`} id={'ci-' + i} aria-pressed={!!o?.img} aria-label={'Ảnh riêng ' + vnE(E, k)} title="Ảnh riêng loại này (tắt: dùng ảnh của hàng)" onClick={() => { const w = ovE(E, k); if (w.img) delete w.img; else w.img = true; tidy(E, k); up(); }}>{o?.img ? '● ảnh riêng' : 'ảnh hàng'}</button>
       {o?.img ? (live ? <Gallery small p={live} v={k} mgr={mgr} toast={toast} onChange={() => { E.imgs = live.imgs; up(); }} /> : <span className="text-[11.5px] text-muted">lưu loại xong mới thêm ảnh</span>)
         : mi ? <span className="inline-flex items-center gap-1 opacity-50" title="Dùng ảnh của hàng"><Pic im={mi} className="w-8 h-8 rounded" /><span className="text-[11px]">theo hàng</span></span> : null}</span>;
   };
+  const pIn = (k: string, id: string, cls: string, ki: ReturnType<typeof kInfo>) => <input className={cls} id={id} data-col="p" inputMode="numeric" aria-label={'Giá lẻ ' + vnE(E, k)} placeholder="bắt buộc"
+    value={V.price[k] ? fmt(V.price[k]) : ''} onChange={(e) => { V.price[k] = money(e.target.value); if (ki) ovE(E, k).po = true; up(); }} />;
+  const kSum = A.map((a, i) => `${a.label}: ${nat(a.values.filter((v) => all.some((k) => vparts(k)[i] === v))).map((v) => lab(a, v)).join(' · ')}`).join(' — ');
+  const dw = cur && V.stock[cur.k] !== undefined && (() => {
+    const k = cur.k, i = all.indexOf(k), n = vnE(E, k), c = nOv(E, k), px = (cur.m ? 'm' : 'd') + i + '-';
+    return <aside className="min-w-0 md:border md:border-line md:rounded-lg p-2.5 max-md:fixed max-md:inset-0 max-md:z-50 max-md:overflow-auto max-md:bg-surface max-md:border-0 max-md:pb-20"
+      data-testid="v-dw" aria-label={'Chi tiết loại ' + n}>
+      <div className="flex items-center gap-1.5 pb-1">
+        <button className="btn sm max-md:hidden" id="dw-back" onClick={shut} title="Về bảng loại đầy đủ (Esc)"><ChevronLeft />Bảng loại</button>
+        <button className="btn sm !px-2" id="dw-prev" aria-label="Loại trước (Alt+↑)" disabled={ci <= 0} onClick={() => step(-1)}><ChevronLeft /></button>
+        <b className="flex-1 min-w-0 truncate text-[15px]" data-testid="dw-n" title={n}>{n}</b>{c > 0 && <span className="tag solid whitespace-nowrap">● {c} riêng</span>}
+        <button className="btn sm !px-2" id="dw-next" aria-label="Loại sau (Alt+↓)" disabled={ci < 0 || ci >= ks.length - 1} onClick={() => step(1)}><ChevronRight /></button>
+        <button className="btn sm !px-2" id="dw-x" aria-label="Đóng chi tiết loại (Esc)" onClick={shut}><X /></button></div>
+      <div className="text-[11px] text-muted mb-1">{ci >= 0 ? `${ci + 1} / ${ks.length}` : 'ngoài lọc'} · Alt+↑ / Alt+↓ đổi loại · Esc đóng</div>
+      {anyVd && !cdOf(k) && <div className="mb-1"><label className="lbl" htmlFor={px + 'vd'}>Vốn đầu / {mu} <span className="font-normal text-muted">(trống = chờ phiếu nhập)</span></label>{vIn(k, n, px + 'vd', 'fld !w-32 text-right')}</div>}
+      <div className="w-0 min-w-full overflow-x-auto">{detail(k, i, px)}</div>
+      <div className="md:hidden fixed inset-x-0 bottom-0 z-[51] p-1.5 bg-surface border-t border-line"><button className="btn pri w-full min-h-11" id="dw-ok" onClick={shut}>XONG · về danh sách loại</button></div>
+    </aside>;
+  })();
+  const tools = <Drop right testid="v-tools" className="btn sm" label={<>Công cụ ▾</>}>
+    <DItem testid="v-t-fill" k="Alt+F" onClick={() => { setFillOn(true); setTimeout(() => document.getElementById('fill-v')?.focus(), 30); }}>Điền hàng loạt…</DItem>
+    <DItem testid="v-t-paste" k="Alt+D" onClick={() => { setPaste(true); setTimeout(() => document.getElementById('e-paste')?.focus(), 30); }}>Dán bảng từ Excel…</DItem>
+    <DItem testid="v-t-count" k="Alt+E" onClick={() => setCnt(true)}>Đếm nhanh tồn</DItem>
+    <DItem testid="v-t-add" k="Alt+A" onClick={() => vlKhai.open()}>Thêm loại (giá trị thuộc tính)</DItem></Drop>;
   return <div data-testid="v-list" data-help="list">
-    <div className="flex items-start gap-2 border border-dashed border-line rounded-lg p-2 mb-2 text-[12.5px]" data-testid="chung"><span className="flex-1 min-w-0"><b>Chung:</b> <span id="chung-t">{chTxt()}</span></span>
-      <button className="btn sm" id="b-chung" onClick={onChung}>Sửa</button></div>
-    <Khai E={E} up={up} toast={toast} />
+    {all.length > 0 && !kOpen ? <div className="flex flex-wrap items-center gap-2 border-l-[3px] border-fg pl-2 py-1 mb-2 text-[12.5px]" data-testid="k-sum">
+      <span className="flex-1 min-w-0">{kSum} → <b>{all.length} loại</b></span>
+      <button className="btn sm" id="v-khai" aria-expanded={false} onClick={() => setKOpen(true)}>Sửa thuộc tính</button></div>
+      : <>{all.length > 0 && <div className="flex justify-end -mb-1"><button className="btn sm ghost" id="v-khai" aria-expanded onClick={() => setKOpen(false)}>Thu thuộc tính ▴</button></div>}<Khai E={E} up={up} toast={toast} /></>}
+    {chungBox}
     <Khung E={E} up={up} toast={toast} />
     {!all.length ? A.length > 0 && !paste && <p className="text-[12px] text-muted my-1">Có sẵn bảng giá hãng / Excel? <button className="btn sm" id="e-paste-t" onClick={() => { setPaste(true); setTimeout(() => document.getElementById('e-paste')?.focus()); }}>Dán bảng giá…</button></p> : <>
-    {/* Bảng loại · lọc gọn G-1 (DUYỆT WIREFRAME Hàng hoá · Bảng loại lọc gọn, 2026-10-25): chip lọc + Tìm loại + Bỏ lọc cùng hàng tiêu đề; hẹp thì tự xuống dòng */}
-    <div className="flex flex-wrap items-start gap-x-2.5 gap-y-1 mt-1 mb-1" data-testid="l-head">
-    <h3 className="flex items-center gap-1.5 text-[13.5px] font-bold m-0 min-h-7 whitespace-nowrap">Bảng loại <HelpBtn id="list" /><span id="f-cnt" className="text-[12px] font-normal inline-block tabular-nums" style={{ minWidth: String(all.length).length * 2 + 6 + 'ch' }} data-testid="v-n" title={ks.length === all.length ? 'Tất cả loại' : 'Đang lọc'}>{ks.length}/{all.length} loại</span></h3>
-    <div className="flex flex-wrap items-center gap-1.5 text-[12px] flex-[1_1_300px] min-w-0" data-testid="f-bar">{A.map((a, i) => { /* G-4: chip lọc theo thuộc tính ở thanh lọc bảng loại */
-      if (a.kind === 'so') return null; const vs = a.values.filter((v) => all.some((k) => vparts(k)[i] === v));
-      return <span key={a.key ?? i} className="inline-flex flex-wrap items-center gap-1" data-testid={'vals-' + i}><span className="text-muted">{a.label}{i > 2 ? ' (thuộc tính 4)' : ''}:</span>
-        {vs.map((v) => { const on = !!sel[i]?.includes(v), j = a.values.indexOf(v); return <button key={v} className={`rounded-full border px-2 py-0.5 cursor-pointer ${on ? 'sel-on' : 'border-line'}`} id={`vv-${i}-${j}`} aria-pressed={on}
-          onClick={() => setSel({ ...sel, [i]: on ? sel[i].filter((x) => x !== v) : [...(sel[i] ?? []), v] })}>{lab(a, v)}</button>; })}</span>;
-    })}
-      <input className="fld !h-7 flex-[1_1_130px] min-w-[110px] max-w-60" id="v-q" placeholder="Tìm loại: 8, M8 30, phi 21 · Esc bỏ lọc" value={q} onChange={(e) => setQ(e.target.value)}
+    {/* HHV-1 V5: chip lọc + Tìm loại (✕ bỏ lọc) + Công cụ ▾ một hàng */}
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1 mb-1 text-[12px]" data-testid="f-bar">
+      <h3 className="flex items-center gap-1.5 text-[13.5px] font-bold m-0 min-h-7 whitespace-nowrap">Bảng loại <HelpBtn id="list" /><span id="f-cnt" className="text-[12px] font-normal inline-block tabular-nums" style={{ minWidth: String(all.length).length * 2 + 6 + 'ch' }} data-testid="v-n" title={ks.length === all.length ? 'Tất cả loại' : 'Đang lọc'}>{ks.length}/{all.length} loại</span></h3>
+      <span className="max-md:hidden contents">{A.map((a, i) => { /* G-4: chip lọc theo thuộc tính */
+        if (a.kind === 'so') return null; const vs = nat(a.values.filter((v) => all.some((k) => vparts(k)[i] === v))); /* người dùng 2026-11-28: chip loại theo thứ tự tự nhiên */
+        return <span key={a.key ?? i} className="inline-flex flex-wrap items-center gap-1" data-testid={'vals-' + i}><span className="text-muted">{a.label}{i > 2 ? ' (thuộc tính 4)' : ''}:</span>
+          {vs.map((v) => { const on = !!sel[i]?.includes(v), j = a.values.indexOf(v); return <button key={v} className={`rounded-full border px-2 py-0.5 cursor-pointer ${on ? 'sel-on' : 'border-line'}`} id={`vv-${i}-${j}`} aria-pressed={on}
+            onClick={() => setSel({ ...sel, [i]: on ? sel[i].filter((x) => x !== v) : [...(sel[i] ?? []), v] })}>{lab(a, v)}</button>; })}</span>;
+      })}</span>
+      <span className="inline-flex items-center flex-[1_1_150px] min-w-[130px] max-w-72"><input className="fld !h-7 flex-1 min-w-0" id="v-q" placeholder="Tìm loại: 8, M8 30, phi 21" value={q} onChange={(e) => setQ(e.target.value)}
         onKeyDown={(e) => { if (e.key === 'Escape' && (q || Object.values(sel).some((x) => x?.length))) { e.preventDefault(); e.stopPropagation(); clr(); } }} />
-      <button className="btn sm" id="v-clr" data-k="b" title="Bỏ lọc tất cả, hiện mọi loại (Alt+B · Esc ở ô Tìm loại)" onClick={clr}>Bỏ lọc · Alt+B</button></div></div>
-    <div className="flex flex-wrap items-center gap-1.5 my-1 text-[12.5px]" data-testid="fill"><span className="text-[12px] text-muted">Điền các loại đang lọc <b className="inline-block min-w-[5ch] tabular-nums">({ks.length})</b>:</span>
-      <select className="fld !h-7 !w-auto" id="fill-f" aria-label="Trường điền hàng loạt" value={ff} onChange={(e) => setFf(e.target.value)}>
-        {[['p', 'Giá lẻ'], ...(vcOn ? [['v', anyVd ? (anyCd ? 'Vốn (CĐ / đầu)' : 'Vốn đầu') : 'Vốn (cố định)']] : []), ['s', stN], ['alias', 'Tên phụ'], ['spec', 'Thông số'], ['min', 'Tồn tối thiểu'], ['shelf', 'Kệ']].map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select>
-      <input className="fld !h-7 !w-24" id="fill-v" placeholder="giá trị / -" aria-label="Giá trị điền" value={fv} onChange={(e) => setFv(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); fill(); } }} />
-      <button className="btn sm" id="fill-b" onClick={fill}>Điền</button><span className="flex-1" />
-      <button className="btn sm" id="e-paste-t" data-k="d" aria-expanded={paste} onClick={() => { setPaste(!paste); setTimeout(() => document.getElementById('e-paste')?.focus()); }}>Dán bảng</button>
-      <button className="btn sm" id="b-count" data-k="e" onClick={() => setCnt(true)}>Đếm nhanh</button>
-      <details className="relative"><summary className="btn sm list-none cursor-pointer">Cột ▾</summary>
-        <div className="absolute right-0 z-20 bg-surface border border-line rounded p-1.5 shadow-[var(--sh)] text-[12px] whitespace-nowrap">{FS.map(([f, lb]) => {
-          const forced = !chung(E, f) || hasOv(E, f);
-          return <label key={f} className="flex items-center gap-1.5"><input type="checkbox" id={'col-' + f} checked={cols.some((c) => c[0] === f)} disabled={forced}
-            onChange={(e) => { const s = colx.split(',').filter((x) => x && x !== f); setColx((e.target.checked ? [...s, f] : s).join(',')); }} /> {lb}{forced ? ' (đang dùng)' : ''}</label>;
-        })}</div></details>
-    </div></>}
+        <button className="btn sm !px-1.5 ml-0.5" id="v-clr" data-k="b" aria-label="Bỏ lọc (Alt+B · Esc ở ô Tìm loại)" title="Bỏ lọc tất cả, hiện mọi loại (Alt+B · Esc ở ô Tìm loại)" onClick={clr}><X /></button></span>
+      {tools}
+      <span className="sr-only"><button tabIndex={-1} data-k="f" onClick={() => { setFillOn(true); setTimeout(() => document.getElementById('fill-v')?.focus(), 30); }}>Điền hàng loạt</button>
+        <button tabIndex={-1} data-k="d" onClick={() => { setPaste(!paste); setTimeout(() => document.getElementById('e-paste')?.focus(), 30); }}>Dán bảng</button>
+        <button tabIndex={-1} data-k="e" onClick={() => setCnt(true)}>Đếm nhanh</button></span>
+    </div>
+    {fillOn && <div className="flex flex-wrap items-center gap-1.5 my-1 text-[12.5px] border border-dashed border-line rounded-lg p-1.5" data-testid="fill"><span className="text-[12px] text-muted">Điền các loại đang lọc <b className="inline-block min-w-[5ch] tabular-nums">({ks.length})</b>:</span>
+      <select className="fld !h-7 !w-auto" id="fill-f" aria-label="Trường điền hàng loạt" value={ff1} onChange={(e) => setFf(e.target.value)}>
+        {fOpts.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select>
+      <input className="fld !h-7 !w-24" id="fill-v" placeholder="giá trị / -" aria-label="Giá trị điền" value={fv} onChange={(e) => setFv(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); fill(); } if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setFillOn(false); } }} />
+      <button className="btn sm" id="fill-b" onClick={fill}>Điền</button><button className="btn sm ghost" aria-label="Đóng điền hàng loạt" onClick={() => setFillOn(false)}><X /></button></div>}
+    </>}
     {paste && (() => {
       const rows = pasteParse(E, ptxt), ok = rows.filter((r) => !r.err), nw = ok.filter((r) => !r.has).length, neu = uniq(ok.flatMap((r) => r.neu ?? []));
       return <div className="border border-dashed border-line rounded-lg p-2 mb-1.5" data-testid="e-pastebox">
@@ -289,37 +354,51 @@ export function VarList({ E, orig, up, toast, onChung, onTier, detail, isNew, st
         <div className="flex gap-1.5 mt-1.5"><button className="btn pri" id="e-paste-go" onClick={() => { if (!ok.length) { toast('Chưa có dòng đọc được'); return; } const n = applyPaste(E, ok), ns = ok.filter((r) => r.st); if (ns.length) setStk({ ...stk, ...Object.fromEntries(ns.map((r) => [r.k!, r.st!])) }); setPaste(false); setPtxt(''); up(); toast(`Đã tạo ${n} loại mới, cập nhật ${ok.length - n} loại${ns.length ? ` · ${stN.toLowerCase()} ${ns.length} loại` : ''} · Lưu để áp`); }}>TẠO / CẬP NHẬT LOẠI</button>
           <button className="btn" onClick={() => setPaste(false)}>Đóng</button></div></div>;
     })()}
-    {all.length > 0 && <>{/* O-3: cột cố định (không co giãn theo kết quả lọc) · tên loại dài cắt "…" */}
-    <table className="vt stkh w-full table-fixed text-[12.5px] max-md:hidden" data-testid="v-t" onKeyDown={nav}><colgroup><col className="w-9" /><col /><col className="w-[120px]" />{cols.map(([f]) => <col key={f} className="w-[110px]" />)}{vcOn && <col className="w-[110px]" />}<col className="w-[130px]" /><col className="w-8" /></colgroup><thead><tr>
-      <th className="w-8" /><th className="text-left">Loại</th><th className="nr">Giá lẻ/{mu}</th>
+    {all.length > 0 && <>
+    <div className="flex items-end gap-0 border-b-2 border-fg mt-1 text-[12.5px] max-md:hidden" role="tablist" aria-label="Bộ cột bảng loại" data-testid="v-tabs">{TABS.map(([t, lb]) =>
+      <button key={t} role="tab" id={'vt-' + t} aria-selected={tab === t} className={`px-3 py-1.5 rounded-t-md cursor-pointer ${tab === t ? 'bg-fg text-surface font-semibold' : 'hover:bg-surface-2'}`} onClick={() => setTab(t)}>{lb}</button>)}</div>
+    {/* HHV-1b: mở chi tiết → bảng thu còn danh sách loại bên trái (~230px), chi tiết chiếm phần rộng còn lại */}
+    <div className={cur ? 'md:grid md:grid-cols-[230px_minmax(0,1fr)] md:gap-2.5 items-start' : ''} onKeyDown={(e) => { /* Esc / Alt+↑↓ ở danh sách loại hoặc chi tiết */
+      if (!cur || e.defaultPrevented || (e.target as HTMLElement).closest('[data-testid=v-t]')) return;
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); shut(); }
+      else if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { e.preventDefault(); step(e.key === 'ArrowUp' ? -1 : 1); }
+    }}>
+    <div className={`vsx overflow-auto max-h-[70vh] max-md:hidden min-w-0 ${cur ? 'md:hidden' : ''}`} data-testid="v-sx">{/* HHV-1 V4: cột Loại dính trái, cuộn ngang trong khung (bóng mép = còn cột) */}
+    <table className="vt text-[12.5px] min-w-full" data-testid="v-t" onKeyDown={nav}><thead><tr>
+      <th className="!sticky left-0 !z-[3] min-w-[150px] text-left">Loại</th>{showP && <th className="nr">Giá lẻ/{mu}</th>}{showT && <th className="text-left">Trạng thái</th>}
       {cols.map(([f, lb]) => <th key={f} className={f === 'u' || f === 'gp' || f === 'min' ? 'nr' : 'text-left'}>{f === 'u' ? (chung(E, 'u') ? E.units[1].n : 'Đơn vị') : f === 'gp' ? g0 : lb}{chung(E, f) ? '' : <span className="text-[10.5px] text-muted font-normal"> (mỗi loại)</span>}</th>)}
-      {vcOn && <th className="nr" data-testid={anyVd ? 'vd-h' : undefined} title={anyVd ? 'Vốn bình quân khởi đầu của tồn gõ khi tạo hàng · trống = chờ phiếu nhập' : undefined}>{vcH}</th>}<th className="nr">{stN} ({mu})</th><th title="Số ô riêng">●</th></tr></thead>
+      {showV && <th className="nr" data-testid={anyVd ? 'vd-h' : undefined} title={anyVd ? 'Vốn bình quân khởi đầu của tồn gõ khi tạo hàng · trống = chờ phiếu nhập' : undefined}>{vcH}</th>}{showS && <th className="nr">{stN} ({mu})</th>}</tr></thead>
       <tbody>{ks.slice(0, lim).map((k) => {
-        const i = all.indexOf(k), n = vnE(E, k), ch = !!OV && OV.price[k] !== undefined && OV.price[k] !== V.price[k], c = nOv(E, k), ki = kInfo(k);
-        return <Fragment key={k}><tr data-k={k} data-pre={pf.pre.has(k) || undefined} className={pf.pre.has(k) ? 'opacity-55' : ''} title={pf.pre.has(k) ? 'Khớp đầu số: gõ tiếp số để thu hẹp' : undefined}>
-          <td><button className="btn sm !h-7 !px-1.5" id={'ex-' + i} aria-expanded={!!open[k]} aria-label={(open[k] ? 'Đóng' : 'Mở') + ' chi tiết ' + n} onClick={() => setOpen({ ...open, [k]: !open[k] })}>{open[k] ? '▾' : '▸'}</button></td>
-          <td className="truncate" title={n}><b>{n}</b><span className="block text-[10.5px] text-muted truncate">{skuOf(E, k)}{ki && <> · <span data-testid="kh-how">{V.ov?.[k]?.po ? 'giá sửa tay' : kHow(ki.r, ki.n)}</span></>}</span></td>
-          <td className="nr"><input className={`fld !h-7 !w-24 text-right ${ch ? 'chg' : ''} ${V.price[k] ? '' : 'need'}`} id={'vp-' + i} data-col="p" inputMode="numeric" aria-label={'Giá lẻ ' + n} placeholder="bắt buộc"
-            value={V.price[k] ? fmt(V.price[k]) : ''} onChange={(e) => { V.price[k] = money(e.target.value); if (ki) ovE(E, k).po = true; up(); }} />
+        const i = all.indexOf(k), n = vnE(E, k), ch = !!OV && OV.price[k] !== undefined && OV.price[k] !== V.price[k], c = nOv(E, k), ki = kInfo(k), on = cur?.k === k;
+        return <tr key={k} data-k={k} data-pre={pf.pre.has(k) || undefined} className={`${pf.pre.has(k) ? 'opacity-55' : ''} ${on ? 'on' : ''}`} title={pf.pre.has(k) ? 'Khớp đầu số: gõ tiếp số để thu hẹp' : undefined}>
+          <td className={`sticky left-0 z-[1] ${on ? 'bg-surface-2' : 'bg-surface'} max-w-[240px]`}><div className="flex items-center gap-1 min-w-0">
+            <span className="min-w-0 flex-1" title={n}><b className="block truncate">{n}</b><span className="block text-[10.5px] text-muted truncate">{skuOf(E, k)}{ki && <> · <span data-testid="kh-how">{V.ov?.[k]?.po ? 'giá sửa tay' : kHow(ki.r, ki.n)}</span></>}</span></span>
+            {c > 0 && <span className="tag solid !text-[10.5px] whitespace-nowrap" data-testid="v-ovn" title={`${c} ô riêng của loại này`}>● {c}</span>}
+            <button className={`btn sm !h-7 !px-1.5 ${on ? 'pri' : ''}`} id={'ex-' + i} data-op aria-expanded={on} aria-label={'Chi tiết ' + n + ' (Alt+→)'} onClick={() => (on ? shut() : opn(k))}><ChevronRight /></button></div></td>
+          {showP && <td className="nr whitespace-nowrap">{pIn(k, 'vp-' + i, `fld !h-7 !w-24 text-right ${ch ? 'chg' : ''} ${V.price[k] ? '' : 'need'}`, ki)}
             {ki && !V.ov?.[k]?.po && ki.p != null && V.price[k] !== ki.p && <span className="tag ml-0.5 border-dashed" data-testid="v-off" title={`Theo khung: ${fmt(ki.p)}đ · bấm Xem trước & áp ở Khung & giá`}>≠ khung</span>}
             {ki && V.ov?.[k]?.po && <><span className="tag solid ml-0.5" data-testid="po">● riêng</span><button className="text-[12px] px-0.5 cursor-pointer" aria-label={'Trả giá ' + n + ' về theo khung'} onClick={() => { delete ovE(E, k).po; if (ki.p) V.price[k] = ki.p; tidy(E, k); up(); }}>↺</button></>}
-            {ch && <span className="block text-[10.5px] text-muted">cũ <b className="text-fg">{fmt(OV!.price[k])}</b></span>}</td>
+            {ch && <span className="block text-[10.5px] text-muted">cũ <b className="text-fg">{fmt(OV!.price[k])}</b></span>}</td>}
+          {showT && <td><StSel E={E} k={k} i={i} up={up} /></td>}
           {cols.map(([f]) => <td key={f} className={f === 'u' || f === 'gp' || f === 'min' ? 'nr' : ''}>{cell(k, i, f)}</td>)}
-          {vcOn && <td className="nr">{vOk(k) ? vIn(k, n, 'vc-' + i, 'fld !h-7 !w-24 text-right', 'vc') : <span className="text-[11px] text-muted" title="Vốn bình quân tự tính từ phiếu nhập">BQ</span>}</td>}
-          <td className="nr"><StkCell E={E} k={k} id={'vs-' + i} n={n} stk={stk} setStk={setStk} /></td><td className="nr">{c > 0 && <b>{c}</b>}</td></tr>
-          {open[k] && <tr className="det"><td colSpan={5 + cols.length + (vcOn ? 1 : 0)} className="bg-[var(--bg2,#f5f5f5)] p-2"><div className="w-0 min-w-full overflow-x-auto">{detail(k, i, `d${i}-`)}</div></td></tr>}</Fragment>;
+          {showV && <td className="nr">{vOk(k) ? vIn(k, n, 'vc-' + i, 'fld !h-7 !w-24 text-right', 'vc') : <span className="text-[11px] text-muted" title="Vốn bình quân tự tính từ phiếu nhập">BQ</span>}</td>}
+          {showS && <td className="nr"><StkCell E={E} k={k} id={'vs-' + i} n={n} stk={stk} setStk={setStk} /></td>}</tr>;
       })}
-      {!ks.length && <tr><td colSpan={99} className="text-muted p-2">Không loại nào khớp lọc</td></tr>}</tbody></table>
+      {!ks.length && <tr><td colSpan={99} className="text-muted p-2">Không loại nào khớp lọc</td></tr>}</tbody></table></div>
+    {cur && <nav className="max-md:hidden flex flex-col gap-0.5 max-h-[75vh] overflow-auto sticky top-0 border border-line rounded-lg p-1 text-[12.5px]" aria-label="Danh sách loại" data-testid="v-side"
+      onKeyDown={(e) => { if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return; e.preventDefault(); const bs = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('button')], j = bs.indexOf(document.activeElement as HTMLButtonElement), nx = bs[j + (e.key === 'ArrowDown' ? 1 : -1)]; if (nx) { nx.focus(); nx.click(); } }}>
+      {ks.slice(0, lim).map((k) => { const i = all.indexOf(k), on = cur.k === k, c = nOv(E, k);
+        return <button key={k} type="button" id={'vl-' + i} aria-current={on || undefined} className={`text-left rounded-md px-2 py-1.5 min-h-10 cursor-pointer ${on ? 'bg-fg text-surface' : 'hover:bg-surface-2'}`} onClick={() => setCur({ ...cur, k })}>
+          <b className="block truncate">{vnE(E, k)}</b><span className="block text-[11.5px] opacity-80">{V.price[k] ? fmt(V.price[k]) + 'đ' : 'chưa giá'} · tồn {n2(V.stock[k] ?? 0)}{c ? ' · ● ' + c : ''}</span></button>; })}</nav>}
+    {dw}</div>
     {pf.pre.size > 0 && <p className="text-[12px] text-muted my-1" data-testid="v-pre">{pf.pre.size} loại khớp đầu số (mờ, xếp dưới) · gõ tiếp số để thu hẹp</p>}
     {ks.length > lim && <div className="text-[12px] text-muted my-1" data-testid="v-more">Hiện {lim}/{ks.length} loại · lọc chip / gõ số để thu hẹp <button className="btn sm" id="v-more" onClick={() => setLim(lim + 200)}>Hiện thêm 200</button></div>}
+    {/* HHV-1 V8: điện thoại thẻ 2 dòng, chạm → màn chi tiết loại */}
     <div className="md:hidden flex flex-col gap-1.5" data-testid="v-cards">{ks.slice(0, lim).map((k) => {
       const i = all.indexOf(k), c = nOv(E, k);
-      return <div key={k} className="border border-line rounded-lg p-1.5" data-k={k}><div className="flex flex-wrap items-center justify-between gap-1.5">
-        <b>{vnE(E, k)}</b><span className="text-[12.5px]">{V.price[k] ? fmt(V.price[k]) + 'đ' : <b>chưa giá</b>} · tồn {n2(V.stock[k] ?? 0)}{stk[k] ? ' → ' + stk[k] : ''}{c ? ' · ● ' + c : ''}</span>
-        <button className="btn sm" id={'cx-' + i} onClick={() => setOpen({ ...open, [k]: !open[k] })}>{open[k] ? 'Đóng' : 'Chi tiết'}</button></div>
-        {open[k] && <div className="mt-1.5"><label className="lbl" htmlFor={`m${i}-p`}>Giá lẻ / {mu}</label><input className="fld" id={`m${i}-p`} inputMode="numeric" value={V.price[k] ? fmt(V.price[k]) : ''} onChange={(e) => { V.price[k] = money(e.target.value); up(); }} />
-          {anyVd && !cdOf(k) && <><label className="lbl" htmlFor={`m${i}-vd`}>Vốn đầu / {mu} <span className="font-normal text-muted">(trống = chờ phiếu nhập)</span></label>{vIn(k, vnE(E, k), `m${i}-vd`, 'fld')}</>}
-          {detail(k, i, `m${i}-`)}</div>}</div>;
+      return <button key={k} type="button" className="text-left border border-line rounded-lg px-2 py-1.5 min-h-11 flex items-center gap-2 cursor-pointer hover:bg-surface-2" data-k={k} id={'cx-' + i} data-op onClick={() => opn(k, true)}>
+        <span className="min-w-0 flex-1"><b className="block truncate">{vnE(E, k)}</b><span className="block text-[12.5px] text-muted">{V.price[k] ? fmt(V.price[k]) + 'đ' : <b className="text-danger">chưa giá</b>} · tồn {n2(V.stock[k] ?? 0)}{stk[k] ? ' → ' + stk[k] : ''}{c ? <span className="tag solid ml-1">● {c} riêng</span> : null}</span></span>
+        <ChevronRight aria-hidden="true" /></button>;
     })}</div></>}
     {cnt && <CountModal E={E} stN={stN} isNew={isNew} onClose={() => setCnt(false)} onDone={(m) => { setCnt(false); setStk({ ...stk, ...m }); toast(`${Object.keys(m).length} loại đã đếm điền vào cột ${stN} · LƯU để ra phiếu điều chỉnh`); }} />}
     <p className="text-[11.5px] text-muted mt-1" data-testid="v-lg">mờ = theo chung · <b>đậm ●</b> = riêng · ↺ = về chung · <b>-</b> = bỏ qua · chi tiết: nút ? / F1</p>
@@ -358,7 +437,7 @@ function CountModal({ E, stN, isNew, onClose, onDone }: { E: Product; stN: strin
     setL([[k, q.trim()], ...L.filter((y) => y[0] !== k)]); setK(null); kq.current!.value = ''; qq.current!.value = ''; kq.current!.focus();
   };
   return <Modal size="md" title={'Đếm nhanh · ' + (E.name || 'hàng mới')} onClose={onClose}
-    footer={<><span className="flex-1" /><button className="btn" onClick={onClose}>Huỷ</button><button className="btn pri" id="cn-ok" disabled={!L.length} onClick={() => onDone(Object.fromEntries(L))}>ĐIỀN VÀO CỘT {stN.toUpperCase()} · Ctrl+Enter</button></>}>
+    footer={<><span className="flex-1" /><button className="btn" onClick={onClose}>Huỷ</button><button className="btn pri" id="cn-ok" disabled={!L.length} onClick={() => onDone(Object.fromEntries(L))}>ĐIỀN VÀO CỘT {stN.toUpperCase()}<K>Ctrl+Enter</K></button></>}>
     <div className="text-[12.5px]" data-testid="cn">
       <p className="text-muted mt-0">Gõ loại (VD {vkeys(E)[0] ? vparts(vkeys(E)[0]).join(' ') : '21 1.6'}) Enter → SL Enter → loại tiếp theo.</p>
       <div className="flex gap-1.5"><input ref={kq} className="fld flex-1" id="cn-k" autoFocus autoComplete="off" placeholder="loại · Enter" aria-label="Loại cần đếm"
@@ -382,6 +461,7 @@ export function DescCells({ E, k, pf, up }: { E: Product; k: string; pf: string;
     {(['alias', 'spec'] as const).map((f) => <Item key={f} k={LB[f]}><TCell E={E} k={k} f={f} id={pf + 'c-' + f} up={up} /></Item>)}
     <Item k="Ảnh"><button className={`btn sm ${o?.img ? 'pri' : ''}`} aria-pressed={o?.img} id={pf + 'ci'} onClick={() => { const w = ovE(E, k); if (w.img) delete w.img; else w.img = true; tidy(E, k); up(); }}>{o?.img ? '● ảnh riêng' : 'ảnh hàng'}</button></Item>
     <Item k={LB.shelf}><TCell E={E} k={k} f="shelf" id={pf + 'c-shelf'} up={up} /></Item>
+    {kgFrom(E) === 'tay' && <Item k={LB.kg}><KgCell E={E} k={k} id={pf + 'c-kg'} up={up} /></Item>}
     <Item k="Kích thước"><SzIn id={pf + 'c-sz'} label={'Kích thước riêng ' + vnE(E, k)} v={o?.sz} cat={E.cat} ph={E.sz?.length ? 'theo hàng: ' + fmtSz(E.sz) : 'VD 30x62x17'} onV={(v) => { setSz(E, k, v); up(); }} /></Item>
   </Items>;
 }
@@ -393,7 +473,7 @@ export function uSwitch(E: Product, on: boolean): string {
   const V = E.variants!, mu = E.units[0].n, ks = vkeys(E);
   if (!on) {
     for (const k of ks) {
-      const o = ovE(E, k), us = unitsOf(E, k).slice(1).map((u) => ({ n: u.n, f: u.f, ...(u.disc ? { disc: u.disc } : {}) }));
+      const o = ovE(E, k), us = unitsOf(E, k).slice(1).map((u) => ({ n: u.n, f: u.f, ...(u.disc ? { disc: u.disc } : {}), ...(u.mul ? { mul: true } : {}), ...(u.kgb ? { kgb: u.kgb } : {}) })); /* HHM-1: giữ "= giá × hệ số" */
       o.us = us;
       if (E.saleUnit !== mu && us.some((u) => u.n === E.saleUnit)) o.su = E.saleUnit;
       if (E.buyUnit !== mu && us.some((u) => u.n === E.buyUnit)) o.bu = E.buyUnit;
@@ -416,7 +496,7 @@ export function uSwitch(E: Product, on: boolean): string {
 }
 
 export function ChgModal({ list, onClose, onSave }: { list: string[]; onClose: () => void; onSave: () => void }) {
-  return <Modal size="md" title={`Thay đổi chưa lưu (${list.length})`} onClose={onClose}
+  return <Modal ce fit size="md" title={`Thay đổi chưa lưu (${list.length})`} onClose={onClose}
     footer={<><span className="flex-1" /><button className="btn" onClick={onClose}>Sửa tiếp</button><button className="btn pri" onClick={() => { onClose(); onSave(); }}>LƯU {list.length} THAY ĐỔI</button></>}>
     <ul className="text-[12.5px] pl-4 m-0" data-testid="chg-l">{list.map((x, i) => <li key={i}>{x}</li>)}</ul>
   </Modal>;

@@ -18,6 +18,7 @@ try {
   await pg.locator('[role=option]', { hasText: 'Chủ' }).click(); await kb.type('204816', { delay: 20 });
   await pg.waitForSelector('[data-testid=login]', { state: 'detached' }); await w(1200);
   while (await pg.locator('[data-modal]').count()) { await kb.press('Escape'); await w(200); }
+  await pg.locator('[data-tab=kk]').click(); await w(400); /* KHO-2: Kho mở Tổng quan mặc định */
   await pg.locator(`[data-testid=kk-list] [data-no="${NO}"] button`, { hasText: 'Mở' }).click(); await w(800);
   let f = await foot();
   ok(f?.pos === 'sticky' && f.vis && /Đã đếm 0 \/ \d+/.test(f.t) && /Xong đếm/.test(f.t), `KK-2 màn đếm ${NO}: chân trang dính đáy, thấy ngay khi mở (${f?.t?.slice(0, 40)})`);
@@ -32,13 +33,13 @@ try {
   /* MH-3 */
   await pg.setViewportSize({ width: 1440, height: 900 });
   await pg.evaluate(() => { location.hash = '#/mua-hang'; }); await w(1500);
-  ok(await pg.locator('#mr-30').getAttribute('aria-checked') === 'true', 'MH-3 Phiếu nhập: mặc định 30 ngày (máy chủ thật)');
+  ok(/30 ngày/.test(await pg.getByTestId('mr-btn').innerText()), 'MH-3 Phiếu nhập: mặc định 30 ngày (máy chủ thật) · MH-13 nút gọn "30 ngày ▾"');
   await pg.getByRole('radio', { name: 'Còn nợ' }).click(); await w();
   ok(await pg.getByTestId('mr-off').isVisible() && !(await pg.locator('[data-testid=mr-bar]').count()), 'MH-3 Còn nợ: hiện đủ mọi ngày, không có thanh lọc ngày');
   await pg.getByRole('radio', { name: 'Tất cả' }).click(); await w();
-  await pg.click('#mr-hn'); await w();
-  ok(/→/.test(await pg.getByTestId('mr-txt').innerText()), 'MH-3 chọn Hôm nay');
-  await pg.click('#mr-30'); await w();
+  await pg.getByTestId('mr-btn').click(); await w(200); await pg.click('#mr-hn'); await w();
+  ok(/Hôm nay/.test(await pg.getByTestId('mr-btn').innerText()), 'MH-3 chọn Hôm nay');
+  await pg.getByTestId('mr-btn').click(); await w(200); await pg.click('#mr-30'); await w();
   /* HH-3 */
   await pg.evaluate(() => { location.hash = '#/'; }); await w(1200);
   const keo = ps.find((p) => p.id === 'keo'), bc = (keo?.bars ?? []).map((b) => b.c).find((c) => /^\d{8,}$/.test(c)) ?? '';
@@ -46,7 +47,7 @@ try {
   ok(!!bc && (await pg.locator('[data-pid=keo] [data-testid=bc-hit]').count()) > 0, `HH-3: gõ 5 số cuối mã vạch keo (${bc.slice(-5)}) → ra Keo, có dòng mã`);
 } catch (e) { ok(false, 'lỗi: ' + e.message); }
 ok(!errs.length, 'không lỗi JS ' + errs.join(' | '));
-try { await call('POST', `stock/audits/${NO}/act`, { do: 'huy' }); } catch { /* bỏ qua */ }
+try { await call('POST', `stock/audits/${NO}/act`, { a: 'huy' }); } catch { /* bỏ qua */ }
 await br.close();
 console.log(fail ? `FAILS: ${fail}` : 'ALL PASS');
 process.exit(fail ? 1 : 0);

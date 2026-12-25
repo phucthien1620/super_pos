@@ -4,7 +4,7 @@ import { products } from '../data/mock';
 import { catOf, khuonOf, setSz, szNoP, szRvP, type Filt } from '../lib/items';
 import { fmtSz, grab, miss, parseSz, review, type Cond } from '../lib/size';
 import type { Category, Product } from '../lib/types';
-import { Modal } from '../ui/Modal';
+import { Modal, K } from '../ui/Modal';
 
 /* ⚠ thiếu B / thừa số (vẫn lưu) · khuôn đổi sau → "cần xem lại" (máy tự tính, số đã gõ giữ nguyên) */
 export function SzFlag({ p, k }: { p: Product; k: string | null }) {
@@ -56,7 +56,7 @@ export function KhuonBox({ c, onClose, onSaved }: { c: Category; onClose: () => 
     const kh = khuonOf(c.id).k, ps = products.filter((p) => p.st !== 'luu' && catIn(p, c.id)), rv = ps.filter((p) => p.sz?.length && review(p.sz, kh)).length;
     onClose(); onSaved(`${c.name}: ${ks.length ? 'đã lưu khuôn ' + ks.join(' × ') : 'bỏ khuôn riêng'}${rv ? ` · ${rv} hàng cần xem lại (số đã gõ giữ nguyên)` : ''}`);
   };
-  return <Modal size="sm" title={'Khuôn kích thước · ' + c.name} onClose={onClose}
+  return <Modal ce fit size="sm" title={'Khuôn kích thước · ' + c.name} onClose={onClose}
     footer={<><button className="btn" onClick={onClose}>Huỷ</button><button className="btn pri" id="kh-ok" onClick={save}>Lưu khuôn</button></>}>
     <div className="flex flex-col gap-2.5" onKeyDown={(e) => { if (e.key === 'Enter' && (e.target as HTMLElement).tagName === 'INPUT') { e.preventDefault(); save(); } }}>
       <div><label className="lbl" htmlFor="kh-k">Tên từng số, theo thứ tự (cách nhau dấu phẩy)</label><input className="fld" id="kh-k" autoFocus value={k} placeholder={inh.k ? `theo ${inh.from}: ${inh.k.k.join(', ')}` : 'VD d, D, B, B2'} onChange={(e) => setK(e.target.value)} /></div>
@@ -84,7 +84,7 @@ export function TachModal({ ps, onClose, onDone }: { ps: Product[]; onClose: () 
     onDone(`Đã thêm kích thước cho ${use.length} hàng${del ? ' (đã bỏ cụm số khỏi Thông số)' : ''}. Giá, tồn, mã, chứng từ cũ không đổi.`, () => old.forEach((o) => { o.p.sz = o.sz; o.p.spec = o.spec; }));
   };
   return <Modal size="lg" title="Tách kích thước từ Thông số / Tên" onClose={onClose}
-    footer={<><button className="btn" onClick={onClose}>Huỷ</button><button className="btn pri" id="t-ok" disabled={!cs.some((c) => !off[c.p.id])} onClick={ok}>Ghi {cs.filter((c) => !off[c.p.id]).length} hàng · Ctrl+Enter</button></>}>
+    footer={<><button className="btn" onClick={onClose}>Huỷ</button><button className="btn pri" id="t-ok" disabled={!cs.some((c) => !off[c.p.id])} onClick={ok}>Ghi {cs.filter((c) => !off[c.p.id]).length} hàng<K>Ctrl+Enter</K></button></>}>
     <p className="text-[12px] text-muted mt-0">Chỉ hàng <b>chưa có</b> kích thước{ps.length < products.length ? ' trong danh sách đang lọc' : ''}. Dò cụm dạng 30x62x17 trong Thông số, không có thì trong Tên. Hàng không có cụm nào: giữ nguyên.</p>
     <label className="flex items-center gap-1.5 text-[12.5px] mb-1.5"><input type="checkbox" id="t-del" checked={del} onChange={(e) => setDel(e.target.checked)} />Xoá cụm số khỏi Thông số sau khi tách (mặc định: giữ nguyên)</label>
     {cs.length ? <div className="overflow-auto max-h-[55vh] border border-line rounded-lg"><table className="stk w-max min-w-full text-[12.5px]" data-testid="tach"><thead><tr className="text-left text-[11.5px] text-muted">

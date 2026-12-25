@@ -42,7 +42,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     ok(await noX('main'), `${W}: tab Dịch vụ không tràn`);
     await kb.press('Alt+1'); await w(300);
     if (W === 1440) {
-      await pg.click('#b-svc'); await w();
+      await pg.getByTestId('b-new-more').click(); await pg.getByTestId('b-svc').click(); await w();
       await pg.fill('#sv-n', 'Phí gửi chành thử ' + T); await pg.fill('#sv-u', 'chuyến'); await pg.fill('#sv-p', '35000'); await pg.click('[data-vm=ng]'); await pg.fill('#sv-c', '20000'); await pg.focus('#sv-n'); await kb.press('Enter'); await w(1500);
       const nv = (await call('GET', 'catalog')).products.find((p) => p.name === 'Phí gửi chành thử ' + T);
       ok(nv?.svc && nv.base === 35000 && nv.costFix === 20000 && nv.sv?.vm === 'ng', '＋ Dịch vụ mới: lưu kiểu Dịch vụ, giá 35.000, trả thợ ngoài mặc định 20.000');

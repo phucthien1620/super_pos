@@ -2,10 +2,12 @@
    Tick = làm thẳng không PIN (hoặc được làm việc trước chỉ Chủ / Người nhà). Không quyền nào mở vốn / giá nhập / lãi. */
 export const PG = [
   ['ban', 'Bán hàng', [['gia_san', 'Bán dưới giá sàn', 'sửa giá dòng thấp hơn giá sàn (gồm giảm giá)'], ['goi', 'Áp giá gói / đơn vị cân', 'ô "Được áp giá gói" cũ'],
-    ['tra_han', 'Đổi / trả quá hạn đổi trả', 'HĐ quá số ngày đổi trả'], ['huy_don', 'Huỷ đơn giao', 'kèm lý do, ghi nhật ký'], ['hoan_thieu', 'Hoàn tiền giao thiếu', '']]],
+    ['tra_han', 'Đổi / trả quá hạn đổi trả', 'HĐ quá số ngày đổi trả'], ['huy_don', 'Huỷ đơn giao', 'kèm lý do, ghi nhật ký'], ['hoan_thieu', 'Hoàn tiền giao thiếu', ''],
+    ['km', 'Tặng / giảm KM', 'KM tay trên dòng · Giảm giá bill vượt bớt lẻ (KM-1)']]],
   ['no', 'Công nợ · tiền', [['no_vuot', 'Ghi nợ vượt hạn mức', 'gồm khách mua nhanh ghi nợ'], ['thu_thieu', 'Thu thiếu khi giao', ''], ['giam_no', 'Giảm / xoá nợ khách', ''],
     ['chi', 'Lập phiếu chi', 'không thấy số dư quỹ'], ['ck_ok', 'Xác nhận tiền chuyển khoản', 'Đã nhận tiền của người giao']]],
   ['kho', 'Kho · hàng hoá', [['hang_moi', 'Tạo hàng mới bán ngay', 'không qua Hàng chờ duyệt · vốn để trống, Chủ điền sau'], ['doan_do', 'Tạo đoạn dở (cộng tồn)', ''],
+    ['sx', 'Trộn / chia gói / đóng bộ', 'làm hàng trộn sẵn, gói chia sẵn từ thành phần (không hồi về)'],
     ['xe_tho', 'Sửa xe / nhà xe / thợ', 'sửa, lưu trữ, xoá danh bạ']]],
   ['sc', 'Sửa chữa / BH', [['bg_sc', 'Báo giá sửa chữa · Trả lại đề nghị', 'thấy giá bán linh kiện, không thấy vốn'], ['bot_phi', 'Bớt / miễn phí kiểm tra, BH', ''],
     ['tra_ko_phieu', 'Trả món khi khách không mang phiếu', ''], ['doi_bh', 'Đổi mới bảo hành', ''], ['doi_loai', 'Đổi loại tiếp nhận khác gợi ý', 'sửa ↔ bảo hành']]],

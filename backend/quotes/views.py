@@ -32,3 +32,9 @@ class ToLines(APIView):
     """BH-4: POST đổi hàng tự do của báo giá thành mã hàng tạm (lập bill ngay ở POS)."""
     def post(self, request, no):
         return Response(sv.to_lines(no, request.user, request))
+
+
+class Tel(APIView):
+    """BGL-2: GET ?ph= lịch sử báo giá ĐT của một số gọi đến."""
+    def get(self, request):
+        return Response(sv.tel_hist(request.query_params.get('ph')))

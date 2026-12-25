@@ -19,28 +19,29 @@ from . import services as S
 
 CB, LO, BS = 'Cơ bản', 'Loại', 'Bổ sung'
 NM_COL = ('_nm', 'Tên hàng (chỉ xem)')
-VIEW_H = {S.FULL_COL[1], S.NOW_COL[1], NM_COL[1], S.DEBT_COL[1]}
-LOCK = ('_full', '_nm', 'now')  # cột chỉ xem: khoá (bảo vệ trang tính, không mật khẩu)
+VIEW_H = {S.FULL_COL[1], S.NOW_COL[1], NM_COL[1], S.DEBT_COL[1], S.PRIO_COL[1]}
+LOCK = ('_full', '_nm', 'now', 'ut')  # cột chỉ xem: khoá (bảo vệ trang tính, không mật khẩu)
 OFF = {LO: 100000, BS: 200000}  # số dòng của trang Loại / Bổ sung trong lô (lỗi ghi "Loại · dòng 5")
 CBK = ['code', 'name', 'cat', 'brand', 'u1', 'base', 'cost', 'stock', 'barcode', 'no']
-LOK = ['code', '_full', 'a1', 'v1', 'a2', 'v2', 'a3', 'v3', 'base', 'cost', 'stock', 'su', 'bu', 'qd', 'gr', 'nr', 'tr', 'tp', 'ts', 'kr', 'kz', 'imgv']
-BSK0 = ['line', 'spec', 'alias', 'u2', 'f2', 'p2', 'u3', 'f3', 'p3', 'su', 'bu', 'floor']
-BSK1 = ['cm', 'min', 'shelf', 'sz', 'war', 'wn', 'img']
+LOK = ['code', '_full', 'a1', 'v1', 'a2', 'v2', 'a3', 'v3', 'base', 'cost', 'stock', 'su', 'bu', 'qd', 'gr', 'nr', 'tr', 'tp', 'ts', 'kr', 'kz', 'kk', 'imgv']
+BSK0 = ['old', 'line', 'spec', 'alias', 'u2', 'f2', 'p2', 'u3', 'f3', 'p3', 'su', 'bu', 'floor']
+BSK1 = ['cm', 'min', 'shelf', 'sz', 'kg', 'war', 'wn', 'img']
 UNLOCK = Protection(locked=False)
 MAPK = ('dm', 'ton', 'kh', 'ncc')  # loại dữ liệu ghép cột được (Thuộc tính / Nhóm hàng / Khung & giá chỉ nhận đúng mẫu)
 MEMN = 50
 
 
 def label(k):
-    return 'Đơn vị chính' if k == 'u1' else NM_COL[1] if k == '_nm' else dict(S.cols('dm') + [S.FULL_COL, S.NOW_COL])[k]
+    return 'Đơn vị chính' if k == 'u1' else NM_COL[1] if k == '_nm' else dict(S.cols('dm') + [S.FULL_COL, S.NOW_COL, S.PRIO_COL])[k]
 
 
 def pages(now=False):
     """[(trang, cột [(khoá, tiêu đề)])] theo thứ tự trong file. now = file xuất: thêm cột Tồn hiện tại (chỉ xem)."""
     gs = [k for k, _ in S.cols('dm') if k.startswith('g:')]
+    tk = [k for k, _ in S.cols('dm') if k.startswith('t:')]  # TS-1 thông số: cuối trang Bổ sung
     tail = ['now'] if now else []
-    return [(CB, [(k, label(k)) for k in CBK + tail]), (LO, [(k, label(k)) for k in LOK + tail]),
-            (BS, [(k, label(k)) for k in ['code', '_nm'] + BSK0 + gs + BSK1])]
+    return [(CB, [(k, label(k)) for k in CBK + tail + (['ut'] if now else [])]), (LO, [(k, label(k)) for k in LOK + tail]),
+            (BS, [(k, label(k)) for k in ['code', '_nm'] + BSK0 + gs + BSK1 + tk])]
 
 
 def is_split(raw, fname):
@@ -127,7 +128,7 @@ def split(data):
     for r in data:
         if 'name' in r:
             head, multi = r, bool(S.txt(r.get('v1')))
-            cb.append({k: r.get(k) for k in CBK + ['now']} | ({'base': None, 'cost': None, 'now': None} if multi else {}))
+            cb.append({k: r.get(k) for k in CBK + ['now', 'ut']} | ({'base': None, 'cost': None, 'now': None} if multi else {}))
             if any(S.txt(r.get(k)) for k in bk):
                 bs.append({'code': r.get('code'), **{k: r.get(k) for k in bk}})
         if S.txt(r.get('v1')):
@@ -178,7 +179,7 @@ def write_sheet(ws, cs, rows, link=None):
         vk = '_full' if '_full' in L_ else '_nm'
         for r in range(2, n + 1):
             ws[f'{L_[vk]}{r}'] = f'=IF({A}{r}="","",TRIM({nm.format(r=r)}{vs.format(r=r)}))'
-    for k in ('code', 'no', 'barcode'):
+    for k in ('code', 'no', 'barcode', 'old', 'vno', 'vcode'):  # NX-3: Mã số / Mã SP của loại (file mỗi loại một dòng)
         if k in L_:
             for r in range(2, n + 1):
                 ws[f'{L_[k]}{r}'].number_format = '@'
@@ -203,7 +204,7 @@ def write_sheet(ws, cs, rows, link=None):
 def dm_pages(user, data=None):
     """[(trang, cột, dòng)] của 3 trang chính: mẫu (data=None, dòng ví dụ #) / xuất. Một nguồn cho xem trước và file tải về."""
     sp = split(data) if data is not None else EX
-    return [(name, [x for x in cs if user.mgr or x[0] not in ('cost', 'cm')], sp[name]) for name, cs in pages(now=data is not None)]
+    return [(name, [x for x in cs if user.mgr or x[0] not in ('cost', 'cm', 'ut')], sp[name]) for name, cs in pages(now=data is not None)]
 
 
 def dm_book(user, data=None, extra=(), pg=None):
@@ -221,7 +222,7 @@ def dm_book(user, data=None, extra=(), pg=None):
     g.append([])
     seen, allc = set(), []
     for _, cs in pages(now=data is not None):
-        allc += [x for x in cs if x[0] not in seen and not seen.add(x[0]) and (user.mgr or x[0] not in ('cost', 'cm'))]
+        allc += [x for x in cs if x[0] not in seen and not seen.add(x[0]) and (user.mgr or x[0] not in ('cost', 'cm', 'ut'))]
     for r in GUIDE + [(h, NOTE2.get(k, n)) for (k, _), (h, n) in zip(allc, S.guide('dm', allc), strict=False)] + S.KH_TAIL + S.TAIL:
         g.append(list(r))
     g.column_dimensions['A'].width, g.column_dimensions['B'].width = 30, 120
@@ -254,9 +255,9 @@ SYN = {
            'brand': _W('thương hiệu', 'hãng', 'hãng sx', 'hãng sản xuất', 'nhãn hiệu', 'brand', 'nhà sản xuất'),
            'u1': _W('đvt', 'đơn vị', 'đơn vị tính', 'đv', 'đv tính', 'đv gốc', 'đơn vị chính'),
            'base': _W('giá lẻ', 'đơn giá', 'giá bán', 'giá bán lẻ', 'giá', 'price'), 'cost': _W('vốn', 'giá vốn', 'giá nhập', 'giá mua'),
-           'stock': _W('tồn đầu', 'tồn', 'sl tồn', 'số lượng tồn', 'tồn kho', 'số lượng', 'sl'), 'barcode': _W('mã vạch', 'barcode', 'ean'),
+           'stock': _W('tồn đầu', 'tồn', 'sl tồn', 'số lượng tồn', 'tồn kho', 'số lượng', 'sl'), 'barcode': _W('mã vạch', 'barcode', 'ean'), 'old': _W('mã cũ', 'mã hàng cũ'),
            'spec': _W('quy cách', 'thông số'), 'alias': _W('tên lóng', 'tên gọi khác', 'tên khác'), 'line': _W('dòng hàng'), 'floor': _W('giá sàn'),
-           'min': _W('tồn tối thiểu'), 'shelf': _W('kệ', 'vị trí'), 'sz': _W('kích thước'), 'war': _W('bảo hành', 'bh')},
+           'min': _W('tồn tối thiểu'), 'shelf': _W('kệ', 'vị trí'), 'sz': _W('kích thước'), 'kg': _W('cân nặng', 'cân nặng tịnh', 'trọng lượng', 'khối lượng', 'kl tịnh'), 'war': _W('bảo hành', 'bh')},
     'ton': {'code': _W('mã sp', 'mã hàng', 'mã hh', 'mã'), 'qty': _W('số lượng', 'sl', 'tồn', 'sl tồn', 'tồn kho'), 'unit': _W('đvt', 'đơn vị'),
             'cost': _W('vốn', 'giá vốn', 'giá nhập', 'vốn đầu kỳ'), 'vals': _W('giá trị loại', 'loại'), 'shelf': _W('kệ', 'vị trí')},
     'kh': {'name': _W('tên khách', 'họ tên', 'tên', 'khách hàng', 'tên kh'), 'phone': _W('sđt', 'điện thoại', 'số điện thoại', 'đt', 'số đt', 'phone'),

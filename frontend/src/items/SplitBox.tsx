@@ -6,7 +6,7 @@ import { fmt, skuOf } from '../lib/pricing';
 import { doSplit, doToMulti, splitRefs, type SplitRes } from '../lib/split';
 import type { Product, Role } from '../lib/types';
 import { Combo } from '../ui/Combo';
-import { Modal } from '../ui/Modal';
+import { Modal, K } from '../ui/Modal';
 
 const err = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -18,8 +18,8 @@ export function SplitModal({ p, keys, role, dirty, onClose, onDone }: { p: Produ
   const off = busy || refs == null || !!refs.length || !!why;
   const go = async () => { if (off) return; setBusy(true); try { onDone(await doSplit(p, keys)); } catch (e) { setMsg(err(e)); setBusy(false); } };
   return <Modal size="lg" title={all ? `Rã thành hàng thường · ${p.name}` : `Tách ra hàng riêng · ${vnE(p, keys[0])}${keys.length > 1 ? ` (+${keys.length - 1})` : ''}`} onClose={onClose}
-    footer={<><span className="flex-1" /><button className="btn" onClick={onClose}>Huỷ · Esc</button>
-      <button className="btn pri" id="split-ok" disabled={off} onClick={go}>{busy ? 'Đang làm…' : all ? `RÃ ${keys.length} HÀNG` : 'TÁCH'} · Ctrl+Enter</button></>}>
+    footer={<><span className="flex-1" /><button className="btn" onClick={onClose}>Huỷ</button>
+      <button className="btn pri" id="split-ok" disabled={off} onClick={go}>{busy ? 'Đang làm…' : all ? `RÃ ${keys.length} HÀNG` : 'TÁCH'}<K>Ctrl+Enter</K></button></>}>
     <div data-testid="split-box" onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); e.stopPropagation(); void go(); } }} tabIndex={-1}>
       <p className="mt-0 text-[12.5px]">{all ? `${keys.length} loại → ${keys.length} hàng mới. Hàng cũ chuyển "Lưu trữ", tồn về 0.` : `${keys.length} loại → ${keys.length} hàng mới; hàng còn ${vkeys(p).length - keys.length} loại.`}
         {' '}Tồn chuyển bằng phiếu <b>"Rã hàng"</b> (giữ vốn). Phần chung + ô riêng ● chép thành thông tin của hàng mới, giữ nguyên giá đang bán.</p>
@@ -45,8 +45,8 @@ export function MultiModal({ p, role, dirty, onClose, onDone }: { p: Product; ro
     if (!d || !v.trim()) { setMsg('Chọn thuộc tính và gõ giá trị của hàng đang có'); return; }
     setBusy(true); try { onDone((await doToMulti(p, d, v.trim())).no); } catch (e) { setMsg(e instanceof Error ? e.message : String(e)); setBusy(false); }
   };
-  return <Modal size="md" title={'Chuyển thành hàng nhiều loại · ' + p.name} onClose={onClose}
-    footer={<><span className="flex-1" /><button className="btn" onClick={onClose}>Huỷ</button><button className="btn pri" id="on-ok" disabled={busy || !!why} onClick={go}>{busy ? 'Đang làm…' : 'CHUYỂN'} · Ctrl+Enter</button></>}>
+  return <Modal fit size="md" title={'Chuyển thành hàng nhiều loại · ' + p.name} onClose={onClose}
+    footer={<><span className="flex-1" /><button className="btn" onClick={onClose}>Huỷ</button><button className="btn pri" id="on-ok" disabled={busy || !!why} onClick={go}>{busy ? 'Đang làm…' : 'CHUYỂN'}<K>Ctrl+Enter</K></button></>}>
     <div data-testid="on-box" onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); e.stopPropagation(); void go(); } }}>
       <p className="mt-0 text-[12.5px]">Tồn <b>{qf(p.stock)} {p.units[0].n}</b>, vốn, giá lẻ chuyển vào <b>loại đầu tiên</b> (phiếu "Chuyển loại"). Hoá đơn cũ giữ nguyên. Giá · đơn vị · kho thành phần <b>dùng chung</b>.</p>
       <div className="grid grid-cols-2 max-sm:grid-cols-1 gap-2">

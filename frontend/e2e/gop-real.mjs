@@ -30,7 +30,7 @@ const login = async (pg, who, hash) => {
 for (const [W, H] of [[1440, 900], [390, 844]]) {
   const pg = await (await br.newContext({ viewport: { width: W, height: H } })).newPage(), kb = pg.keyboard, w = (t = 500) => pg.waitForTimeout(t), txt = (s) => pg.locator(s).first().innerText();
   pg.on('pageerror', (e) => errs.push(W + ': ' + e.message)); pg.on('dialog', (d) => d.accept());
-  const toast = async () => (await pg.locator('[role=status]').allTextContents()).join(' ');
+  const toast = async () => (await pg.locator('[role=status], [data-testid=toast-err]').allTextContents()).join(' ');
   const row = (id) => txt(`[data-testid=g-match] tr[data-row="${id}"]`);
   try {
     await login(pg, 'Chủ', '#/hang-hoa');

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { addLoai, askLoai, buildA, buildB, common, factor, fixName, guess, mockSug, plan } from './merge';
+import { addLoai, askLoai, buildA, buildB, common, factor, fixName, guess, mockSug, plan, preview } from './merge';
+import { gpOf } from './pricing';
 import type { Product } from './types';
 
 const P = (o: Partial<Product>) => ({ id: 'x', code: 'X', name: '', alias: '', spec: '', cat: 'c', barcode: '', brand: '', base: 0, floor: 0, stock: 0, units: [{ n: 'cây', f: 1 }],
@@ -39,6 +40,34 @@ describe('Gộp hàng', () => {
     const d = buildB(s, 'Bạc đạn 62xx', 'Mã', { b0: '6200', b1: '6201' });
     expect(d.variants!.attrs[0]).toEqual({ key: 'ma', label: 'Mã', values: ['6200', '6201'] });
     expect(d.variants!.price).toEqual({ 6200: 21000, 6201: 23000 });
+  });
+});
+
+describe('GHX-1 gộp nhiều thuộc tính · giá nhóm · xem trước', () => {
+  const s = [P({ id: 'x0', name: 'Ống X Ø21 dày 1.6', base: 18500, stock: 40, costFix: 14000, gp: { 'Thợ': { p: 17500 } } }),
+    P({ id: 'x1', name: 'Ống X Ø21 dày 1.8', base: 21000, stock: 25, costFix: 16000, gp: { 'Thợ': { p: 20000 } } }),
+    P({ id: 'x2', name: 'Ống X Ø27 dày 1.6', base: 26000, stock: 30, costFix: 20000 }), P({ id: 'x3', name: 'Ống X Ø27 day 1,6', base: 25000, stock: 5, costFix: 18000 })];
+  const v = { x0: 'Ø21-1.6', x1: 'Ø21-1.8', x2: 'Ø27-1.6', x3: 'Ø27-1.6' };
+  it('B hai thuộc tính: loại = tổ hợp, giá trị theo cột; cùng loại lấy giá hàng nhiều tồn / hàng đã chọn', () => {
+    const d = buildB(s, 'Ống X', ['Đường kính', 'Độ dày'], v);
+    expect(d.variants!.attrs.map((a) => [a.label, a.values])).toEqual([['Đường kính', ['Ø21', 'Ø27']], ['Độ dày', ['1.6', '1.8']]]);
+    expect(d.variants!.price).toEqual({ 'Ø21-1.6': 18500, 'Ø21-1.8': 21000, 'Ø27-1.6': 26000 });
+    expect(buildB(s, 'Ống X', ['Đường kính', 'Độ dày'], v, false, { 'Ø27-1.6': 'x3' }).variants!.price['Ø27-1.6']).toBe(25000);
+    expect(plan('B', s, null, { ...v, x3: 'Ø27' }, '', ['Đường kính', 'Độ dày'])[3].iss.map((i) => i[1])).toContain('chưa đủ giá trị loại');
+  });
+  it('D1: giá nhóm cố định của từng hàng nguồn giữ đúng ở loại (trước đây ra giá theo hệ số)', () => {
+    const d = buildB(s, 'Ống X', ['Đường kính', 'Độ dày'], v);
+    expect(gpOf(d, 'Ø21-1.6', 'Thợ')).toBe(17500);
+    expect(gpOf(d, 'Ø21-1.8', 'Thợ')).toBe(20000);
+    expect(gpOf(d, 'Ø27-1.6', 'Thợ')).toBe(gpOf(s[2], null, 'Thợ'));
+  });
+  it('xem trước: tồn trước → chuyển → sau, vốn bình quân, đối soát tồn / giá trị vốn, tồn máy này khác máy chủ', () => {
+    const d = buildB(s, 'Ống X', ['Đường kính', 'Độ dày'], v), pv = preview('B', s, null, d, v, '', { x0: 40, x1: 25, x2: 30, x3: 4 });
+    const r = pv.rows.find((x) => x.k === 'Ø27-1.6')!;
+    expect([r.before, r.add, r.after, r.srcs]).toEqual([0, 34, 34, ['x2', 'x3']]);
+    expect(Math.round(r.ca!)).toBe(Math.round((30 * 20000 + 4 * 18000) / 34));
+    expect(pv.srcQ).toBe(pv.moved); expect(Math.abs(pv.vb - pv.va)).toBeLessThan(1);
+    expect(pv.stale).toEqual([{ pid: 'x3', here: 5, srv: 4 }]);
   });
 });
 

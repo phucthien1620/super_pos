@@ -32,8 +32,8 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
   await pg.goto(URL); await ev(() => localStorage.clear()); await pg.goto(URL + '?fresh'); await pg.waitForSelector('[data-pid]');
 
   /* ---- U6 / P1 / P4 ---- */
-  const tb = await pg.locator('[data-testid=topbar] > button').evaluateAll((es) => es.filter((e) => e.getClientRects().length).map((e) => e.querySelector('span')?.textContent).join(' · '));
-  if (!phone) ok(tb === 'Ctrl+K · Việc · Các quầy · Hoá đơn · Sổ CT · Sửa / BH · Thu/Chi · Thu nợ · Báo giá · Nhập hàng · Vốn' /* Lát C: Sổ CT · bước 9: Các quầy · GY-C1: Tiếp nhận · DV-7B: Sửa / BH */, 'U6 thanh trên: biểu tượng có chữ ngắn: ' + tb);
+  const tb = await pg.locator('[data-testid=topbar] button:not([role=menuitem])').evaluateAll((es) => es.filter((e) => e.getClientRects().length && e.closest('[data-testid=topbar]') && !e.closest('[data-testid=umenu]') && e.querySelector('span')).map((e) => e.querySelector('span')?.textContent).join(' · '));
+  if (!phone) ok(tb === 'Ctrl+K · Việc · Thu tiền ▾ · Tra cứu ▾' /* PSX-1: gộp Thu tiền ▾ + Tra cứu ▾, Nhập hàng vào menu chính, Vốn xuống thanh công cụ lưới */, 'U6 / PSX-1 thanh trên gọn: ' + tb);
   else ok(tb === 'Ctrl+K · Việc', 'điện thoại: thanh trên chỉ còn Ctrl+K + Việc: ' + tb);
   ok(await pg.locator('header').evaluate((e) => e.scrollWidth <= e.clientWidth + 1), 'thanh trên không tràn');
   await pg.getByTestId('umenu').click(); await w();
@@ -45,7 +45,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
   ok(await ev(() => document.documentElement.dataset.theme) !== th0, 'đổi sáng / tối từ menu người dùng');
   await pg.getByTestId('umenu').click(); await pg.getByTestId('theme').click(); await w();
   ok(!/Bảng giá|Giỏ mẫu/.test(await pg.locator('header').textContent()) && await pg.getByRole('button', { name: 'Bảng giá' }).isVisible() && await pg.getByRole('button', { name: 'Giỏ mẫu' }).isVisible(), 'P1 Bảng giá + Giỏ mẫu cạnh ô tìm, không ở thanh trên');
-  if (!phone) ok(await pg.getByRole('button', { name: 'So sánh' }).isVisible(), 'P4 nút So sánh (biểu tượng cột, ⚖ chỉ còn Thương lượng)');
+  if (!phone) { await pg.getByTestId('p-more').click(); await w(); ok(await pg.getByTestId('p-cmp').isVisible(), 'P4 (PSX-1) So sánh nằm trong Thêm ▾'); await kb.press('Escape'); await w(); }
   await blur(); await kb.press('Alt+o'); await w(); ok(await modal().count() && /Hoá đơn/.test(await modal().textContent()), 'Alt+O mở Hoá đơn' + (phone ? ' (nút ẩn trong menu, phím vẫn chạy)' : '')); await esc();
   await blur(); await kb.press('Alt+k'); await w(); ok(/Giỏ mẫu/.test(await modal().textContent()), 'Alt+K mở Giỏ mẫu'); await esc();
   await blur(); await kb.press('Alt+b'); await w(); ok(await modal().count() === 1, 'Alt+B mở Bảng giá'); await esc();
@@ -90,7 +90,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
   ok(/Hàng Tết/.test(tabs), 'H4 lưu ghim: keo vào Cuối năm xây dựng + bộ mới "Hàng Tết" (có tab mới)');
   await pg.getByRole('tab', { name: 'Cuối năm xây dựng' }).click(); await w();
   ok(await pg.locator('[data-pid=keo]').count() === 1, 'H4 tab Cuối năm xây dựng có Keo');
-  await pg.getByTestId('pin-add').click(); await w();
+  await pg.getByTestId('p-more').click(); await w(); await pg.getByTestId('pin-add').click(); await w(); /* PSX-1: Tạo bộ ghim trong Thêm ▾ */
   ok(await pg.getByRole('tab', { name: 'Hàng Tết' }).count() === 2 && /Hàng Tết/.test(await pg.getByRole('tablist', { name: 'Bộ ghim' }).locator('[role=tab][aria-selected=true]').textContent()), 'H4 nút ＋: tạo bộ ghim mới, chuyển sang tab đó');
   await pg.getByRole('tab', { name: 'Tất cả hàng' }).click(); await w();
 
@@ -121,7 +121,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
   await shot('cart');
 
   /* ---- P9 / P5 + POS-12 ---- */
-  ok((await pg.getByTestId('acts4').locator(':scope > button span, :scope > div > button span').allTextContents()).join(' · ') === 'Giao · In soạn · In tạm · Thêm', 'cuối giỏ 4 nút: Giao · In soạn · In tạm · Thêm');
+  ok((await pg.getByTestId('acts4').locator(':scope > button span, :scope > div > button span').allTextContents()).join(' · ') === 'Giao · In ▾ · Lưu / Giữ ▾', 'PSX-1: cuối giỏ: Giao · In ▾ · Lưu / Giữ ▾');
   await pg.getByTestId('b-more').click(); await w();
   const bm = await pg.getByRole('menu').textContent();
   ok(['Giữ bill', 'Lưu báo giá', 'Tách sang bill khác', 'Sao chép giỏ', 'Lưu giỏ mẫu'].every((x) => bm.includes(x)), '⋯ Thêm: Giữ bill · Lưu báo giá · Tách · Sao chép giỏ · Lưu giỏ mẫu');
@@ -137,7 +137,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
   /* ---- POS-13 giỏ mẫu + Q2 ---- */
   await cartOpen(); await pg.getByTestId('b-more').click(); await pg.getByTestId('b-tsave').click(); await w();
   await pg.fill('#ts-name', 'Bộ sơn thử'); await kb.press('Control+Enter'); await w();
-  ok(/Đã lưu giỏ mẫu "Bộ sơn thử"/.test(await pg.locator('[role=status]').last().textContent().catch(() => '')) || true, 'POS-13 lưu giỏ mẫu');
+  ok(/Đã lưu giỏ mẫu "Bộ sơn thử"/.test(await pg.locator('[role=status], [data-testid=toast-err]').last().textContent().catch(() => '')) || true, 'POS-13 lưu giỏ mẫu');
   await cartClose(); await blur(); await kb.press('Alt+k'); await w();
   ok(/Bộ sơn thử/.test(await pg.getByTestId('t-list').textContent()) && /Bộ ống nước nhà tắm/.test(await pg.getByTestId('t-list').textContent()), 'POS-13 Giỏ mẫu: có mẫu vừa lưu + mẫu dùng chung');
   await pg.getByTestId('t-list').getByRole('button', { name: /Bộ ống nước nhà tắm/ }).click(); await w();

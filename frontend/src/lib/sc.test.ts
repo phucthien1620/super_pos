@@ -10,6 +10,14 @@ const sc = (o: Partial<Sc> = {}, it: Partial<ScItem> = {}): Sc => ({ no: 'SC0000
   fee: false, at: iso(-1), by: 'Lan', items: [{ ...IT, ...it }], logs: [], ...o });
 
 describe('DV-C1 nhắc + tem', () => {
+  it('HEN-1: khách đang chờ lên đầu · Thay vật tư chưa hẹn nhắc ngay · Sửa chữa đã kiểm chưa hẹn nhắc ngay · chưa kiểm giữ 2 ngày', () => {
+    expect(remOf(sc({ cho: true, hen: iso(-2).slice(0, 10) }, { tv: true, st: 'xl' }))).toBe('Khách đang chờ');
+    expect(remOf(sc({ cho: true }, { tv: true, st: 'xong' }))).not.toBe('Khách đang chờ');
+    expect(remOf(sc({ hen: '', at: iso(0) }, { tv: true, st: 'xl' }))).toBe('Chưa hẹn trả · báo khách ngày lấy');
+    expect(remOf(sc({ hen: '', at: iso(0) }, { kind: 'sc', st: 'bg', stAt: iso(0) }))).toBe('Kiểm tra xong, chưa hẹn · báo khách giá + ngày lấy');
+    expect(remOf(sc({ hen: '', at: iso(0) }, { kind: 'sc', st: 'nhan' }))).toBeNull();
+    expect(remOf(sc({ hen: '', at: iso(-2) }, { kind: 'sc', st: 'kiem' }))).toBe('Chưa hẹn trả · chưa báo khách 2 ngày');
+  });
   it('TRE scDue: trễ hẹn / quá ngày chưa lấy = đỏ · hẹn hôm nay, mai = vàng · chờ khách duyệt không nhãn', () => {
     expect(scDue(sc({ hen: iso(-2).slice(0, 10) }))).toMatchObject({ late: true, txt: 'Trễ hẹn 2 ngày' });
     expect(scDue(sc({}, { st: 'xong', stAt: iso(-31) }))).toMatchObject({ late: true, txt: 'Quá 31 ngày chưa lấy' });
@@ -24,6 +32,9 @@ describe('DV-C1 nhắc + tem', () => {
     expect(remOf(sc({ hen: iso(1).slice(0, 10) }))).toBe('Hẹn trả ngày mai');
     expect(remOf(sc({}, { st: 'bg', stAt: iso(-3) }))).toMatch(/Chờ khách duyệt báo giá 3 ngày/);
     expect(remOf(sc({}, { st: 'tra' }))).toBeNull();
+    const lg = [{ i: 0, ev: 'lk', txt: 'Chờ mua linh kiện · thiếu: Công tắc (cần 1, còn 0); Chổi than (cần 2, còn 1)', by: 'Lan', at: iso(-3) }]; /* DV-17 W3 */
+    expect(remOf(sc({ logs: lg }, { kind: 'sc', tv: true, st: 'lk', stAt: iso(-3) }))).toBe('Chờ mua linh kiện 3 ngày: Công tắc +1');
+    expect((remOf(sc({ logs: lg }, { kind: 'sc', tv: true, st: 'lk', stAt: iso(-1) })) ?? '')).not.toMatch(/Chờ mua/);
   });
   it('tem nội bộ: 4 số cuối SĐT · gửi ngoài: không khách, không cửa hàng, không HĐ trừ khi tick', () => {
     shop.store.phone = '0292 3 888 999';

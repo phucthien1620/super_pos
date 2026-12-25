@@ -41,7 +41,7 @@ for (const [i, [W, H]] of [[1440, 900], [390, 844]].entries()) {
     if (await pg.locator('#pn-sup').count()) { await kb.press('Enter'); await w(); await pg.fill('#pn-place', 'Chợ'); await kb.press('Enter'); await w(); }
     await pg.fill('#pn-f', nm(E)); await w(600);
     ok(/và nhập/.test(await txt('#pn-ask')), W + ` Nhập hàng: "Thêm thành loại Ø${E} … và nhập"`);
-    { const n = await pg.locator('[data-testid=pn-hits] [role=option]').count(); for (let j = 1; j < n; j++) await pg.locator('#pn-f').press('ArrowDown'); } /* dòng hỏi đứng cuối (có kết quả gần giống thì ↓ tới) */
+    { const n = await pg.locator('[data-testid=pn-hits] [role=option]:not(#pn-new)').count(); for (let j = 1; j < n; j++) await pg.locator('#pn-f').press('ArrowDown'); } /* dòng hỏi đứng trước dòng "+ Tạo hàng mới" (MH-14) (có kết quả gần giống thì ↓ tới) */
     ok((await pg.locator('#pn-ask').getAttribute('aria-selected')) === 'true', W + ' dòng hỏi được chọn (↓ tới khi có kết quả gần giống)');
     await pg.locator('#pn-f').press('Enter'); await w(600);
     await pg.fill('#ask-p', '52000'); await pg.locator('#ask-p').press('Enter'); await w(2500);

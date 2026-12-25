@@ -1,8 +1,10 @@
 /* F1 Tài chính · Sổ quỹ (DUYỆT WIREFRAME Tài chính · Sổ quỹ, "đồng ý SQ-1…SQ-4"; wireframe so-quy.html, #/so-quy, chỉ Chủ / Người nhà).
    3 thẻ số dư (bấm = lọc quỹ) · lọc ngày / quỹ / thu chi / nguồn / tìm · bảng sổ (điện thoại: thẻ), số dư chạy khi lọc một quỹ · đầu kỳ / thu / chi / cuối kỳ
    · Phiếu thu / chi (hộp POS) · Chuyển quỹ · CK chờ đối soát · In sổ A4 · Xuất Excel (Người nhà cần PIN Chủ). Máy chủ: cash/book, cash/move, cash/book/xlsx. */
+import { OffNews } from '../pos/OffXem';
+import { Empty } from '../ui/Empty';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeftRight, Download, Menu, Printer, ShoppingCart } from 'lucide-react';
+import { ArrowLeftRight, Download, Menu, Printer, ShoppingCart, SlidersHorizontal } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { api, ApiErr, MOCK } from '../lib/api';
 import { fmt } from '../lib/pricing';
@@ -12,7 +14,7 @@ import { PinModal } from '../pos/Modals';
 import { Drawer } from '../pos/TopBar';
 import { usePos } from '../pos/usePos';
 import { usePageKeys, KeysBtn } from '../ui/Keys';
-import { Modal } from '../ui/Modal';
+import { K, Modal } from '../ui/Modal';
 import { NumInput } from '../ui/NumInput';
 import { PrintModal, type PrintDoc } from '../ui/Print';
 
@@ -36,6 +38,7 @@ const msg = (e: unknown) => (e instanceof ApiErr ? e.message : String(e));
 
 export function CashBook() {
   const pos = usePos(), qRef = useRef<HTMLInputElement>(null);
+  const [flt, setFlt] = useState(false); /* TOIUU-1: điện thoại gập bộ lọc, thấy sổ ngay */
   const [drawer, setDrawer] = useState(false), [dk, setDk] = useState<Dk>('today'), [df, setDf] = useState(''), [dt, setDt] = useState('');
   const [acc, setAcc] = useState<Acc>(''), [dir, setDir] = useState(''), [off, setOff] = useState<string[]>([]), [q, setQ] = useState(''), [page, setPage] = useState(0);
   const [dlg, setDlg] = useState<'thu' | 'chi' | 'cq' | null>(null), [pin, setPin] = useState(false), [prt, setPrt] = useState<PrintDoc | null>(null);
@@ -71,15 +74,20 @@ export function CashBook() {
   const cards: [Exclude<Acc, ''>, string, number][] = [['tm', 'Tiền mặt (két)', r?.bal.tm ?? 0], ['nh', 'Ngân hàng', r?.bal.nh ?? 0], ['cho', 'CK chờ đối soát · ' + pend.length + ' khoản', pend.reduce((s, x) => s + x.amt, 0)]];
   const seg = (lb: string, id: string, v: string, opts: [string, string][], f: (v: string) => void) => <div className="flex flex-wrap items-center gap-1" role="radiogroup" aria-label={lb} data-testid={id}>
     <span className="text-[12px] text-muted w-16 flex-none">{lb}</span>{opts.map(([k, n]) => <button key={k} role="radio" aria-checked={v === k} data-v={k} className={`btn sm ${v === k ? 'pri' : ''}`} onClick={() => f(k)}>{n}</button>)}</div>;
+  const nF = +(dk !== 'today') + +!!acc + +!!dir + +(off.length > 0);
   return (
     <Shell onMenu={() => setDrawer(true)} drawer={drawer} close={() => setDrawer(false)}>
       <div className="flex flex-col gap-2 px-2.5 py-2 border-b border-line">
+        <OffNews k="quy" />
         <div className="grid grid-cols-3 gap-2 max-sm:flex max-sm:overflow-x-auto" data-testid="sq-cards">{cards.map(([k, n, v]) =>
           <button key={k} data-acc={k} aria-pressed={acc === k} onClick={() => set(setAcc)(acc === k ? '' : k)}
             className={`text-left rounded-lg p-2 bg-surface cursor-pointer max-sm:flex-[0_0_72%] ${acc === k ? 'border-2 border-primary bg-soft' : 'border border-line'}`}>
             <span className="block text-[12px] text-muted">{n}</span><b className="block text-[20px] num">{fmt(v)}</b><span className="block text-[11px] text-muted">{acc === k ? 'đang lọc · bấm lại để bỏ' : 'bấm để lọc'}</span></button>)}</div>
-        <input ref={qRef} id="sq-q" className="fld touch-in" autoComplete="off" aria-label="Tìm trong sổ quỹ" placeholder="Tìm: số chứng từ, người nộp / nhận, khoản mục, ghi chú (không dấu được) · / về ô tìm"
+        <div className="flex items-center gap-1.5"><input ref={qRef} id="sq-q" className="fld touch-in flex-1 min-w-0" autoComplete="off" aria-label="Tìm trong sổ quỹ" placeholder="Tìm: số chứng từ, người nộp / nhận, khoản mục, ghi chú (không dấu được) · / về ô tìm"
           value={q} onChange={(e) => set(setQ)(e.target.value)} />
+          <button className={`btn sm:hidden flex-none ${nF ? 'pri' : ''}`} id="sq-flt" aria-expanded={flt} onClick={() => setFlt(!flt)}><SlidersHorizontal />Lọc{nF ? ` (${nF})` : ''}</button></div>
+        {!flt && <p className="sm:hidden m-0 text-[12px] text-muted" data-testid="sq-now">{DKS.find(([k]) => k === dk)![1]}{acc && ' · ' + ACCN[acc]}{dir && (dir === 'thu' ? ' · chỉ thu' : ' · chỉ chi')}{off.length > 0 && ` · bỏ ${off.length} nguồn`}</p>}
+        <div className={`flex flex-col gap-2 ${flt ? '' : 'max-sm:hidden'}`} data-testid="sq-flts">
         <div className="flex flex-wrap items-center gap-1">{seg('Ngày', 'sq-d', dk, DKS, (v) => set(setDk)(v as Dk))}
           {dk === 'c' && <><label className="text-[12px] inline-flex items-center gap-1">Từ <input type="date" id="sq-f" className="fld !h-8 !w-auto" max={offIso(0)} value={df} onChange={(e) => set(setDf)(e.target.value)} /></label>
             <label className="text-[12px] inline-flex items-center gap-1">đến <input type="date" id="sq-t" className="fld !h-8 !w-auto" max={offIso(0)} value={dt} onChange={(e) => set(setDt)(e.target.value)} /></label></>}</div>
@@ -88,10 +96,11 @@ export function CashBook() {
         <div className="flex flex-wrap items-center gap-1" data-testid="sq-src"><span className="text-[12px] text-muted w-16 flex-none">Nguồn</span>
           {SRCS.map(([k, n]) => <button key={k} data-src={k} aria-pressed={!off.includes(k)} className={`btn sm ${off.includes(k) ? '' : 'pri'}`} onClick={() => set(setOff)(off.includes(k) ? off.filter((x) => x !== k) : [...off, k])}>{n}</button>)}
           <button className="btn ghost sm" data-testid="sq-all" onClick={() => set(setOff)(off.length ? [] : SRCS.map(([k]) => k))}>{off.length ? 'Tất cả' : 'Bỏ chọn tất cả'}</button></div>
+        </div>
         <div className="flex flex-wrap items-center gap-1.5">
-          <button className="btn pri" id="sq-thu" data-k="t" onClick={() => setDlg('thu')}>+ Phiếu thu · Alt+T</button>
-          <button className="btn pri" id="sq-chi" data-k="c" onClick={() => setDlg('chi')}>+ Phiếu chi · Alt+C</button>
-          <button className="btn" id="sq-cq" data-k="q" onClick={() => setDlg('cq')}><ArrowLeftRight />Chuyển quỹ · Alt+Q</button><span className="flex-1" />
+          <button className="btn pri" id="sq-thu" data-k="t" onClick={() => setDlg('thu')}>+ Phiếu thu<K>Alt+T</K></button>
+          <button className="btn pri" id="sq-chi" data-k="c" onClick={() => setDlg('chi')}>+ Phiếu chi<K>Alt+C</K></button>
+          <button className="btn" id="sq-cq" data-k="q" onClick={() => setDlg('cq')}><ArrowLeftRight />Chuyển quỹ<K>Alt+Q</K></button><span className="flex-1" />
           <button className="btn" id="sq-print" onClick={() => void print()}><Printer />In sổ A4</button>
           <button className="btn" id="sq-xls" onClick={() => void xls()}><Download />Xuất Excel{pos.role === 'chu' ? '' : ' (PIN Chủ)'}</button></div>
         {pend.length > 0 && <div className="border-2 border-dashed border-fg rounded-lg p-2 text-[12.5px]" data-testid="sq-ck"><b>CK chờ đối soát ({pend.length})</b> <span className="text-muted">· khách báo đã chuyển, chưa thấy tiền về ngân hàng. Đã về → vào quỹ Ngân hàng; Không về → ghi nợ khách.</span>
@@ -106,7 +115,7 @@ export function CashBook() {
           <tbody className="max-sm:block">{(r?.rows ?? []).map((x) => (
             <tr key={x.id} data-no={x.no} data-acc={x.acc} className="border-b border-line max-sm:grid max-sm:grid-cols-[minmax(0,1fr)_auto] max-sm:px-2 max-sm:py-1.5">
               <td className="py-1.5 px-2 max-sm:p-0 max-sm:text-[11.5px] max-sm:text-muted whitespace-nowrap">{x.at}</td>
-              <td className="py-1.5 px-2 max-sm:p-0 max-sm:col-start-1"><a className="font-semibold underline" href={'#/so-chung-tu?q=' + encodeURIComponent(x.no)} title="Mở ở Sổ chứng từ">{x.no}</a></td>
+              <td className="py-1.5 px-2 max-sm:p-0 max-sm:col-start-1"><a className="hit font-semibold underline" href={'#/so-chung-tu?q=' + encodeURIComponent(x.no)} title="Mở ở Sổ chứng từ">{x.no}</a></td>
               <td className="py-1.5 px-2 max-sm:p-0 max-sm:col-start-1">{x.cat} <span className="text-[11px] text-muted">· {SRCN[x.src] ?? x.src}</span>{x.note && <span className="block text-[11px] text-muted">{x.note}</span>}</td>
               <td className="py-1.5 px-2 max-sm:p-0 max-sm:col-start-1 max-sm:text-[11.5px]">{x.who}</td>
               <td className="py-1.5 px-2 max-sm:p-0 max-sm:col-start-2 max-sm:text-[11.5px] max-sm:text-right">{ACCN[x.acc]}</td>
@@ -116,7 +125,8 @@ export function CashBook() {
               <td className="py-1.5 px-2 max-sm:hidden">{x.by}</td>
             </tr>))}</tbody>
         </table>
-        {!r?.rows.length && <div className="text-center text-muted py-10">{res.isLoading ? 'Đang tải…' : res.isError ? 'Chưa tải được sổ quỹ: ' + msg(res.error) : 'Không có dòng nào khớp bộ lọc'}</div>}
+        {!r?.rows.length && <div className="text-center text-muted py-10">{res.isLoading ? 'Đang tải…' : res.isError ? 'Chưa tải được sổ quỹ: ' + msg(res.error) : <Empty testid="sq-none" title={dk === 'today' && !q && !acc && !dir && !off.length ? 'Hôm nay chưa có thu chi' : 'Không có dòng khớp bộ lọc'}
+          act={<button className="btn" data-testid="sq-unf" onClick={() => { setQ(''); setAcc(''); setDir(''); setOff([]); setDk('month'); setPage(0); }}>Xem cả tháng này</button>}>Bán hàng, thu nợ, phiếu thu / chi tự ghi vào đây.</Empty>}</div>}
         {r && r.n > (page + 1) * 50 && <button className="btn m-2" id="sq-more" onClick={() => setPage(page + 1)}>Trang sau ({r.n - (page + 1) * 50} dòng nữa)</button>}
         {page > 0 && <button className="btn m-2" onClick={() => setPage(page - 1)}>Trang trước</button>}
       </main>
@@ -160,7 +170,7 @@ function MoveModal({ bal, onClose, onDone }: { bal?: { tm: number; nh: number };
     try { const r = await api.post<{ no: string }>('cash/move', { from: fr, amt, note: note.trim() }); onDone(`Đã chuyển ${fmt(amt!)}đ ${ACCN[fr]} → ${ACCN[fr === 'tm' ? 'nh' : 'tm']} (${r.no})`); }
     catch (e) { setErr(msg(e)); } finally { setBusy(false); }
   };
-  return <Modal size="sm" title="Chuyển quỹ" onClose={onClose} footer={<><button className="btn" onClick={onClose}>Huỷ</button><button className="btn pri" id="cq-ok" disabled={busy} onClick={() => void go()}>CHUYỂN · Ctrl+Enter</button></>}>
+  return <Modal ce fit size="sm" title="Chuyển quỹ" onClose={onClose} footer={<><button className="btn" onClick={onClose}>Huỷ</button><button className="btn pri" id="cq-ok" disabled={busy} onClick={() => void go()}>CHUYỂN<K>Ctrl+Enter</K></button></>}>
     <div className="flex flex-col gap-2" data-testid="cq-f" onKeyDown={(e) => { if (e.key === 'Enter' && e.ctrlKey) { e.preventDefault(); void go(); } }}>
       <div role="radiogroup" aria-label="Chiều chuyển" className="grid gap-1">{(['tm', 'nh'] as const).map((k) =>
         <button key={k} role="radio" aria-checked={fr === k} id={'cq-' + k} className={`btn ${fr === k ? 'pri' : ''}`} onClick={() => setFr(k)}>{k === 'tm' ? 'Tiền mặt → Ngân hàng (nộp tiền vào tài khoản)' : 'Ngân hàng → Tiền mặt (rút về két)'}{bal ? ` · còn ${fmt(bal[k])}` : ''}</button>)}</div>

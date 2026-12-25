@@ -17,8 +17,10 @@ from .models import Batch
 from .services import RowErr, _n, money, qty, txt
 
 Z = Decimal(0)
-TYPE = {'': None, 'than thiet': 'than', 'mua nhanh': 'than'}  # file cũ ghi "Mua nhanh" vẫn nhập được (thành thân thiết)
-SNAP = {'kh': ('name', 'group', 'type', 'limit', 'addrs', 'memo', 'member', 'phones', 'phone_label'), 'ncc': ('name', 'mst', 'addr', 'contact', 'ck', 'phones')}
+TYPE = {'': None, 'than thiet': 'than', 'mua nhanh': 'than'}
+KIND = {'': None, 'ca nhan': 'cn', 'to chuc': 'tc', 'cong ty': 'tc'}  # KHG-1  # file cũ ghi "Mua nhanh" vẫn nhập được (thành thân thiết)
+SNAP = {'kh': ('name', 'group', 'type', 'limit', 'addrs', 'memo', 'member', 'phones', 'phone_label',
+               'nick', 'kind', 'mst', 'org_name', 'org_addr'), 'ncc': ('name', 'mst', 'addr', 'contact', 'ck', 'phones')}
 PHK = ('lb1', 'nm1', 'ph2', 'lb2', 'nm2', 'ph3', 'lb3', 'nm3')  # Lát D: cột số 2, 3 + nhãn + tên người
 
 
@@ -116,6 +118,12 @@ def run(rows, kind, mode, user, picks, request, no):
                 pts = int(p)
                 lim = money(r.get('limit'), 'limit')
                 new |= {k: v for k, v in (('group', grp), ('type', typ), ('limit', lim), ('memo', txt(r.get('note'))[:300])) if v not in (None, '')}
+                kd = KIND.get(_n(r.get('kind')), 'x')
+                if kd == 'x':
+                    raise RowErr('kind', 'Cá nhân / Tổ chức: ghi "Cá nhân", "Tổ chức" (hoặc để trống)')
+                more = (('nick', txt(r.get('nick'))[:40]), ('kind', kd), ('mst', txt(r.get('mst'))[:20]),
+                        ('org_name', txt(r.get('org'))[:200]), ('org_addr', txt(r.get('orgaddr'))[:300]))
+                new |= {k: v for k, v in more if v not in (None, '')}  # KHG-1
             else:
                 try:
                     ck = qty(r.get('ck'), 'ck')
@@ -232,7 +240,8 @@ def export_rows(kind, ids=None):
         bal = balances()
         return [{'name': c.name, 'phone': c.phone, **_phs(c), 'grp': c.group, 'type': 'Thân thiết',
                  'addr': (c.addrs or [{}])[0].get('addr'),
-                 'limit': num(c.limit), 'note': c.memo, 'now': num(bal.get(c.id, (Z, 0))[0])}
+                 'limit': num(c.limit), 'note': c.memo, 'now': num(bal.get(c.id, (Z, 0))[0]),
+                 'nick': c.nick, 'kind': 'Tổ chức' if c.kind == 'tc' else 'Cá nhân', 'mst': c.mst, 'org': c.org_name, 'orgaddr': c.org_addr}
                 for c in only(Customer.objects.filter(arch=False)).order_by('name')]
     dbt = debts()
     return [{'name': s.name, 'phone': s.phone, **_phs(s), 'mst': s.mst, 'addr': s.addr, 'contact': s.contact, 'ck': num(s.ck), 'now': num(dbt.get(s.id, Z))}

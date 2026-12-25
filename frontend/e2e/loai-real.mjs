@@ -30,7 +30,9 @@ await pg.locator('[role=option]', { hasText: 'Chủ' }).click(); await kb.type('
 await pg.evaluate(() => { location.hash = '#/hang-hoa'; }); await w(600);
 await pg.fill('#q', 'mui khoan inox lat v'); await w(); await pg.press('#q', 'Enter'); await w(600);
 /* Hồ sơ v3: phần riêng sửa trong chi tiết ▸ của loại (khối Giá · kho) */
-const det = async (k) => { const id = await pg.evaluate((k) => document.querySelector(`[data-testid=v-t] tr[data-k="${k}"] [id^=ex-]`).id, k); await pg.click('#' + id); await w(300); const i = id.split('-')[1]; return [`d${i}-`, i]; };
+const det = async (k) => { const id = await pg.evaluate((k) => document.querySelector(`[data-testid=v-t] tr[data-k="${k}"] [id^=ex-]`).id, k); const i = id.split('-')[1];
+  /* chi tiết loại dạng 2 cột: đang mở một loại thì bảng ẩn → chọn loại ở danh sách trái (#vl-i) */
+  await pg.click(await pg.locator('#vl-' + i).isVisible() ? '#vl-' + i : '#' + id); await w(300); return [`d${i}-`, i]; };
 let [pf, i] = await det('1mm'); await pg.fill(`#${pf}cu1-${i}`, '20'); await w();
 [pf, i] = await det('14mm'); await pg.fill(`#${pf}cu1-${i}`, '-'); await w();
 [pf, i] = await det('8mm'); await pg.click(`#${pf}tier`); await w(300); await pg.click('#tr-add-0'); await w(); await pg.fill('#tr-min-0-0', '5'); await kb.press('Control+Enter'); await w(300);
@@ -46,6 +48,8 @@ const sel = m.locator('select[aria-label^="Đơn vị"]');
 ok(/hộp \(20\)/.test(await sel.nth(0).innerText()) && (await sel.count()) === 2, 'POS hộp chọn loại: 1mm hộp (20) · 14mm không có ô đơn vị (chỉ cái)');
 await sel.nth(0).selectOption('hộp'); await w(); await pg.fill('#vr-0', '1'); await w(); await kb.press('Control+Enter'); await w(500);
 const s0 = await stock('mkv', '1mm');
+/* HHM-1 B2: hộp chưa đặt giá riêng → dòng giỏ "Chưa có giá hộp · gõ giá", chưa thanh toán được → gõ giá hộp */
+{ const pr = pg.locator('[aria-label="Đơn giá"][aria-invalid=true]').first(); if (await pr.count()) { await pr.fill('100000'); await pr.press('Enter'); await w(400); } }
 await kb.press('F9'); await pg.waitForSelector('#py-ok'); await w(); await pg.locator('#py-ok').click(); await pg.waitForSelector('[data-testid=rcp-saved]'); await w(600);
 ok(s0 - (await stock('mkv', '1mm')) === 20, `bán 1 hộp 1mm: máy chủ trừ 20 cái (${s0} → ${await stock('mkv', '1mm')})`);
 await pg.getByRole('button', { name: /BILL MỚI/ }).click(); await w();
@@ -71,6 +75,7 @@ ok(nw && nw.stock === 100 && !('14mm' in ((await prod('mkv')).variants.price)), 
 await pg.getByRole('button', { name: 'Hoàn tác' }).click(); await w(2000);
 ok((await prod('mkv')).variants.stock['14mm'] === 100 && (await call('GET', 'catalog')).products.find((p) => p.id === nw?.id)?.st === 'luu', 'Hoàn tác: 14mm về hàng cũ đủ tồn 100, hàng mới thành Lưu trữ');
 await openH('bang keo lat v');
+if (await pg.getByTestId('card-6').getAttribute('aria-expanded') !== 'true') { await pg.getByTestId('card-6').click(); await w(400); } /* hồ sơ thẻ gập: + Thêm loại ở thẻ 6 */
 await pg.click('#e-addv'); await w(500);
 await pg.click('#on-a'); await w(200); await kb.press('ArrowDown'); await kb.press('Enter'); await w();
 await pg.fill('#on-v', 'Xanh'); await kb.press('Control+Enter'); await w(2500);

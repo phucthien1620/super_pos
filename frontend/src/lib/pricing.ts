@@ -1,8 +1,11 @@
 /* Pipeline giá giả lập (chuyển từ docs/wireframes/_shared/logic.js). Giá thật tính ở backend (PRC-*); đây chỉ để dựng UI. */
 import { byId, drivers, pointRule, shop } from '../data/mock';
-import type { Bill, Customer, Kh, Line, Product, Tiers, Unit } from './types';
-import { mkOf, mkPrice, pourOpen, smallCalc, up1000 } from './small';
+import type { Bill, Customer, Kh, Km, Line, Pm, Product, Tiers, Unit } from './types';
+import type { Quote } from './pur';
+import { mkOf, mkPrice, phOf, pourOpen, smallCalc, up1000 } from './small';
 import { codeOf } from './codes';
+import type { Buy2 } from './buy';
+import { GO, GO_PCT } from './go';
 
 export const GM: Record<string, number> = { 'Lẻ': 1, 'Thợ': 0.95, 'Đại lý': 0.9, 'Nhân viên': 0.85 };
 export const r100 = (n: number) => Math.round(n / 100) * 100;
@@ -11,14 +14,22 @@ export const fmt = (n: number) => Math.round(n).toLocaleString('vi-VN');
 
 export const baseOf = (p: Product, vid: string | null) => (vid ? p.variants!.price[vid] : p.base);
 export const floorOf = (p: Product, vid: string | null) => (vid ? r100(baseOf(p, vid) * 0.85) : p.floor);
-export const stockOf = (p: Product, vid: string | null): number => (p.svc ? Infinity /* HH-5b dịch vụ: không tồn */ : p.cb && !p.cb.pack ? canMake(p).n : vid ? p.variants!.stock[vid] ?? 0 : p.stock);
+export const stockOf = (p: Product, vid: string | null): number => (p.svc || p.id === GO ? Infinity /* HH-5b dịch vụ · LV hàng gõ tay: không tồn */ : p.cb && !p.cb.pack ? canMake(p).n : vid ? p.variants!.stock[vid] ?? 0 : p.stock);
 /* HH-5a combo: thành phần (base = số đơn vị nhỏ nhất / 1 bộ). Bộ bán kèm: tồn = số bộ ghép được từ thành phần còn ít nhất, vốn = tổng vốn thành phần */
 export const kidsOf = (p: Product, svc = false) => (p.cb?.items ?? []).map((k) => { const c = byId(k.pid), v = k.vid || null; return { k, c, v, base: k.q * unitOf(c, k.unit, v).f }; })
   .filter((x) => svc || !x.c.svc); /* HH-5b: thành phần dịch vụ không tồn, vốn theo người làm (svcCost) → chỉ lấy khi svc */
 export function canMake(p: Product, used: Record<string, number> = {}) {
-  let n = Infinity, lim = '';
-  for (const x of kidsOf(p)) { const m = Math.floor(Math.max(0, stockOf(x.c, x.v) - holdOf(x.c.id, x.v) - (used[pkey(x.c.id, x.v)] ?? 0)) / x.base); if (m < n) { n = m; lim = x.c.name + (x.v ? ' ' + x.v.replace(/-/g, '/') : ''); } }
-  return { n: n === Infinity ? (kidsOf(p).length ? 0 : 9999) : n, lim };
+  if (p.cb?.n != null) return { n: p.cb.n, lim: '', rdy: p.cb.nr ?? p.cb.n }; /* SX-1 W5 Ẩn: nhân viên chỉ biết số bộ làm được (SX-2: + số sẵn) */
+  let n = Infinity, lim = '', rdy = Infinity; /* SX-2 W1: rdy = số bộ "sẵn" theo hàng trộn sẵn đã có trên kệ (không trộn thêm) */
+  const av = (c: Product, v: string | null) => Math.max(0, stockOf(c, v) - holdOf(c.id, v) - (used[pkey(c.id, v)] ?? 0));
+  for (const x of kidsOf(p)) {
+    /* SX-1 góp ý 2026-11-21: thành phần là hàng trộn sẵn (trung gian) hết bất ngờ → cộng phần còn trộn được ngay tại POS (Trộn thêm kèm HĐ) */
+    const mix = x.c.cb?.pack && !p.cb?.pack ? Math.min(...kidsOf(x.c).map((y) => av(y.c, y.v) / y.base), Infinity) : 0;
+    const m = Math.floor((av(x.c, x.v) + (Number.isFinite(mix) ? mix : 0)) / x.base); if (m < n) { n = m; lim = x.c.name + (x.v ? ' ' + x.v.replace(/-/g, '/') : ''); }
+    rdy = Math.min(rdy, Math.floor(av(x.c, x.v) / x.base + 1e-9));
+  }
+  const n0 = n === Infinity ? (kidsOf(p).length ? 0 : 9999) : n;
+  return { n: n0, lim, rdy: rdy === Infinity ? n0 : Math.min(rdy, n0) };
 }
 /* MH-2: hàng đã đóng gói chờ trả NCC {"pid|loại": SL gốc} (máy chủ gửi kèm danh mục / mỗi lần chuyển bước phiếu trả) — tồn bán được = tồn − giữ */
 export const hold: Record<string, number> = {};
@@ -26,17 +37,25 @@ export const holdOf = (pid: string, vid: string | null) => hold[pid + '|' + (vid
 export const setHold = (h: Record<string, number> = {}) => { for (const k of Object.keys(hold)) delete hold[k]; Object.assign(hold, h); };
 /* Chỉ Người nhà/Chủ được xem (backend kiểm tra quyền): vốn, giá nhập gần nhất, giá báo NCC */
 /* ponytail: giá nhập gần nhất sau phiếu nhập ghi trong bộ nhớ (dữ liệu giả, theo đơn vị gốc); backend lưu khi có API */
-export const over = { last: {} as Record<string, number> };
+export const over = { last: {} as Record<string, number>, buy: {} as Record<string, Buy2> /* GN-1 giá NCC · có chi phí */, lastKg: {} as Record<string, { pk: number; kpu: number }> /* NKG-1 lần nhập theo cân gần nhất: giá/kg · kg / đơn vị nhập */ };
 export const pkey = (pid: string, vid: string | null) => pid + '|' + (vid ?? '');
 /* ITM-19 · PUR-15: vốn hiện tại lưu MỘT chỗ (costFix hàng một loại, variants.cost từng loại), dù CĐ hay BQ: Hàng hoá sửa tay (CĐ) và phiếu nhập đều ghi vào đây.
    Đổi cách tính không đổi vốn hiện tại. Chưa có thì vốn giả lập theo tỷ lệ (dữ liệu mẫu) */
 export const costOf = (p: Product, vid: string | null): number => {
   if (p.cb && !p.cb.pack) return kidsOf(p).reduce((a, x) => a + costOf(x.c, x.v) * x.base, 0);
   const fx = vid ? p.variants?.cost?.[vid] : p.costFix;
+  /* góp ý 2026-11-21: hàng trộn sẵn (trung gian B+C) chưa có vốn = tổng vốn thành phần (trước = 0 → combo (B+C) + D chỉ có vốn D, lãi sai) */
+  if (!fx && !vid && p.cb?.pack) return kidsOf(p).reduce((a, x) => a + costOf(x.c, x.v) * x.base, 0);
   return fx != null ? fx : r100((baseOf(p, vid) || 0) * p.costR);
 };
 export const lastOf = (p: Product, vid: string | null) => { const o = over.last[pkey(p.id, vid)]; return o != null ? Math.round(o) : r100(baseOf(p, vid) * p.lastR); };
-export const quoteOf = (p: Product, vid: string | null) => r100(baseOf(p, vid) * p.quoteR);
+/* GP-C3: báo giá NCC thật (Mua hàng › Cần mua / hộp Thông tin POS; usePos nạp vào QS). Rẻ nhất còn hạn, quy về đơn vị gốc; chưa có = số mẫu (máy chủ gửi quoteR 0) */
+export const QS = { list: [] as Quote[], sup: {} as Record<string, string> };
+export function quoteBest(p: Product, vid: string | null) {
+  const xs = QS.list.filter((q) => q.pid === p.id && (q.vid ?? null) === (vid ?? null) && q.exp >= 0).map((q) => ({ ...q, per: q.price / (unitOf(p, q.unit, vid).f || 1), ncc: QS.sup[q.sid] ?? q.sid }));
+  return xs.sort((a, b) => a.per - b.per)[0] ?? null;
+}
+export const quoteOf = (p: Product, vid: string | null) => { const b = quoteBest(p, vid); return b ? Math.round(b.per) : r100(baseOf(p, vid) * p.quoteR); };
 /* GRD-08: mã SP; hàng ma trận mỗi loại một mã = mã gốc + mã từng giá trị (PVC-BM-21-16, BL-LG-M8-30-IN) */
 export const skuOf = (p: Product, vid: string | null) =>
   vid ? [p.code, ...vid.split('-').map((v, i) => codeOf(p.variants?.attrs[i] ?? { values: [] }, v))].join('-') : p.code;
@@ -116,21 +135,29 @@ export function unitFixed(p: Product, u: Unit, group: string, vid: string | null
     if (ug === 0) return group === 'Lẻ' ? 0 : unitFixed(p, u, 'Lẻ', vid);
     if (ug != null) return ug;
     const og = own && u.gd?.[group] != null, d = og ? u.gd![group] : u.disc ?? 0;
+    if (!og && !u.disc && !u.mul) return 0; /* HHM-1 B1: chưa có giá riêng / % giảm / "= giá × hệ số" → chưa có giá */
     return r100((le || og ? b : g!) * u.f * (1 - d / 100));
   }
   /* hàng một loại: giá Lẻ của đơn vị = giá cố định, hoặc % giảm (Hồ sơ v3: gõ % ở ô Lẻ của đơn vị phụ) */
-  const fx = u.fixed || (u.disc ? r100(b * u.f * (1 - u.disc / 100)) : 0);
+  const fx = u.fixed || (u.disc ? r100(b * u.f * (1 - u.disc / 100)) : 0) || (u.mul ? r100(b * u.f) : 0); /* HHM-1 B1 */
   if (!fx && !u.gp?.[group]) return 0;
   if (own && u.gp?.[group]) return u.gp[group];
   if (le) return fx;
   return !b ? fx : r100((fx * g!) / b);
 }
 
+type CalcR = { nop?: boolean /* HHM-1: đơn vị phụ chưa có giá */; total: number; rule: string; fb: boolean; floor: number; below: boolean; unitPrice: number; mainPrice: number; mainUnit: string; isMain: boolean; qtyBase: number; stock: number; held: number; neg: boolean; short: number };
 type LineIn = Pick<Line, 'pid' | 'vid' | 'unit' | 'qty' | 'override'> & { di?: number; pour?: { size: number }; as?: string | null; step?: { q: number }; mp?: boolean; pk?: boolean; wm?: number };
-export function calc(l: LineIn, group: string) {
+export function calc(l: LineIn, group: string): CalcR {
+  /* PH-1 A: "1 xị × 2 phần" = 2 lần mua lẻ 1 xị (mỗi phần đong riêng) */
+  const ph = l.override == null ? phOf(l.as) : null;
+  if (ph && ph.n > 1) {
+    const o = calc({ ...l, qty: Math.round((l.qty / ph.n) * 10000) / 10000, as: ph.per }, group), total = o.total * ph.n, qtyBase = Math.round(o.qtyBase * ph.n * 10000) / 10000;
+    return { ...o, total, rule: o.rule + ` · × ${ph.n} phần`, unitPrice: l.qty ? Math.round(total / l.qty) : 0, qtyBase, neg: qtyBase > o.stock, short: Math.max(0, qtyBase - o.stock) };
+  }
   const p = byId(l.pid), u = unitOf(p, l.unit, l.vid), na = group !== 'Lẻ' && !!u.no?.includes(group), g0 = na ? 'Lẻ' : group;
   const qtyBase = l.wm ?? l.qty * u.f, gp = groupPrice(p, l.vid, g0, qtyBase), uf = unitFixed(p, u, group, l.vid);
-  let total: number, rule: string, sm: ReturnType<typeof smallCalc>;
+  let total: number, rule: string, sm: ReturnType<typeof smallCalc>, nop = false;
   const gTxt = g0 !== 'Lẻ' && !gp.fb ? ' · ' + group : '';
   const mk = l.override == null && (l.pour || u.f === 1) && l.qty < 1 - 1e-9 ? mkOf(p, l) : null; /* POS-6: từ 1 đơn vị gốc trở lên = giá thường */
   if (l.override != null) { total = l.override * l.qty; rule = l.di != null ? 'Giá chốt theo phiếu' : 'Giá sửa tay'; }
@@ -162,14 +189,16 @@ export function calc(l: LineIn, group: string) {
       if (rest > 0) { total += rest * gp.price; parts.push(`${String(rest).replace('.', ',')} ${u.n}`); }
       rule = 'Giá sỉ theo gói · ' + parts.join(' + ');
       if (gp.price * qtyBase < total) { total = gp.price * qtyBase; rule = gp.rule; } /* Hồ sơ v3: bậc thang rẻ hơn gói thì lấy bậc (có lợi cho khách) */
-    } else { total = gp.price * qtyBase; rule = gp.rule; } /* đơn vị phụ chưa có giá riêng: giá đơn vị chính × lượng quy đổi */
+    } else if (u.f !== 1 && !u.w) { total = 0; nop = true; rule = `Chưa có giá ${u.n}`; } /* HHM-1 B1 · R1 a: đơn vị phụ chưa có giá → người bán gõ giá (trước: giá chính × hệ số, dễ nhầm) */
+    else if (!gp.price && !p.svc && !p.cb && p.id !== GO) { total = 0; nop = true; rule = `Chưa có giá ${u.n}`; } /* MH-14: hàng tạo lúc nhập chưa gõ giá lẻ → người bán gõ giá, chặn thanh toán */
+    else { total = gp.price * qtyBase; rule = gp.rule; }
   }
   if (na && l.override == null) { const t = `Chưa có giá ${group} cho ${u.n} → giá lẻ`; rule = rule === 'Nhóm giá Lẻ' ? t : rule + ' · ' + t; }
   /* đong lẻ: số lượng là lít; còn = lít lon đang khui + lon nguyên × dung tích; giá sàn / vốn theo lít */
   const sz = l.pour?.size ?? 1, perBase = qtyBase ? total / qtyBase : 0, floor = floorOf(p, l.vid) / sz;
   const held = holdOf(l.pid, l.vid), stock = l.pour && l.vid ? Math.round((pourOpen(p, l.vid) + (stockOf(p, l.vid) - held) * sz) * 100) / 100 : stockOf(p, l.vid) - held;
-  return {
-    total: Math.round(total), rule, fb: gp.fb && l.override == null, floor, below: perBase < floor - 0.5,
+  return { nop,
+    total: Math.round(total), rule, fb: gp.fb && l.override == null, floor, below: !nop && perBase < floor - 0.5,
     unitPrice: l.qty ? Math.round(total / l.qty) : 0, mainPrice: Math.round(perBase), mainUnit: l.pour ? 'lít' : p.units[0].n, isMain: u.f === 1,
     qtyBase, stock, held, neg: qtyBase > stock, short: Math.max(0, qtyBase - stock),
   };
@@ -214,6 +243,18 @@ export function packHint(l: LineIn, group: string) {
   return { save: a.total - b.total, lab: parts, parts, un, w: null, tip: `Giá ${un} ${fmt(bp)}đ ≈ ${per(bp, big.f)}${le}` };
 }
 
+/* KM-1 tiền KM của dòng (trên giá bán đang tính) */
+export const kmOf = (l: Line, g: string, tot = calc(l, g).total) => {
+  const k = l.km; if (!k || tot <= 0) return 0;
+  const v = k.k === 'all' ? tot : k.k === 'n' ? (tot / l.qty) * k.x : k.k === 'pct' ? (tot * Math.min(100, k.x)) / 100 : k.x;
+  return Math.max(0, Math.min(tot, Math.round(v)));
+};
+export const kmTxt = (k: Km, v: number) => `${k.k === 'all' ? 'Tặng' : k.k === 'n' ? `Tặng ${k.x} cái` : k.k === 'pct' ? `Giảm ${k.x}%` : 'Giảm'} · ${k.w}${k.n ? ' · ' + k.n : ''}: −${fmt(v)}`;
+/* KM-1 bill khách: kiểu + tiền, không lý do (nội bộ) */
+export const kmBill = (k: Km, v: number) => `${k.k === 'all' ? 'Tặng' : k.k === 'n' ? `Tặng ${k.x} cái` : k.k === 'pct' ? `Giảm ${k.x}%` : 'Giảm'}: −${fmt(v)}`;
+/* KM-1 phiếu soạn / giao: hàng tặng (không ghi tiền) */
+export const kmPick = (k?: Km, qty = 0) => (!k || k.k === 'vnd' || k.k === 'pct' ? '' : ` [KM tặng ${k.k === 'all' ? qty : k.x}]`);
+
 export function discOf(sub: number, d: Bill['discount']) {
   if (!d.val) return 0;
   return Math.min(sub, d.type === 'pct' ? Math.round((sub * Math.min(100, d.val)) / 100) : d.val);
@@ -221,15 +262,17 @@ export function discOf(sub: number, d: Bill['discount']) {
 
 export function totals(b: Bill) {
   const g = groupOf(b);
-  const sub = b.lines.reduce((s, l) => s + calc(l, g).total, 0);
+  let km = 0; /* KM-1: sub = tiền hàng sau KM (như máy chủ info.sub) · km riêng · giá bán = sub + km */
+  const sub = b.lines.reduce((s, l) => { const t = calc(l, g).total, k = kmOf(l, g, t); km += k; return s + t - k; }, 0);
   const disc = discOf(sub, b.discount);
   const pts = b.usePoints ? Math.min(ptsOf(b).points * pointRule.valuePerPoint, sub - disc) : 0;
   const fee = b.delivery.on && b.delivery.feeBy === 'Khách' ? b.delivery.fee : 0;
   /* ORD-09: cọc trừ dần, tối đa bằng số tiền bill */
-  const dep = Math.min(b.src?.dep ?? 0, Math.max(0, sub - disc - pts + fee));
+  const pmh = b.pmh ? Math.min(b.pmh.v, Math.max(0, sub - disc - pts)) : 0; /* UD-1 đợt 2 phiếu mua hàng: trừ vào tiền hàng (như máy chủ) */
+  const dep = Math.min(b.src?.dep ?? 0, Math.max(0, sub - disc - pts - pmh + fee));
   /* P22: bill đổi hàng trừ hàng khách trả; âm = cửa hàng hoàn khách */
   const ret = b.ret?.total ?? 0;
-  return { sub, disc, pts, fee, dep, ret, grand: Math.max(0, sub - disc - pts + fee - dep) - ret };
+  return { sub, km, disc, pts, pmh, fee, dep, ret, grand: Math.max(0, sub - disc - pts - pmh + fee - dep) - ret };
 }
 
 /* mode: none | up | down | near ; step: 500 | 1000 ... */
@@ -250,7 +293,7 @@ export const svcParts = (l: Pick<Line, 'pid' | 'qty'>) => {
 export const svcCost = (l: Pick<Line, 'pid' | 'qty' | 'who'>) =>
   svcParts(l).reduce((a, s) => { const w = l.who?.[s.k]; return a + (w?.w.startsWith('x:') ? w.pay ?? costOf(s.p, null) : w?.v != null ? w.v : w?.w.startsWith('u:') ? 0 : w?.pay ?? costOf(s.p, null)) * s.q; }, 0); /* DV-12: vốn gõ / gợi ý ở hộp Thêm công */
 /* vốn cả dòng (hàng + công) */
-export const lineCost = (l: Line, g: string) => (byId(l.pid).svc ? 0 : (costOf(byId(l.pid), l.vid) * calc(l, g).qtyBase) / (l.pour?.size ?? 1)) + svcCost(l);
+export const lineCost = (l: Line, g: string) => (l.pid === GO ? (l.gc != null ? l.gc * l.qty : calc(l, g).total * (shop.gopct ?? GO_PCT) / 100) /* LV: vốn = % giá bán · LV-2 vốn gõ */ : byId(l.pid).svc ? 0 : (costOf(byId(l.pid), l.vid) * calc(l, g).qtyBase) / (l.pour?.size ?? 1)) + svcCost(l);
 /* HH-5b giao xe ngoài: trả xe (thiếu = phí thu khách); bản thật người giao 'x:…', bản giả theo danh sách mẫu */
 export const xeOut = (d: Bill['delivery']) => d.driver.startsWith('x:') || drivers.find((x) => x.id === d.driver)?.kind === 'Xe ngoài';
 export function billCost(b: Bill) {
@@ -275,9 +318,9 @@ export function khLine(l: Line, g: string): Kh | undefined {
 /* PMM-05/06: số liệu hỗ trợ ra giá một dòng (theo đơn vị của dòng). Gợi ý giữ tỷ suất = vốn nay / (1 − tỷ suất lần bán trước),
    làm tròn lên bậc step, không dưới giá sàn; khách chưa mua thì dùng tỷ suất giá niêm yết */
 const up = (x: number, step: number) => Math.ceil(x / step - 1e-9) * step;
-export function support(c: Customer, l: Pick<Line, 'pid' | 'vid' | 'unit'>, group: string, step = 100) {
+export function support(c: Customer, l: Pick<Line, 'pid' | 'vid' | 'unit'>, group: string, step = 100, m0?: Pm[]) {
   const p = byId(l.pid), f = unitOf(p, l.unit, l.vid).f;
-  const mem = c.type !== 'walk' ? c.pm?.[`${l.pid}|${l.vid ?? ''}|${l.unit}`] ?? [] : [];
+  const mem = m0 ?? (c.type !== 'walk' ? c.pm?.[`${l.pid}|${l.vid ?? ''}|${l.unit}`] ?? [] : []); /* GMH-1: bảng hỗ trợ giá truyền danh sách đã lọc Mua cho */
   const list = calc({ pid: l.pid, vid: l.vid, unit: l.unit, qty: 1, override: null }, group).unitPrice, floor = floorOf(p, l.vid) * f;
   const cost = costOf(p, l.vid) * f, quote = quoteOf(p, l.vid) * f, last = lastOf(p, l.vid) * f, t = mem[0] ?? null;
   const cThen = t ? t.c ?? cost : null;
@@ -289,3 +332,5 @@ export function support(c: Customer, l: Pick<Line, 'pid' | 'vid' | 'unit'>, grou
     chg: t && cThen ? cost / cThen - 1 : 0, loss: !!t && t.p < cost,
   };
 }
+/* SX-1: số lượng lẻ kiểu Việt (tối đa 3 số lẻ, dấu phẩy): 10,5 */
+export const fmtQ = (n: number) => String(Math.round(n * 1000) / 1000).replace('.', ',');

@@ -11,7 +11,7 @@ class Doc(models.Model):
     no = models.CharField(max_length=20, unique=True)
     uid = models.CharField(max_length=40, unique=True, null=True, blank=True)
     kind = models.CharField(max_length=5)  # quote | order
-    customer = models.ForeignKey(Customer, on_delete=models.PROTECT, related_name='docs')
+    customer = models.ForeignKey(Customer, null=True, blank=True, on_delete=models.PROTECT, related_name='docs')  # BGL-1: báo giá ĐT không khách
     data = models.JSONField(default=dict)
     by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
     at = models.DateTimeField(auto_now_add=True, db_index=True)

@@ -103,6 +103,7 @@ def test_sua_don_cho_giao_tru_cod_va_them_hang(shop):  # noqa: F811
     y = lan.post('/api/v1/sales/invoices', bill('s3', [keo(1, 24000)], 24000, {'cod': 24000}, delivery=DL, pg=pg), format='json').json()
     s = one(lan.get(S).json(), pg)
     assert s['cod'] == 72000 and s['more'] == [x.json()['no'], y['no']] and sum(z['qty'] for z in s['lines']) == 3 and Ship.objects.count() == 1
+    assert s['lines'][0]['q0'] == 3 and s['lines'][0]['k'].startswith(hd + ':') and 'q0' not in s['lines'][1]  # PG-S1: dòng gốc đã bớt (3 → 2) · dòng thêm
     assert lan.post('/api/v1/sales/invoices', bill('s4', [], -1, {'cash': 0}, refundHow='Trừ COD'), format='json').status_code == 400
 
 

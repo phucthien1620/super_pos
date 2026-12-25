@@ -2,6 +2,7 @@
    AskHost (gắn ở App): nhận openAsk() từ ô "—" ma trận, dòng cuối danh sách loại, tìm không ra. quick = món đã có lần hỏi → +1 ngay.
    Hộp: nút "Ghi +1 lần hỏi" chọn sẵn (Enter); "Thêm chi tiết ▾" gập sẵn (khách, SĐT, SL, ghi chú); bill có khách → gợi ý "Gắn …?".
    Sau khi ghi: thông báo có Thêm chi tiết · Hoàn tác (người ghi, 10 phút). Loại chưa có từ danh sách: chọn / gõ giá trị từng thuộc tính. */
+import { parseQty, qtyTxt } from '../ui/NumInput';
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { useSession } from '../auth/Auth';
@@ -54,9 +55,9 @@ function AskModal({ o, cust, onClose, onOk }: { o: AskOpen & { ed?: Ed }; cust: 
       x = { ...x, vk, name: p!.name + ' ' + vn(p!, vk) };
     }
     if (!x.name) { setErr('Gõ tên hàng khách hỏi'); return; }
-    onOk(x, { who: who.trim(), phone: phone.trim(), qty: qty.trim() ? parseFloat(qty.replace(',', '.')) || null : null, note: note.trim() });
+    onOk(x, { who: who.trim(), phone: phone.trim(), qty: qty.trim() ? parseQty(qty) || null : null, note: note.trim() });
   };
-  return <Modal size="sm" title={o.ed ? 'Khách hỏi · thêm chi tiết' : pick ? 'Khách hỏi loại chưa có' : 'Khách hỏi · chưa có'} onClose={onClose}
+  return <Modal ce size="sm" title={o.ed ? 'Khách hỏi · thêm chi tiết' : pick ? 'Khách hỏi loại chưa có' : o.kind === 'n' ? `Ghi khách hỏi · ${o.name}` : 'Khách hỏi · chưa có'} onClose={onClose}
     footer={<><button className="btn" onClick={onClose}>Huỷ</button><button ref={okRef} className="btn pri xl flex-1" id="ak-ok" onClick={go}>{o.ed ? 'LƯU CHI TIẾT' : 'GHI +1 LẦN HỎI · Enter'}</button></>}>
     <div className="flex flex-col gap-2" data-testid="ak-f" onKeyDown={(e) => { if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement) && (e.target as HTMLElement).tagName !== 'SUMMARY') { e.preventDefault(); go(); } }}>
       {pick ? <><b>{p!.name}</b>{A.map((a, i) => <label key={a.key ?? a.label}><span className="lbl">{a.label}</span>
@@ -69,7 +70,7 @@ function AskModal({ o, cust, onClose, onOk }: { o: AskOpen & { ed?: Ed }; cust: 
           {cust && !who && <button type="button" className="btn sm self-start" id="ak-cust" onClick={() => { setWho(cust.name); setPhone(cust.phone); }}>Gắn {cust.name}?</button>}
           <label><span className="lbl">Khách</span><input id="ak-who" className="fld" maxLength={80} value={who} onChange={(e) => setWho(e.target.value)} /></label>
           <label><span className="lbl">SĐT</span><input id="ak-phone" className="fld" inputMode="tel" maxLength={20} value={phone} onChange={(e) => setPhone(e.target.value)} /></label>
-          <label><span className="lbl">SL cần</span><input id="ak-qty" className="fld" inputMode="decimal" value={qty} onChange={(e) => setQty(e.target.value.replace(/[^\d.,]/g, ''))} /></label>
+          <label><span className="lbl">SL cần</span><input id="ak-qty" className="fld" inputMode="decimal" value={qty} onChange={(e) => setQty(qtyTxt(e, qty))} /></label>
           <label><span className="lbl">Ghi chú</span><input id="ak-note" className="fld" maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} /></label>
         </div></details>
       {err && <div className="alert bad" role="alert"><span>{err}</span></div>}

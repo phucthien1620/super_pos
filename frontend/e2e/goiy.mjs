@@ -15,7 +15,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
   pg.on('pageerror', (e) => errs.push(e.message)); pg.on('dialog', (d) => d.accept());
   const w = (t = 300) => pg.waitForTimeout(t), kb = pg.keyboard, ev = (f, a) => pg.evaluate(f, a), txt = (s) => pg.locator(s).first().innerText();
   const P = (id) => ev((i) => { const p = window.__spos.products.find((x) => x.id === i); return p && JSON.parse(JSON.stringify(p)); }, id);
-  const toast = async () => (await pg.locator('[role=status]').allTextContents()).join(' ');
+  const toast = async () => (await pg.locator('[role=status], [data-testid=toast-err]').allTextContents()).join(' ');
   const card = (t, id) => pg.locator(`[data-sug=${t}][data-ids*="${id}"]`);
   const pin = async () => { await pg.waitForSelector('#pin-in'); await pg.fill('#pin-in', '1234'); await kb.press('Enter'); await w(600); };
   try {
@@ -24,7 +24,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
       for (const [id, name, cat, u] of ls) { const x = JSON.parse(JSON.stringify(base)); delete x.pour; delete x.small; Object.assign(x, { id, code: id.toUpperCase(), name, alias: '', spec: '', cat,
         base: 30000, stock: 4, costFix: 20000, costMode: 'cd', units: [{ n: u, f: 1 }], saleUnit: u, buyUnit: u, barcode: '', bars: [], st: 'ban', variants: undefined, gp: {}, cut: null }); ps.push(x); } }, LONE);
     await ev(() => { location.hash = '#/hang-hoa'; }); await w(900);
-    ok(/Gợi ý sắp xếp \(\d+\)/.test(await txt('#b-sug')), 'Hàng hoá: nút "Gợi ý sắp xếp (n)" (Chủ) · ' + await txt('#b-sug'));
+    ok((await pg.click('#b-more'), await pg.waitForTimeout(200), /Gợi ý sắp xếp \(\d+\)/.test(await pg.locator('#b-sug').innerText())), 'Hàng hoá: nút "Gợi ý sắp xếp (n)" (Chủ)'); await pg.click('#b-more'); await w(200);
     await ev(() => document.activeElement?.blur()); await kb.press('Alt+s'); await w(500);
     ok(await pg.getByTestId('sug').isVisible() && !(await pg.locator('#sp-t').count()), 'Alt+S: danh sách thẻ gợi ý thay bảng hàng');
     ok(/Gộp vào hàng nhiều loại/.test(await card('A', 'g1').innerText()) && /Ống PVC Bình Minh/.test(await card('A', 'g1').innerText()), 'thẻ A: "Ống BM phi 34 dày 2.0" giống Ống PVC Bình Minh');
@@ -58,7 +58,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     await pg.locator('[role=status] button', { hasText: 'Hoàn tác' }).first().click(); await w(500);
     ok((await P('c1')).name === 'Co D21 Tiền Phong', 'Hoàn tác → tên cũ');
     ok(await ev(() => document.documentElement.scrollWidth <= innerWidth + 1), 'không tràn ngang');
-    await pg.click('#b-sug'); await w(300);
+    await (async () => { if (!(await pg.locator('#b-sug').isVisible())) await pg.click('#b-more'); await pg.click('#b-sug'); })(); await w(300);
     ok(await pg.locator('#sp-t').count() === 1, 'tắt Gợi ý → về bảng hàng');
   } catch (e) { ok(false, 'lỗi: ' + e.message.split('\n').slice(0, 3).join(' ')); await pg.screenshot({ path: (process.env.SHOT_DIR || '/tmp') + `/goiy-${W}.png` }).catch(() => {}); }
   ok(!errs.length, 'không lỗi JS ' + errs.join(' | '));

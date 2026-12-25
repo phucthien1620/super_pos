@@ -55,9 +55,9 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     await pg.waitForSelector('[data-testid=login]', { state: 'detached' }); await w(1500); await esc();
     /* C1 · menu + POS */
     await pg.getByRole('button', { name: 'Mở menu chức năng' }).first().click(); await w();
-    ok(!(await menu().getByRole('button', { name: /Tiếp nhận/ }).count()) && await menu().getByRole('button', { name: 'Dịch vụ', exact: true }).count() === 1, `${W}: ☰ menu không còn Tiếp nhận sửa / BH, còn Dịch vụ`);
+    ok(!(await menu().getByRole('button', { name: /Tiếp nhận/ }).count()) && await menu().getByRole('button', { name: 'Dịch vụ (sửa / BH)', exact: true }).count() === 1, `${W}: ☰ menu không còn Tiếp nhận sửa / BH, còn Dịch vụ`);
     await kb.press('Escape'); await w();
-    if (W >= 640) { await pg.locator('[data-testid=topbar] [data-k=z]').click(); await w(800); }
+    if (W >= 640) { await pg.getByTestId('tb-tra').click(); await w(200); await pg.getByTestId('tm-z').click(); await w(800); } /* PSX-1: Sửa / BH trong Tra cứu ▾ */
     else { await pg.getByTestId('umenu').click(); await w(); await pg.getByRole('menuitem', { name: /Sửa \/ BH/ }).click(); await w(800); }
     ok(/Món đang giữ/.test(await txt('[data-modal]')), `${W}: nút Sửa / BH → hộp Món đang giữ (DV-7B)`);
     await pg.getByTestId('hold-new').click(); await w(800);
@@ -91,7 +91,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     await shot('ncc');
     /* C2 · Báo cáo: kỳ năm */
     await pg.evaluate(() => { location.hash = '#/bao-cao'; }); await w(1800);
-    await pg.click('[data-testid=rp-ky] [data-v=nn]'); await w(1500);
+    await (W < 640 ? pg.selectOption('#rp-kys', 'nn') : pg.click('[data-testid=rp-ky] [data-v=nn]')); /* R3: điện thoại = ô chọn */ await w(1500);
     const Y = new Date().getFullYear();
     ok(await pg.locator('[data-bar]').count() === 12 && (await txt('[data-testid=rp-kyl]')).includes(`Năm ${Y} (01/01/${Y} – 31/12/${Y})`) && /12 tháng/.test(await txt('[data-testid=rp-kyl]')), `${W}: Năm nay dương lịch: 12 cột, kỳ 01/01 – 31/12/${Y}`);
     ok((await txt('[data-testid=rp-tb] th')) === 'Tháng' && /^Th\.\d+/.test(await txt('[data-testid=rp-tb] tbody td')), `${W}: bảng Theo tháng, nhãn Th.N`);
@@ -101,9 +101,9 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     ok((await txt('[data-testid=rp-sum]')).includes(await txt('[data-card=dt] .text-\\[18px\\]')), `${W}: năm âm lịch: Cộng = thẻ doanh thu`);
     ok(await noX('[data-testid=rp]') && await oneLine('[data-testid=rp]'), `${W}: kỳ năm không tràn`);
     await shot('nam');
-    await pg.click('[data-testid=rp-ky] [data-v=hn]'); await w(1200);
+    await (W < 640 ? pg.selectOption('#rp-kys', 'hn') : pg.click('[data-testid=rp-ky] [data-v=hn]')); await w(1200);
     /* C2 · chia theo khách */
-    await pg.click('[data-testid=rp-by] [data-v=khach]'); await w(1500);
+    await (W < 640 ? pg.selectOption('#rp-bys', 'khach') : pg.click('[data-testid=rp-by] [data-v=khach]')); await w(1500);
     const sk = await call('GET', `reports/sales?from=${iso0}&to=${iso0}&by=khach`);
     ok((await txt('[data-testid=rp-sum]')).includes(f(sk.cards.dt)) && await pg.locator('[data-testid=rp-tb] tr[data-row]').count() === sk.rows.length, `${W}: Khách hàng: ${sk.rows.length} dòng, Cộng = thẻ ${f(sk.cards.dt)}`);
     ok(await pg.locator('[data-testid=rp-tb] tr[data-row="Khách mua nhanh"]').count() === 1, `${W}: khách mua nhanh gộp 1 dòng`);
@@ -113,10 +113,10 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     const th = sk.rows.filter((r) => r.grp === 'Thầu');
     ok(await pg.locator('[data-testid=rp-tb] tr[data-row]').count() === th.length, `${W}: lọc nhóm Thầu → ${th.length} khách`);
     await pg.click('[data-testid=rp-g] [data-v=""]'); await w(300);
-    await pg.click('[data-testid=rp-by] [data-v=nhomk]'); await w(1500);
+    await (W < 640 ? pg.selectOption('#rp-bys', 'nhomk') : pg.click('[data-testid=rp-by] [data-v=nhomk]')); await w(1500);
     ok((await txt('[data-testid=rp-tb] th')) === 'Nhóm khách' && (await txt('[data-testid=rp-sum]')).includes(f(sk.cards.dt)), `${W}: Nhóm khách: Cộng = thẻ`);
     await pg.locator('[data-testid=rp-tb] tr[data-row="Thầu"] td').first().click(); await w(1500);
-    ok(await pg.locator('[data-testid=rp-by] [data-v=khach][aria-checked=true]').count() === 1 && await pg.locator('[data-testid=rp-g] [data-v="Thầu"][aria-checked=true]').count() === 1, `${W}: bấm nhóm Thầu → bảng khách lọc Thầu`);
+    ok((W < 640 ? await pg.inputValue('#rp-bys') === 'khach' : await pg.locator('[data-testid=rp-by] [data-v=khach][aria-checked=true]').count() === 1) && await pg.locator('[data-testid=rp-g] [data-v="Thầu"][aria-checked=true]').count() === 1, `${W}: bấm nhóm Thầu → bảng khách lọc Thầu`);
     ok(await noX('[data-testid=rp]') && await oneLine('[data-testid=rp]'), `${W}: chia theo khách không tràn`);
     await shot('khach');
     await pg.locator(`[data-testid=rp-tb] tr[data-row="Thầu GY ${T}"] td`).first().click(); await w(1800); /* bảng rộng cuộn ngang: bấm ô tên như người dùng */
@@ -134,7 +134,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     ok(await noX('[data-testid=rp]') && await oneLine('[data-testid=rp]'), `${W}: Mua hàng không tràn`);
     await shot('mua');
     await pg.getByTestId('rp-xls').click(); await w(1500);
-    ok(/Đã xuất/.test((await pg.locator('[role=status]').allTextContents()).join(' ')), `${W}: Xuất Excel tab Mua hàng`);
+    ok(/Đã xuất/.test((await pg.locator('[role=status], [data-testid=toast-err]').allTextContents()).join(' ')), `${W}: Xuất Excel tab Mua hàng`);
     /* C3 · bảo hành từng dòng giỏ */
     const pid = PW[W];
     await pg.evaluate(() => { location.hash = '#/'; }); await w(1500); await esc();
@@ -173,18 +173,18 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
       if (!(await c.isVisible())) { await pg.click('[data-tab=cho]').catch(() => {}); await pg.click('[data-tab=dang]').catch(() => {}); await w(300); if (!(await c.isVisible())) await pg.click('[data-tab=cho]').catch(() => {}); }
       await c.click(); await w(600); };
     await openPg(X.a.ship);
-    ok(await pg.locator('#pg-tl').isVisible() && await pg.locator('#pg-huy').isVisible(), `${W}: phiếu Chờ giao có Khách tự lấy + Huỷ đơn`);
+    await pg.getByTestId('pg-more').click(); await w(200); ok(await pg.locator('#pg-tl').isVisible() && await pg.locator('#pg-huy').isVisible(), `${W}: phiếu Chờ giao có Khách tự lấy + Huỷ đơn`);
     await pg.click('#pg-tl'); await w(500);
     ok((await txt('[data-testid=gy-need]')) === f(20000) + 'đ' && /Gỡ phí giao 30\.000đ/.test(await txt('[data-modal]:last-of-type')), `${W}: khách tự lấy: còn phải trả 20.000 = COD 50.000 − phí 30.000`);
     ok(await noX('[data-modal]') && await oneLine('[data-modal]'), `${W}: hộp Khách tự lấy không tràn`);
     await shot('tl');
     await pg.locator('[data-testid=gy-pay] [data-v=ck]').check(); await pg.click('#gy-ok'); await w(1500);
     ok((await stO(X.a.ship)).st === 'tl', `${W}: → Xong · khách tự lấy (máy chủ)`);
-    await openPg(X.b.ship); await pg.click('#pg-tl'); await w(500);
+    await openPg(X.b.ship); await pg.getByTestId('pg-more').click(); await w(200); await pg.click('#pg-tl'); await w(500);
     ok(/hoàn lại 30\.000đ/.test(await txt('[data-testid=gy-refund]')), `${W}: khách đã trả cả phí giao → nhắc hoàn 30.000`);
     await pg.click('#gy-ok'); await w(1500);
     const k0 = await stk();
-    await openPg(X.c.ship); await pg.click('#pg-huy'); await w(500);
+    await openPg(X.c.ship); await pg.getByTestId('pg-more').click(); await w(200); await pg.click('#pg-huy'); await w(500);
     ok(/Hoàn tiền khách đã trả 28\.000đ/.test(await txt('[data-testid=gy-refund]')), `${W}: huỷ đơn: hoàn 28.000 khách đã trả`);
     await pg.click('#gy-ok'); await w(400);
     ok(/lý do/.test(await txt('[data-testid=gy-err]')), `${W}: huỷ đơn thiếu lý do → báo lỗi`);
@@ -200,7 +200,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     await pg.click('[data-testid=gn-xf] [data-v=""]');
     await call('POST', 'sales/ships', { no: X.d.ship, do: 'start', drv: (await call('GET', 'sales/ships?days=1')).drivers.find((d) => d.kind === 'nv').id });
     await esc(); await pg.reload(); await w(2000); await openPg(X.d.ship); /* trang tự tải lại 15 giây: tải ngay */
-    ok(!(await pg.locator('#pg-tl, #pg-huy').count()) && await pg.locator('#pg-fail').count() === 1, `${W}: Đang giao: không có Khách tự lấy / Huỷ đơn`);
+    await pg.getByTestId('pg-more').click(); await w(200); ok(!(await pg.locator('#pg-tl, #pg-huy').count()) && await pg.locator('#pg-fail').count() === 1, `${W}: Đang giao: không có Khách tự lấy / Huỷ đơn`);
     await esc();
     if (W === 1440) {
       const n0 = await ship('nv', { cash: 28000, cod: 50000 });
@@ -209,7 +209,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
       await pg.locator('[role=option]', { hasText: 'Lan' }).click(); await kb.type('204816', { delay: 20 });
       await pg.waitForSelector('[data-testid=login]', { state: 'detached' }); await w(1500); await esc();
       await pg.evaluate((no) => { location.hash = '#/giao-nhan?pg=' + no; }, n0.ship); await w(1800);
-      await pg.click('#pg-huy'); await w(400);
+      await pg.getByTestId('pg-more').click(); await w(200); await pg.click('#pg-huy'); await w(400);
       ok(/cần PIN Chủ/.test(await txt('[data-modal]:last-of-type')), `${W}: nhân viên: hộp huỷ đơn ghi cần PIN Chủ / Người nhà`);
       await pg.fill('#gy-why', 'khách đổi ý'); await pg.click('#gy-ok'); await w(1200);
       ok(await pg.locator('#pin-in').isVisible(), `${W}: nhân viên huỷ đơn → hộp PIN`);

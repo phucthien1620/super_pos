@@ -1,8 +1,8 @@
 """Đưa dữ liệu về như mới (R1–R6 2026-10-12 · RST "đồng ý RSTC1…C6" 2026-11-10). CHỈ chạy ở dòng lệnh trên máy chủ, không có nút trong phần mềm.
   python manage.py resetdata   mức 1: xoá giao dịch (hoá đơn, phiếu, sổ kho / quỹ / nợ, sửa chữa + ảnh, giao, kiểm kho, nhật ký, nháp, lệnh in…);
                                GIỮ hàng, nhóm, ảnh hàng, khách, NCC, nhà xe / thợ, tài khoản, cấu hình
-  python manage.py resetall    mức 2: như mức 1, rồi xoá cả danh mục (hàng, nhóm, thuộc tính, khách, NCC, nhà xe / thợ);
-                               GIỮ tài khoản, máy quầy, cấu hình cửa hàng + máy in, khoá Print Agent, số Mã số đã cấp, FILE ảnh hàng
+  python manage.py resetall    mức 2: như mức 1, rồi xoá cả danh mục (hàng, nhóm, thuộc tính, khách, NCC, nhà xe / thợ) + tài khoản Nhân viên;
+                               GIỮ tài khoản Chủ / Người nhà, máy quầy, cấu hình cửa hàng + máy in, khoá Print Agent, số Mã số đã cấp, FILE ảnh hàng
                                (nhập lại file Excel có cột Ảnh là gắn lại; --xoa-anh-hang để xoá luôn)
   --xem-truoc   chỉ in số lượng sẽ xoá · --giu-so   số bill / phiếu chạy tiếp (mặc định về 1)
 Nên chạy qua deploy/resetdata.sh: sao lưu PostgreSQL trước rồi mới gọi lệnh này (--da-sao-luu <file>), ghi backups/reset.log.
@@ -23,16 +23,18 @@ TX = {  # giao dịch: xoá ở cả hai mức
     'core': ['AuditLog', 'UsedApproval', 'Seq', 'Draft', 'MmOrder', 'ApprReq', 'Moved'],
     'catalog': ['StockDoc', 'StockMove', 'CostLog', 'PriceLog', 'Split', 'Merge'],
     'imports': ['Batch'],
-    'sales': ['Invoice', 'InvoiceLine', 'CustMove', 'Return', 'Receipt', 'DebtAdj', 'Work', 'Ship', 'Short', 'HhPay', 'CostSup'],
+    'sales': ['Invoice', 'InvoiceLine', 'CustMove', 'Return', 'Receipt', 'DebtAdj', 'Work', 'Ship', 'Short', 'HhPay', 'HhAdd', 'CostSup', 'Voucher', 'OffSale'],
     'purchase': ['SupMove', 'Pn', 'Po', 'Pay', 'Adj', 'Tn', 'Board', 'Count', 'Ask', 'AskEv', 'CkProg', 'CkClose'],
     'quotes': ['Doc', 'Dep'], 'cash': ['Cash'], 'printing': ['Job'], 'books': ['Recon'], 'stock': ['Audit', 'Turn'],
     'svc': ['Sc', 'ScItem', 'ScLog', 'ScPhoto'],
 }
 CAT = {  # danh mục: chỉ xoá ở mức 2 (Setting: trừ KEEP_SETTINGS)
     'catalog': ['Setting', 'Category', 'Product', 'Variant', 'ProductLink', 'Barcode'],
-    'sales': ['Customer', 'Driver'], 'purchase': ['Supplier'],
+    'sales': ['Customer', 'Driver', 'FreeItem'],  # LV-2 danh sách món ngoài danh mục
+    'purchase': ['Supplier'], 'core': ['Tpl'],  # GM-1 giỏ mẫu theo danh mục
 }
-KEEP = {'core': ['User', 'Seat', 'Ver'], 'printing': ['Agent']}  # tài khoản, máy quầy, khoá Print Agent
+KEEP = {'core': ['User', 'Seat', 'Ver', 'OffCfg', 'OffMay'], 'printing': ['Agent']}  # tài khoản, máy quầy, khoá Print Agent
+STAFF = 'nv'  # mức 2 xoá tài khoản Nhân viên (người dùng 2026-11-17: "xoá tất cả cần xoá luôn nhân viên"); giữ Chủ (để còn đăng nhập) + Người nhà
 SKIP_APPS = {'admin', 'auth', 'contenttypes', 'sessions'}
 LABELS = [  # nhóm hiển thị (thẻ trên màn Dữ liệu & sao lưu + bản in ở dòng lệnh); bảng còn lại gộp "Khác"
     ('Hoá đơn bán', ['sales.Invoice']), ('Phiếu nhập · đơn mua', ['purchase.Pn', 'purchase.Po']), ('Báo giá · đơn đặt', ['quotes.Doc']),
@@ -41,7 +43,7 @@ LABELS = [  # nhóm hiển thị (thẻ trên màn Dữ liệu & sao lưu + bả
     ('Nhật ký thao tác', ['core.AuditLog']),
 ]
 LABELS2 = [('Hàng hoá', ['catalog.Product']), ('Nhóm hàng', ['catalog.Category']), ('Khách hàng', ['sales.Customer']),
-           ('Nhà cung cấp', ['purchase.Supplier']), ('Nhà xe · thợ', ['sales.Driver'])]
+           ('Nhà cung cấp', ['purchase.Supplier']), ('Nhà xe · thợ', ['sales.Driver']), ('Giỏ mẫu', ['core.Tpl'])]
 
 
 def labels(groups):
@@ -87,7 +89,9 @@ def counts(all_):
     out = [[k, n(xs)] for k, xs in LABELS] + [['Khác (nháp, lệnh in, hỏi giá, duyệt…)', rest]]
     if all_:
         from catalog.models import Product
-        out += [[k, n(xs)] for k, xs in LABELS2] + [['Ảnh hàng (file giữ lại)', sum(len(p.imgs or []) for p in Product.objects.only('imgs'))]]
+        from core.models import User
+        out += [[k, n(xs)] for k, xs in LABELS2] + [['Tài khoản Nhân viên', User.objects.filter(role=STAFF).count()],
+                                                     ['Ảnh hàng (file giữ lại)', sum(len(p.imgs or []) for p in Product.objects.only('imgs'))]]
     return out
 
 
@@ -129,12 +133,17 @@ def reset(all_, backup='', keep_seq=False, rm_pics=False):
         out['vốn hoàn về trước phiếu nhập'] = restore_costs()
         for m in _order(labels(TX) | (labels(CAT) if all_ else set())):
             out[m.__name__] = _del(m, _qs(m, keep_seq))
+        if all_:  # sau khi mọi phiếu / hoá đơn trỏ tới người dùng đã xoá (khoá ngoại PROTECT); máy quầy của họ xoá theo (CASCADE)
+            from core.models import User
+            out['Tài khoản Nhân viên'] = User.objects.filter(role=STAFF).delete()[1].get('core.User', 0)
         if not all_:
             Product.objects.update(cut=None)  # đoạn dở hàng cắt lẻ
             for p in Product.objects.exclude(pour=None):  # lít lon đang khui (đong lẻ)
                 if (p.pour or {}).pop('open', None) is not None:
                     p.save(update_fields=['pour'])
             Setting.objects.filter(key='reprint').update(value=[])  # Cần in lại tem kệ
+        from core.off import new_gen
+        new_gen()  # OFF-1: máy giữ bản sao phải chép lại từ đầu
         from core.models import AuditLog
         AuditLog.objects.create(user=None, ip=None, action='resetall' if all_ else 'resetdata', obj=backup[:120], after=out)
     _rm('sc')  # ảnh phiếu sửa: phiếu đã xoá hết
@@ -162,9 +171,9 @@ class Command(BaseCommand):
 
     def handle(self, da_sao_luu, khong_sao_luu, xac_nhan, xem_truoc, giu_so, xoa_anh_hang=False, **_):
         prod = os.environ.get('SPOS_PROD') == '1'
-        what = ('GIAO DỊCH + DANH MỤC (hàng, nhóm, thuộc tính, khách, NCC, nhà xe / thợ)' if self.all_
+        what = ('GIAO DỊCH + DANH MỤC (hàng, nhóm, thuộc tính, khách, NCC, nhà xe / thợ) + TÀI KHOẢN NHÂN VIÊN' if self.all_
                 else 'GIAO DỊCH (hoá đơn, phiếu, sổ kho / quỹ / nợ, sửa chữa + ảnh, giao, kiểm kho, nhật ký, nháp, lệnh in)')
-        keep = ('tài khoản, máy quầy, thông tin cửa hàng, máy in, khoá Print Agent' + ('' if xoa_anh_hang else ', file ảnh hàng') if self.all_
+        keep = ('tài khoản Chủ / Người nhà, máy quầy, thông tin cửa hàng, máy in, khoá Print Agent' + ('' if xoa_anh_hang else ', file ảnh hàng') if self.all_
                 else 'hàng, nhóm, ảnh hàng, khách, NCC, nhà xe / thợ, tài khoản, máy quầy, thông tin cửa hàng, máy in')
         self.stdout.write(('MÁY ĐANG BÁN THẬT (SPOS_PROD=1).\n' if prod else '') + f'Sắp xoá {what}:')
         for k, v in counts(self.all_):

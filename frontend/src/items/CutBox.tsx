@@ -1,6 +1,7 @@
 /* CL-2 ("đồng ý CL-2C1…C3", wireframe cat-le-2.html · t124): Hồ sơ hàng › Hàng cắt lẻ.
    Tạo hàng: số cuộn nguyên + đoạn dở có sẵn (Enter · dán "12,5 · 3 · 0,8" · Backspace ô trống xoá đoạn cuối) → tồn đầu tự tính, đoạn gửi kèm (cut.init, máy chủ cấp mã).
    Hàng đã có: Sửa đoạn dở (Chủ / Người nhà) → POST inventory/rem-set: chênh tồn cần lý do → phiếu chỉnh tồn + nhật ký; nhân viên ngoài chỉ xem. */
+import { parseQty, qtyTxt } from '../ui/NumInput';
 import { X } from 'lucide-react';
 import { useState } from 'react';
 import { products } from '../data/mock';
@@ -10,7 +11,7 @@ import type { Product } from '../lib/types';
 import { DecIn } from './PriceBlock';
 
 type Cut = NonNullable<Product['cut']>;
-const num = (s: string) => { const v = parseFloat(String(s).trim().replace(',', '.')); return isNaN(v) ? null : v; };
+const num = (s: string) => parseQty(String(s)); /* SO-1 */
 const WHY = ['Kiểm kê lệch', 'Đo lại đoạn', 'Đoạn hỏng / bỏ', 'Khác'];
 
 export function CutBox({ E, up, isNew, mgr, setStk, toast }: { E: Product; up: () => void; isNew: boolean; mgr: boolean; setStk: (s: string) => void; toast: (t: string) => void }) {
@@ -45,7 +46,7 @@ function NewSegs({ c, up }: { c: Cut & { init?: number[]; rolls0?: number }; up:
       <label className="min-w-0"><span className="lbl">Số cuộn nguyên</span><input className="fld" id="e-cut-rolls" inputMode="numeric" value={c.rolls0 ?? ''} placeholder="0"
         onChange={(e) => { const n = Math.max(0, Math.floor(num(e.target.value) ?? 0)); c.rolls0 = n || undefined; up(); }} /></label>
       <label className="min-w-0"><span className="lbl">Đoạn dở có sẵn (m)</span><input className="fld" id="e-cut-seg" inputMode="decimal" autoComplete="off" value={q} placeholder="Gõ số mét, Enter (VD 12,5)" aria-describedby="e-cut-segh"
-        onChange={(e) => setQ(e.target.value)}
+        onChange={(e) => setQ(qtyTxt(e, q))}
         onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); if (q.trim()) { add(q); setQ(''); } } else if (e.key === 'Backspace' && !q && segs.length) { segs.pop(); up(); } }}
         onPaste={(e) => { const t = e.clipboardData.getData('text'); if (/[·;]|\s/.test(t.trim())) { e.preventDefault(); add(t); } }} /></label>
     </div>
@@ -88,7 +89,7 @@ function EditSegs({ E, mgr, up, toast }: { E: Product; mgr: boolean; up: () => v
       <DecIn className="fld !h-8 !w-24 text-right" aria-label={`Dài ${r.id || 'đoạn mới'} (m)`} disabled={r.del} v={r.len} set={(x) => { if (x && x > 0) setRows(rows.map((y, j) => (j === i ? { ...y, len: x } : y))); }} /><span className="text-muted">m</span>
       <button type="button" className="btn sm" data-del={i} onClick={() => setRows(r.o == null ? rows.filter((_, j) => j !== i) : rows.map((y, j) => (j === i ? { ...y, del: !y.del } : y)))}>{r.del ? 'Giữ lại' : 'Xoá'}</button></div>)}</div>}
     <div className="flex flex-wrap items-center gap-1.5 text-[12.5px]">
-      <input className="fld !h-8 !w-44" id="e-cut-add" inputMode="decimal" autoComplete="off" placeholder="+ đoạn mới (m), Enter" aria-label="Thêm đoạn mới (m)" value={q} onChange={(e) => setQ(e.target.value)}
+      <input className="fld !h-8 !w-44" id="e-cut-add" inputMode="decimal" autoComplete="off" placeholder="+ đoạn mới (m), Enter" aria-label="Thêm đoạn mới (m)" value={q} onChange={(e) => setQ(qtyTxt(e, q))}
         onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); addRow(); } }} />
       <label className="inline-flex items-center gap-1">Cuộn nguyên <input className="fld !h-8 !w-16 text-right" id="e-cut-rolls2" inputMode="numeric" value={rolls} onChange={(e) => setRolls(e.target.value)} /></label>
       <label className="inline-flex items-center gap-1">Lý do <select className="fld !h-8 !w-auto" id="e-cut-why" value={why} onChange={(e) => setWhy(e.target.value)}><option value="">Chọn lý do…</option>{WHY.map((w) => <option key={w}>{w}</option>)}</select></label>

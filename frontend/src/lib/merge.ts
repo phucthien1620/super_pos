@@ -1,7 +1,8 @@
 /* Gộp hàng G1 (DUYỆT WIREFRAME Gộp hàng, "đồng ý GH-1…GH-4"): máy khách đoán loại đích + dựng hồ sơ hàng đích; máy chủ kiểm lại (catalog/merge.py)
    và là gốc (chứng từ đang mở, tồn, vốn). Bản dữ liệu giả: gộp ngay trên danh mục mẫu. */
 import { attrDefs, products } from '../data/mock';
-import { costOf } from './pricing';
+import { HH } from './items';
+import { costOf, gpOf } from './pricing';
 import { norm } from './search';
 import type { Product } from './types';
 import { vn } from './variant';
@@ -36,7 +37,8 @@ export function common(ps: Product[]) {
 }
 
 /* bảng khớp (xem trước ở máy; chứng từ đang mở do máy chủ báo) */
-export function plan(kind: Kind, src: Product[], t: Product | null, rows: Record<string, string>, keep: string): Row[] {
+/* GHX-1: kiểu B nhiều thuộc tính → labels (thứ tự cột / tên loại); thiếu = một thuộc tính như cũ */
+export function plan(kind: Kind, src: Product[], t: Product | null, rows: Record<string, string>, keep: string, labels: string[] = []): Row[] {
   const seen: Record<string, string> = {};
   return src.map((p) => {
     const iss: Iss[] = [], key = kind === 'C' ? '' : rows[p.id] ?? '', parts = key.split('-'), neu: string[] = [];
@@ -47,6 +49,10 @@ export function plan(kind: Kind, src: Product[], t: Product | null, rows: Record
       else at.forEach((a, i) => { if (!a.values.map(String).includes(parts[i])) neu.push(`${a.label} ${parts[i]}`); });
     }
     if (kind === 'B' && !key) iss.push(['chặn', 'chưa có giá trị loại']);
+    else if (kind === 'B' && labels.length > 1) {
+      if (parts.length !== labels.length || parts.some((x) => !x)) iss.push(['chặn', 'chưa đủ giá trị loại']);
+      else labels.forEach((l, i) => { const ad = attrOf(l); if (ad && !ad.values.map(String).includes(parts[i])) neu.push(`${ad.label} ${parts[i]}`); });
+    }
     const f = kind === 'C' ? (p.id === keep ? 1 : factor(p, products.find((x) => x.id === keep) ?? p)) : t ? factor(p, t) : 1;
     if (f == null) iss.push(['chặn', `đơn vị "${p.units[0].n}" khác "${(t ?? p).units[0].n}" của hàng đích, chưa có hệ số quy đổi`]);
     if (kind !== 'C' && key && seen[key]) iss.push(['trùng', `cùng loại với ${seen[key]}: gộp trùng, cộng tồn`]);
@@ -57,23 +63,62 @@ export function plan(kind: Kind, src: Product[], t: Product | null, rows: Record
 }
 
 /* hồ sơ hàng đích kiểu A: thêm giá trị mới vào thuộc tính, loại mới (giá = giá lẻ hàng nguồn), loại có sẵn chọn "lấy giá nguồn" thì đổi giá */
-export function buildA(t: Product, src: Product[], rows: Record<string, string>, take: Record<string, boolean>): Product {
-  const d = structuredClone(t), V = d.variants!;
-  for (const p of src) {
+export function buildA(t: Product, src: Product[], rows: Record<string, string>, take: Record<string, boolean>, pick: Record<string, string> = {}): Product {
+  const d = structuredClone(t), V = d.variants!, fresh = new Set<string>();
+  for (const p of priceFirst(src, rows, pick)) {
     const k = rows[p.id]; if (!k) continue;
     k.split('-').forEach((x, i) => { const a = V.attrs[i]; if (a && !a.values.map(String).includes(x)) a.values = [...a.values, x]; });
-    if (V.price[k] === undefined) { V.price[k] = p.base; V.stock[k] = 0; } else if (take[p.id]) V.price[k] = p.base;
+    if (V.price[k] === undefined) { V.price[k] = p.base; V.stock[k] = 0; fresh.add(k); keepGp(d, k, p); } else if (take[p.id] && !fresh.has(k)) { V.price[k] = p.base; keepGp(d, k, p); }
   }
   return d;
+}
+/* GHX-1 C3: nhiều hàng vào cùng một loại → hàng lấy giá đứng trước (đã chọn; mặc định nhiều tồn nhất) */
+export const pickOf = (src: Product[], rows: Record<string, string>, k: string, pick: Record<string, string> = {}) => {
+  const xs = src.filter((p) => rows[p.id] === k); return xs.find((p) => p.id === pick[k]) ?? [...xs].sort((a, b) => b.stock - a.stock)[0];
+};
+const priceFirst = (src: Product[], rows: Record<string, string>, pick: Record<string, string>) => [...src].sort((a, b) => +(pickOf(src, rows, rows[b.id], pick)?.id === b.id) - +(pickOf(src, rows, rows[a.id], pick)?.id === a.id));
+/* GHX-1 D1: hàng một loại có giá nhóm cố định {p} (hàng nhiều loại không dùng p → trước đây ra giá theo hệ số) → ghi giá nhóm riêng của loại (ov.gp) cho đúng giá cũ;
+   nhóm hàng nguồn không bán (null) → 0 = loại không áp nhóm này (khách nhóm đó mua giá lẻ, như cũ) */
+/* nhóm giá đã khai (Cài đặt · máy chủ chỉ nhận nhóm có trong danh sách) */
+export const GRPS = (ps: Product[]) => { const ok = new Set(HH.groups.map((g) => g.n)); return [...new Set([...HH.groups.map((g) => g.n), ...ps.flatMap((p) => Object.keys(p.gp ?? {}))])].filter((g) => g !== 'Lẻ' && ok.has(g)); };
+function keepGp(d: Product, k: string, p: Product) {
+  const V = d.variants!;
+  for (const g of GRPS([p, d])) {
+    const want = gpOf(p, null, g), ov = V.ov?.[k];
+    if (ov?.gp) delete ov.gp[g];
+    if (gpOf(d, k, g) === want) continue;
+    const o = ((V.ov ??= {})[k] ??= {}); o.gp = { ...o.gp, [g]: want ?? 0 };
+  }
 }
 /* hồ sơ hàng nhiều loại mới kiểu B: một thuộc tính, mỗi hàng nguồn một loại (giá lẻ của hàng đó); đơn vị, nhóm, bảo hành theo hàng đầu */
 /* HH-9C4: thuộc tính dùng chung có sẵn (trùng tên, không phân biệt hoa thường) → dùng đúng khoá của nó (giá trị mới thêm vào thuộc tính khi gộp); chưa có → thuộc tính riêng của hàng */
 export const attrOf = (label: string) => attrDefs.find((d) => !d.arch && norm(d.label) === norm(label.trim()));
-export function buildB(src: Product[], name: string, label: string, vals: Record<string, string>, add = false): Product {
-  const f = src[0], ad = attrOf(label), key = ad?.key ?? (norm(label).replace(/[^a-z0-9]+/g, '') || 'loai'), vs = src.map((p) => vals[p.id]).filter(Boolean);
-  if (ad && add) for (const v of vs) if (!ad.values.includes(v)) ad.values.push(v); /* lúc gộp thật: thuộc tính dùng chung nhận giá trị mới */
-  return { ...structuredClone(f), id: '', code: '', no: undefined, name, alias: '', barcode: '', bars: [], sz: null, stock: 0, costFix: null, st: 'ban', merged: undefined,
-    variants: { attrs: [{ key, label: ad?.label ?? label, values: [...new Set(vs)] }], price: Object.fromEntries(src.map((p) => [vals[p.id], p.base])), stock: Object.fromEntries(src.map((p) => [vals[p.id], 0])) } } as Product;
+/* GHX-1: labels nhiều thuộc tính (≤ 3) → loại = tổ hợp giá trị "v1-v2"; giá loại = hàng chọn (pick) / nhiều tồn nhất; giá nhóm giữ theo từng hàng nguồn (keepGp) */
+export function buildB(src: Product[], name: string, label: string | string[], vals: Record<string, string>, add = false, pick: Record<string, string> = {}): Product {
+  const f = src[0], ls = (Array.isArray(label) ? label : [label]).map((l) => l.trim()).filter(Boolean), used = new Set<string>();
+  const attrs = ls.map((l, i) => {
+    const ad = attrOf(l), vs = [...new Set(src.map((p) => (vals[p.id] ?? '').split('-')[i]).filter(Boolean))];
+    if (ad && add) for (const v of vs) if (!ad.values.includes(v)) ad.values.push(v); /* lúc gộp thật: thuộc tính dùng chung nhận giá trị mới */
+    let key = ad?.key ?? (norm(l).replace(/[^a-z0-9]+/g, '') || 'loai'); while (used.has(key)) key += i; used.add(key);
+    return { key, label: ad?.label ?? l, values: vs };
+  });
+  const ks = [...new Set(src.map((p) => vals[p.id]).filter(Boolean))];
+  const d = { ...structuredClone(f), id: '', code: '', no: undefined, name, alias: '', barcode: '', bars: [], sz: null, stock: 0, costFix: null, st: 'ban', merged: undefined,
+    gp: f.gp && Object.fromEntries(Object.entries(f.gp).map(([g, x]) => [g, x?.pct != null ? { pct: x.pct } : {}])),
+    variants: { attrs, price: Object.fromEntries(ks.map((k) => [k, pickOf(src, vals, k, pick).base])), stock: Object.fromEntries(ks.map((k) => [k, 0])) } } as Product;
+  for (const k of ks) keepGp(d, k, pickOf(src, vals, k, pick));
+  return d;
+}
+/* GHX-1 A1: gợi ý thuộc tính — thuộc tính dùng chung mà MỌI hàng có một giá trị (đoán như kiểu A) và giá trị khác nhau giữa các hàng; tối đa 3, theo vị trí trong tên */
+export function sugAttrs(src: Product[]): string[] {
+  if (src.length < 2) return [];
+  const hits = attrDefs.filter((d) => !d.arch && d.values.length).map((d) => {
+    const t = { variants: { attrs: [{ key: d.key, label: d.label, values: d.values }] } } as unknown as Product;
+    const vs = src.map((p) => guess(p, t)[0]), at = src[0].name.indexOf(vs[0]);
+    return { l: d.label, ok: vs.every((v) => v && d.values.map(String).includes(v)) && new Set(vs).size > 1, at: at < 0 ? 999 : at, vs: vs.join() };
+  }).filter((x) => x.ok);
+  const seen = new Set<string>();
+  return hits.sort((a, b) => a.at - b.at).filter((x) => !seen.has(x.vs) && seen.add(x.vs)).slice(0, 3).map((x) => x.l);
 }
 
 /* ---------- bản dữ liệu giả: gộp ngay trên danh mục mẫu (hoàn tác bằng ảnh chụp) ---------- */
@@ -168,3 +213,35 @@ export function addLoai(t: Product, k: string, price: number) {
 }
 /* Dòng hàng: phần chữ của tên đã bỏ hãng (cùng luật G2: BM = Bình Minh, không dấu, bỏ số đo) — "Co PPR Bình Minh" / "co ppr bm" → "co ppr" */
 export const nameStem = (name: string, brand = '') => { const b = new Set(parts(brand).stem); return parts(name).stem.filter((w) => !b.has(w)).join(' '); };
+
+/* ---------- GHX-1 C: xem trước trực quan — mỗi loại đích: tồn trước → chuyển → sau, giá, vốn → bình quân (cùng cách máy chủ merge.py), mã vạch; đối soát ---------- */
+export interface PvRow { k: string; srcs: string[]; has: boolean; before: number; add: number; after: number; price: number; old: number | null; prices: number[]; cb: number | null; ca: number | null; bars: number; f: number[] }
+export interface Pv { rows: PvRow[]; srcQ: number; moved: number; vb: number; va: number; noCost: number; bars: number; stale: { pid: string; here: number; srv: number }[] }
+const nb = (p: Product) => (p.bars ?? []).filter((b) => b.src !== 'auto').length;
+export function preview(kind: Kind, src: Product[], t: Product | null, d: Product | null, rows: Record<string, string>, keep: string, srvQ: Record<string, number> = {}): Pv {
+  const kp = products.find((x) => x.id === keep), out = new Map<string, PvRow>(), D = kind === 'C' ? kp : d;
+  const pv: Pv = { rows: [], srcQ: 0, moved: 0, vb: 0, va: 0, noCost: 0, bars: 0, stale: [] };
+  if (!D) return pv;
+  for (const p of src) {
+    const q0 = srvQ[p.id] ?? p.stock;
+    if (srvQ[p.id] != null && Math.abs(srvQ[p.id] - p.stock) > 1e-9) pv.stale.push({ pid: p.id, here: p.stock, srv: srvQ[p.id] });
+    if (kind === 'C' && p.id === keep) continue;
+    const k = kind === 'C' ? '' : rows[p.id] ?? '', f = factor(p, D) ?? 1, has = kind === 'C' || (kind === 'A' && !!t && t.variants!.price[k] !== undefined);
+    let r = out.get(k);
+    if (!r) {
+      const before = kind === 'C' ? kp!.stock : has ? t!.variants!.stock[k] ?? 0 : 0, cb = before ? costOf(kind === 'C' ? kp! : t!, kind === 'C' ? null : k) || null : null;
+      r = { k, srcs: [], has, before, add: 0, after: before, price: kind === 'C' ? kp!.base : D.variants?.price[k] ?? p.base, old: has ? (kind === 'C' ? kp!.base : t!.variants!.price[k]) : null,
+        prices: [], cb, ca: cb, bars: 0, f: [] };
+      if (before) { if (cb == null) pv.noCost++; else pv.vb += before * cb; }
+      out.set(k, r);
+    }
+    const c = costOf(p, null) || null, cur = r.ca;
+    r.srcs.push(p.id); r.prices.push(p.base); r.f.push(f); r.bars += nb(p); pv.bars += nb(p);
+    r.ca = c == null ? cur : cur != null && r.after + q0 * f > 0 ? (cur * r.after + c * q0) / (r.after + q0 * f) : c / f;
+    r.add += q0 * f; r.after += q0 * f; pv.srcQ += q0 * f;
+    if (q0) { if (c == null) pv.noCost++; else pv.vb += q0 * c; }
+  }
+  for (const r of out.values()) { pv.moved += r.add; if (r.ca != null) pv.va += r.after * r.ca; }
+  pv.rows = [...out.values()];
+  return pv;
+}

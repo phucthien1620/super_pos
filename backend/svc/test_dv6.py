@@ -51,7 +51,7 @@ def test_khach_lay_ve(shop):  # noqa: F811
     chu, lan = shop
     its = [{'name': n, 'kind': 'sc', 'tt': 'Cũ', 'fee': fee} for n, fee in (('Quạt', 50000), ('Máy mài', 50000), ('Bơm', 0))]
     no = lan.post(S, {**H, 'items': its}, format='json').json()['no']
-    st = lambda i, a, **k: (chu if a == 'bg' else lan).post(f'{S}/{no}/step', {'i': i, 'a': a, **k}, format='json')  # noqa: E731
+    st = lambda i, a, **k: (chu if a in ('bg', 'gui') else lan).post(f'{S}/{no}/step', {'i': i, 'a': a, **k}, format='json')  # noqa: E731
     assert st(0, 'lv').json()['items'][0]['st'] == 'lv'
     st(1, 'kiem')
     st(1, 'bg', cong=100000, lk=[{'pid': 'keo', 'unit': 'lon', 'q': 1}], amts=[24000])

@@ -14,7 +14,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
   const pg = await br.newPage({ viewport: { width: W, height: H } });
   const errs = []; pg.on('pageerror', (e) => errs.push(e.message));
   const kb = pg.keyboard, w = (t = 120) => pg.waitForTimeout(t), act = () => pg.evaluate(() => document.activeElement?.id);
-  const toast = async () => (await pg.locator('[role=status]').allTextContents()).join(' ');
+  const toast = async () => (await pg.locator('[role=status], [data-testid=toast-err]').allTextContents()).join(' ');
   const txt = (s) => pg.locator(s).first().textContent();
   const role = async (r) => { await pg.click('[aria-label="Mở menu chức năng"]'); await w(250); await pg.locator('aside select').first().selectOption(r); await kb.press('Escape'); await w(250); };
   const fillTab = async (s, v) => { await pg.fill(s, v); await pg.locator(s).press('Tab'); await w(); };
@@ -43,7 +43,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
   ok(!(await pg.locator('[data-testid=pn-bought]').count()) && (await pg.locator('[data-modal]').count()) === 1, 'Esc đóng lớp phủ trước, hộp nhập vẫn mở');
   await pg.click('#pn-bo'); await w(); await pg.click('#pn-addpick'); await w();
   ok((await pg.locator('[data-testid=pn-table] tbody tr').count()) === 2 && !(await pg.locator('[data-testid=pn-bought]').count()) && /Từng mua \(3\)/.test(await txt('#pn-bo')), 'thêm 2 dòng, lớp phủ tự đóng, còn "Từng mua (3)"');
-  ok(/= giá sau CK/.test(await txt('[data-testid=pn-real-0]')), 'PUR-17: chưa có CK tổng / phí → giá nhập thực = giá sau CK');
+  ok(!(await txt('[data-testid=pn-real-0]')).trim(), 'PUR-17 · NH-3: chưa có CK tổng / phí → không ghi giá nhập thực (= giá sau CK)');
   await pg.getByRole('button', { name: 'Đổi kiểu CK tổng đơn' }).click(); await fillTab('#pn-od', '10000'); await fillTab('#pn-fee', '60000');
   const real = await txt('[data-testid=pn-real-0]');
   ok(/CK tổng/.test(real) && /phí/.test(real), 'cột Giá nhập thực: −CK tổng +phí từng dòng · ' + real.replace(/\s+/g, ' '));

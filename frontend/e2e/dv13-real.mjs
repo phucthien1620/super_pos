@@ -44,7 +44,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     await pg.locator('[data-m=keo][value=tinh]').check(); await w();
     const gi = pg.locator('[data-gia=keo] input');
     await gi.fill('1000'); await gi.press('Tab'); await w();
-    ok(/giá gốc 24\.000/.test(await txt('[data-gia=keo]')) && /thấp hơn vốn/.test(await txt('[data-gia=keo]')), `${W}: C3 sửa giá 1.000: "giá gốc 24.000", báo thấp hơn vốn`);
+    ok(/Về giá niêm yết 24\.000/.test(await txt('[data-gia=keo]')) && /thấp hơn vốn/.test(await txt('[data-gia=keo]')), `${W}: C3 sửa giá 1.000: "giá gốc 24.000", báo thấp hơn vốn`);
     await gi.fill('20000'); await gi.press('Tab'); await w();
     ok(await txt('[data-kh]') === '20.000đ' && !(await pg.locator('[data-gia=keo] [data-low]').count()), `${W}: C3 giá 20.000: khách trả 20.000đ · ${await txt('[data-kh]')}`);
     await pg.getByTestId('bh-form').screenshot({ path: (process.env.SHOT || '/tmp') + `/dv13-form-${W}.png` }).catch(() => {});

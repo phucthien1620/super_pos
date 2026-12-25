@@ -28,7 +28,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
   const before = (await lines()).length;
   await pg.fill('#q', '3*' + word); await w(300); await pg.locator('#q').press('Enter'); await w(300);
   const after = await lines();
-  ok((after.length === before + 1 && after[after.length - 1] === 3) || /Đã thêm 3 /.test(await txt('[role=status]')), '"3*' + word + '" Enter → thêm SL 3 đúng loại + đơn vị lần trước');
+  ok((after.length === before + 1 && after[after.length - 1] === 3) || /Đã thêm 3 /.test(await txt('[role=status], [data-testid=toast-err]')), '"3*' + word + '" Enter → thêm SL 3 đúng loại + đơn vị lần trước');
   ok(!(await pg.inputValue('#q')) && (await pg.locator('[data-hist]').count()) === hs.length, 'thêm xong xoá ô tìm, về lại tab đủ hàng');
   await pg.fill('#q', word); await w(300); await pg.click('#b-hall'); await w(300);
   ok((await pg.locator('[data-testid=grid] [data-pid]').count()) >= 1 && !(await pg.locator('[data-hist]').count()), '"Tìm trong tất cả hàng" → kết quả từ tất cả hàng');

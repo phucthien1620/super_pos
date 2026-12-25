@@ -145,14 +145,17 @@ def suggest(rows, cat):
         if _txt(r.get('brand')) or r['r'] in extra:
             continue
         n = ' ' + _n(_expand(fix(r['name']))) + ' '
-        b = next((b for b in brands if ' ' + _n(b) + ' ' in n), None)
+        b = next((b for b in brands if ' ' + _n(b) + ' ' in n), None)  # _n nhớ kết quả (services._n)
         if b:
             by_b.setdefault(b, []).append(r)
     for b, d in by_b.items():
         add(T_BRAND, d, b)
     # 2 · dòng hàng: tên bỏ thương hiệu giống hàng đang thuộc một dòng hàng
+    nb = [(b, ' ' + _n(b) + ' ') for b in brands]  # IMP-P1: chuẩn hoá tên một lần mỗi dòng (trước: mỗi dòng × mỗi thương hiệu)
+
     def brand_in(s):
-        return next((b for b in brands if ' ' + _n(b) + ' ' in ' ' + _n(base_name(s)) + ' '), '')
+        x = ' ' + _n(base_name(s)) + ' '
+        return next((b for b, k in nb if k in x), '')
 
     def stem(s, b):
         return re.sub(r'\s+', ' ', (' ' + _n(base_name(s)) + ' ').replace(' ' + _n(b) + ' ', ' ')).strip()

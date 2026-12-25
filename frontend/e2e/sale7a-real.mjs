@@ -56,7 +56,7 @@ ok(hl.includes(hd1) && hl.includes(hd2.no), 'tải lại trang: Hoá đơn (Alt+
 
 /* 4 · trả hàng trừ nợ */
 await pg.getByTestId('h-list').getByText('HĐ ' + hd1).click(); await w();
-await pg.getByRole('button', { name: 'Đổi / Trả' }).click(); await w();
+await pg.getByRole('button', { name: /^Đổi \/ Trả/ }).click(); await w();
 await pg.fill('#rq-0', '1'); await kb.press('Tab'); await w();
 await pg.getByRole('button', { name: 'Trừ nợ' }).click(); await w();
 await pg.getByRole('button', { name: /CHỈ TRẢ/ }).click(); await w(1200);

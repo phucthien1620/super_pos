@@ -12,7 +12,7 @@ const st = await call('GET', 'auth/staff'), lan = st.find((u) => u.name === 'Lan
 const br = await chromium.launch(), errs = [];
 const pg = await (await br.newContext({ viewport: { width: 1440, height: 900 } })).newPage(), kb = pg.keyboard, w = (t = 500) => pg.waitForTimeout(t);
 pg.on('pageerror', (e) => errs.push(e.message)); pg.on('dialog', (d) => d.accept());
-const toast = async () => (await pg.locator('[role=status]').allTextContents()).join(' ');
+const toast = async () => (await pg.locator('[role=status], [data-testid=toast-err]').allTextContents()).join(' ');
 try {
   await pg.goto(BASE + '#/mua-hang'); await pg.waitForSelector('[data-testid=login]'); await w(400);
   await pg.locator('[role=option]', { hasText: 'Chủ' }).click(); await kb.type('204816', { delay: 20 });
@@ -40,6 +40,7 @@ try {
   const L = await asUser('Lan');
   await L.call('POST', `stock/audits/${no}/count`, { pid: 'keo', q: 9 }); await L.call('POST', `stock/audits/${no}/done`);
   await pg.evaluate(() => { location.hash = '#/kho'; }); await w(1200);
+  await pg.click('[data-tab=kk]'); await w(600); /* KHO-2 (12-02): Kho mở mặc định Tổng quan */
   await pg.locator(`[data-testid=kk-list] [data-no="${no}"] button`, { hasText: 'Mở' }).click(); await w(1000);
   ok((await pg.getByTestId('kk-pick').count()) === 1 && await pg.locator('#kk-okp').isDisabled(), 'KK-3: chỉ món đã đếm có ô tick; chưa tick → nút tắt');
   await pg.getByTestId('kk-pick').check(); await w(200);
@@ -52,7 +53,7 @@ try {
   const bad = await L.call('POST', `stock/audits/${no}/count`, { pid: 'keo', q: 1 }).then(() => '', (e) => String(e));
   ok(/400/.test(bad) && /đã duyệt/.test(bad), 'KK-3: Đếm tiếp: món đã duyệt không đếm lại được (máy chủ chặn) · ' + bad.slice(0, 90));
   await L.call('POST', `stock/audits/${no}/count`, { pid: p2.id, q: 1 }); await L.call('POST', `stock/audits/${no}/done`);
-  await pg.reload(); await w(1500); if (!(await pg.locator('#kk-ok').count())) { await pg.locator(`[data-testid=kk-list] [data-no="${no}"] button`, { hasText: 'Mở' }).click(); await w(1000); }
+  await pg.reload(); await w(1500); if (!(await pg.locator('#kk-ok').count())) { if (await pg.locator('[data-tab=kk]').count()) { await pg.click('[data-tab=kk]'); await w(600); } await pg.locator(`[data-testid=kk-list] [data-no="${no}"] button`, { hasText: 'Mở' }).click(); await w(1000); }
   ok(await pg.locator('[data-testid=kk-diff] tr[data-done] [data-testid=kk-dn]').count() === 1, 'KK-3: mở lại sau khi đếm tiếp: món đã duyệt vẫn khoá');
   await pg.click('#kk-ok'); await w(600); await pg.fill('#pin-in', '204816'); await kb.press('Enter'); await w(1500);
   ok((await call('GET', 'stock/audits/' + no)).st === 'duyet', 'KK-3: Duyệt phần còn lại → Đã duyệt');

@@ -18,7 +18,7 @@ def test_mau_in_dich_vu(shop):  # noqa: F811
     assert lan.put(SP, v, format='json').status_code == 403
     assert chu.put(SP, {**v, 'war': '  '}, format='json').status_code == 400 and chu.put(SP, {**v, 'how': 'x'}, format='json').status_code == 400
     assert chu.put(SP, {**v, 'war': 'x' * 301}, format='json').status_code == 400
-    v = {**v, 'rule': [30, 90, 15], 'ask': 7, 'last': 15, 'bo': 30}  # DV-C2 · DV-10C3 bổ sung: máy khách cũ không gửi → mặc định
+    v = {**v, 'rule': [30, 90, 15], 'ask': 7, 'last': 15, 'bo': 30, 'kt': 4}  # DV-C2 · DV-10C3 bổ sung: máy khách cũ không gửi → mặc định
     assert chu.put(SP, v, format='json').json() == v
     assert lan.get('/api/v1/catalog').json()['svcPrint'] == v  # nhân viên đọc được (in phiếu)
 

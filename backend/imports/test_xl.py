@@ -198,3 +198,30 @@ def test_phieu_nhap_don_mua_chi_xuat(shop):
     assert v['Loại'] and on[ONG['code']]['Tên hàng'] == f"{v['Tên hàng']} {v['Loại']}" and on[ONG['code']]['Loại'] == v['Loại']
     assert on[KEO['code']]['Tên hàng'] == off[KEO['code']]['Tên hàng']
     assert sheet(wb_of(chu.post('/api/v1/imports/export/po', {'fn': True}, format='json'))['Đơn mua'])[0]['Tên hàng'] == dm[0]['Tên hàng']
+
+
+def test_ts1_cot_thong_so(shop):
+    """TS-1: trường có trong mẫu thông số của nhóm → một cột "TS …" ở trang Bổ sung; nhập lại: số hiểu 7,2 · "-" xoá · trống giữ."""
+    chu = shop
+    ra = chu.put('/api/v1/catalog/settings/attrDefs', AT + [{'key': 'll', 'label': 'Lưu lượng', 'kind': 'so', 'unit': 'L/phút', 'values': []},
+                                                     {'key': 'ip', 'label': 'Chống nước', 'values': ['IPX4', 'IPX5'], 'codes': {'IPX4': 'X4', 'IPX5': 'X5'}}], format='json')
+    assert ra.status_code == 200, ra.json()
+    tree = chu.get('/api/v1/catalog').json()['cats']
+    cat = next(c for c in tree if c['id'] != 'khac')
+    r0 = chu.put('/api/v1/catalog/cats', [{**c, 'cfg': {**c.get('cfg', {}), 'ts': [{'k': 'll', 'good': 'hi'}, {'k': 'ip'}]}} if c is cat else c for c in tree], format='json')
+    assert r0.status_code == 200, r0.json()
+    chu.put('/api/v1/catalog/products/keo', {**KEO, 'ts': {'ll': 7.2, 'ip': 'IPX4'}}, format='json')
+    bs = sheet(wb_of(chu.post('/api/v1/imports/export/dm', {'sc': 'sel', 'ids': ['keo']}, format='json'))['Bổ sung'])[0]
+    assert 'TS Lưu lượng' in bs, ([c.get('cfg') for c in chu.get('/api/v1/catalog').json()['cats']], cat['id'])
+    assert bs['TS Lưu lượng'] == 7.2 and bs['TS Chống nước'] == 'IPX4', bs
+    from openpyxl import Workbook
+    wb = Workbook()
+    ws = wb.active
+    ws.append(['Mã SP', 'Tên hàng', 'TS Lưu lượng', 'TS Chống nước'])
+    ws.append([KEO['code'], KEO['name'], '8,5 L/phút', '-'])
+    b = io.BytesIO()
+    wb.save(b)
+    r = up(chu, b.getvalue())
+    chu.post(f'/api/v1/imports/{r["id"]}/commit', {'all': True}, format='json')
+    p = next(p for p in chu.get('/api/v1/catalog').json()['products'] if p['id'] == 'keo')
+    assert p['ts'] == {'ll': 8.5}, (r, p.get('ts'))

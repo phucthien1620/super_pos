@@ -23,7 +23,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
   pg.on('pageerror', (e) => errs.push(e.message));
   const esc = async () => { while (await pg.locator('[data-modal]').count()) { await kb.press('Escape'); await w(200); } };
   const txt = (s) => pg.locator(s).first().innerText().catch(() => '');
-  const toast = async () => (await pg.locator('[role=status]').allTextContents()).join(' ');
+  const toast = async () => (await pg.locator('[role=status], [data-testid=toast-err]').allTextContents()).join(' ');
   const tile = () => pg.locator(`[data-pid="p2bh${T}"]`).first();
   const find = async (q) => { await pg.locator('#q').click(); await pg.fill('#q', q); await w(500); };
   const login = async (n) => {
@@ -46,14 +46,14 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     ok(await pg.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${W}: lưới không tràn ngang`);
     if (!ph) {
       await pg.evaluate(() => localStorage.setItem('spos.grid.v1', 'gon')); await pg.reload(); await pg.waitForSelector('[data-pid]'); await w(500); await esc(); await find('o cam bao hanh ' + T);
-      ok(await tile().getByTestId('t-more').isVisible() && !(await tile().getByLabel('Thương lượng giá').isVisible()), `${W}: cỡ Gọn: nút ⋯ thay ảnh / thương lượng`);
+      ok(await tile().getByTestId('t-more').isVisible() && !(await tile().getByLabel('Thương lượng giá', { exact: true }).count()), `${W}: nút ⋯ thay ảnh / thương lượng (POS-15: mọi cỡ)`);
       await tile().getByTestId('t-more').click(); await w();
       ok(/Thương lượng giá/.test(await txt('[data-testid=tmenu]')), `${W}: ⋯ mở menu (Thông tin · ảnh, Thương lượng giá…)`);
       await kb.press('Escape'); await w();
       ok(!(await pg.getByTestId('tmenu').count()) && await pg.evaluate((id) => document.activeElement?.closest('[data-pid]')?.getAttribute('data-pid') === id, 'p2bh' + T), `${W}: Esc đóng menu, con trỏ về ô`);
       await pg.evaluate(() => localStorage.setItem('spos.grid.v1', 'vua')); await pg.reload(); await pg.waitForSelector('[data-pid]'); await w(500); await esc();
       /* C6 hộp thông tin hàng: ngày đổi giá + Lịch sử giá */
-      await find('o cam bao hanh ' + T); await tile().hover(); await tile().getByLabel('Ảnh / thông tin').click(); await w(800);
+      await find('o cam bao hanh ' + T); await tile().hover(); await tile().getByTestId('t-more').click(); await w(300); await pg.getByRole('menuitem', { name: /Thông tin · ảnh/ }).click(); await w(800);
       ok(/Giá đổi \d\d\/\d\d\/\d{4}/.test(await txt('[data-testid=if-gd]')), `${W}: hộp thông tin hàng: "Giá đổi dd/mm/yyyy"`);
       await pg.click('#if-gd-ls'); await w(800);
       ok(/Lịch sử giá/.test(await pg.locator('[data-modal]').last().innerText()) && /mới → 50\.000/.test(await txt('[data-testid=ls-t]')), `${W}: Lịch sử giá: mới → 50.000`);

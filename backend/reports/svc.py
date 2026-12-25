@@ -14,7 +14,7 @@ from cash.models import Cash
 from sales.models import InvoiceLine, Work
 from sales.work import _names
 from svc.models import ScItem
-from svc.services import SHUT, ST
+from svc.services import SHUT, ST, doi_cost
 
 from .services import _lines, rng
 
@@ -22,8 +22,15 @@ Z = Decimal(0)
 
 
 def _day(s):
+    """Ngày theo giờ tiệm: mốc lưu ISO giờ UTC → đổi về giờ địa phương (trước đây cắt 10 ký tự: 0–7 giờ sáng rơi sang hôm trước)."""
+    if not s:
+        return None
+    from django.utils.dateparse import parse_datetime
+    t = parse_datetime(str(s))
+    if t and timezone.is_aware(t):
+        return timezone.localdate(t)
     try:
-        return date.fromisoformat(str(s)[:10]) if s else None
+        return date.fromisoformat(str(s)[:10])
     except ValueError:
         return None
 
@@ -51,10 +58,11 @@ def svc_rep(p):
     cp = sum((x['cost'] for x in rows if x['cost'] is not None), Z)
     ext = [it for it in its if within(_day(it.ext.get('back')))]
     hang = sum((Decimal(str(it.ext.get('cost') or 0)) for it in ext), Z)
-    bh = sum((Decimal(str(it.doi.get('cost') or 0)) for it in its if it.doi and within(timezone.localdate(it.st_at))), Z)
+    bh = sum((doi_cost(it) for it in its if it.doi and within(timezone.localdate(it.st_at))), Z)  # SN-1: NCC gửi hàng mới / trừ tiền → giảm
     bh += sum((_lb(it) for it in its if it.st == 'tra' and within(timezone.localdate(it.st_at))), Z)  # DV-13C4 linh kiện BH miễn tiền (vốn)
-    xe = -sum((c.amt for c in Cash.objects.filter(at__gte=a0, at__lt=a1, no__regex=r'^SC\d+-\d+-X\d+$')), Z)
-    cp += hang + bh + xe
+    hd = {f'{it.sc.no}-{it.i + 1}' for it in its if it.inv}  # DV-19: món trả bằng HĐ → tiền xe đã nằm trong vốn dòng HĐ (ext_cost)
+    xe = -sum((c.amt for c in Cash.objects.filter(at__gte=a0, at__lt=a1, no__regex=r'^SC\d+-\d+-X\d+$') if c.no.rsplit('-', 1)[0] not in hd), Z)
+    cp += sum((Decimal(str(it.ext.get('cost') or 0)) for it in ext if not it.inv), Z) + bh + xe  # món đã trả bằng HĐ: tiền hãng đã nằm trong vốn dòng (ext_cost)
     tra = [it for it in its if it.st == 'tra' and a0 <= it.st_at < a1]
     c1 = {'nhan': sum(1 for it in its if a0 <= it.sc.at < a1), 'tra': len(tra), 'giu': sum(1 for it in its if it.st not in SHUT),
           'dt': num(dt.quantize(Decimal(1))), 'cp': num(cp.quantize(Decimal(1))), 'lai': num((dt - cp).quantize(Decimal(1))), 'miss': miss,
@@ -96,7 +104,7 @@ def svc_rep(p):
             r = g4[it.product_id]
             r['n'] += 1
             r['name'] = it.product.name
-            r['cost'] += Decimal(str(it.ext.get('cost') or 0)) + Decimal(str(it.doi.get('cost') or 0)) + _lb(it)
+            r['cost'] += Decimal(str(it.ext.get('cost') or 0)) + doi_cost(it) + _lb(it)
             if it.ext.get('to'):
                 r['ncc'][it.ext['to']] += 1
     sold = defaultdict(lambda: Z)
@@ -113,6 +121,9 @@ def svc_rep(p):
         days = (today - timezone.localdate(it.st_at)).days
         if it.st == 'xong':
             tag = f'Xong {days} ngày chưa lấy' + (' · gợi ý hỏi khách bỏ' if days >= int(sp.get('bo') or 30) else '')
+        elif it.st == 'hang' and it.ext.get('c6') in ('cg', 'dg'):  # GN-1: quyết định gửi, món còn ở tiệm
+            days = (today - (_day(it.ext.get('c6d')) or timezone.localdate(it.st_at))).days
+            tag = f'{"Chờ đóng gói" if it.ext["c6"] == "cg" else "Đã đóng gói · chờ gửi"} {days} ngày ({it.ext.get("to") or "?"})'
         elif it.st == 'hang':
             days = (today - (_day(it.ext.get('d')) or timezone.localdate(it.st_at))).days
             tag = f'Ở ngoài {days} ngày ({it.ext.get("to") or "?"})'

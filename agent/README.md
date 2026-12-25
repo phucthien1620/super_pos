@@ -43,6 +43,23 @@ Các loại máy in:
 5. In tem SP 35×22 và tem kệ 50×30: mã vạch quét được bằng máy quét ở quầy, chữ không bị cắt.
 6. Phiếu A4 (báo giá dài): sang trang đúng, chữ không bị nhỏ đi.
 
+## In khi mất máy chủ (OFF-1 Đợt 3)
+
+Agent mở thêm cổng `127.0.0.1:17180` (chỉ nghe trên chính máy này). Trang POS trên **chính máy cắm máy in** gửi lệnh thẳng tới đây khi máy chủ tắt.
+
+1. Chép `spos_agent.py` mới, đóng cửa sổ `chay-agent.bat` rồi mở lại. Cửa sổ ghi `In khi mat may chu: cong 127.0.0.1:17180`.
+2. Trên máy đó mở Hệ thống › Bán khi mất kết nối › **Máy in trên máy này** › Ghép. Máy hiện hộp thông báo "Mã ghép đôi: 123 456" (nổi trên cùng; cửa sổ đen của `chay-agent.bat` không hiện chữ vì nhật ký ghi vào `agent.log`): gõ 6 số vào trang. Chrome hỏi "truy cập thiết bị trong mạng" thì bấm Cho phép.
+3. Bấm In thử. Tên máy in theo loại giấy Agent nhớ từ lệnh in máy chủ gửi: mỗi loại (bill K80, A4, tem) in một phiếu lúc có mạng là đủ.
+
+File `spos_local.json` cạnh `spos_agent.py` giữ băm khoá ghép đôi và tên máy in, không giữ khoá Agent. Kiểm Agent đã chạy bản mới: mở `agent.log` bằng Notepad, cuối file có dòng `In khi mat may chu: cong 127.0.0.1:17180`. Tự kiểm: `py -3 test_local.py`.
+
+## Giấy không ra
+Agent chờ lệnh rời hàng in của Windows mới báo xong. Kẹt quá 20 giây (có lỗi rõ: 6 giây) thì gỡ lệnh đó và báo máy quầy "In lỗi … mất kết nối / hết giấy / ngoại tuyến" kèm nút In lại.
+1. Kiểm máy in: nguồn, giấy, nắp, dây USB.
+2. Windows › Printers › bấm máy in › Open queue: bỏ tick **Pause Printing** và **Use Printer Offline**; xoá lệnh cũ bị kẹt.
+3. Bấm In lại ở máy quầy.
+Cập nhật Agent: chép đè `spos_agent.py`, đóng cửa sổ `chay-agent.bat` rồi mở lại. Tự kiểm phần hàng in: `py -3 test_agent.py`.
+
 Nếu bill bị lệch / thừa mép: đặt `setx SPOS_K80_DOTS 576` (giấy 80 mm). Máy in giấy 58 mm thì đặt `384`.
 
 ## Thử khi chưa có máy in (máy in ảo)

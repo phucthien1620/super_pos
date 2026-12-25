@@ -8,7 +8,7 @@ import { asUser, BASE } from './seed.mjs';
 let fail = 0;
 const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fail++; };
 const { call } = await asUser('Chủ');
-const T = Date.now() % 100000, mk = (n, o = {}) => call('POST', 'sales/customers', { name: n + ' ' + T, type: 'than', phone: '09' + String(T).padStart(5, '0') + String(Math.random()).slice(2, 5), limit: 0, ...o });
+const T = Date.now() % 100000, mk = (n, o = {}) => call('POST', 'sales/customers', { name: n + ' ' + T, type: 'than', phone: '09' + String(T).padStart(5, '0') + (globalThis.sdtN = (globalThis.sdtN || 500) + 1), limit: 0, ...o });
 const K = await mk('Khách KH1', { member: true }), B = await mk('Thầu KH1', { limit: 5000000 }), R = await mk('Giới thiệu KH1');
 const shop = (await call('GET', 'catalog')).shop;
 await call('PUT', 'catalog/settings/shop', { ...shop, hh: 5 });
@@ -55,6 +55,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     ok(inv && inv.cid === B.id && inv.roles.khach === K.name && inv.roles.ref === R.name && inv.roles.payer === 'buyer', `${W}: HĐ ${inv?.no}: bên chịu nợ = người mua hộ, ghi đủ khách hàng / người giới thiệu`);
     /* C6 hồ sơ người giới thiệu */
     await pg.evaluate((id) => { location.hash = '#/doi-tac?kh=' + encodeURIComponent(id) + '&sub=role'; }, R.id); await w(1500);
+    await pg.click(`[data-g="ref:${K.id}"]`); await w(800); /* MHH-1 A1: gom theo người → mở dòng khách */
     ok(await pg.getByTestId('dt-role').isVisible() && (await txt('[data-testid=dt-role]')).includes(inv.no), `${W}: C6 hồ sơ mở thẳng tab "Mua hộ / Giới thiệu", có HĐ vừa bán`);
     ok((await txt('[data-testid=role-rowhh]')).includes('HH 5% · ' + hh), `${W}: dòng giới thiệu có hoa hồng`);
     const left0 = +(await txt('[data-testid=role-left]')).replace(/\D/g, '');
@@ -66,6 +67,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     ok(await fit(), `${W}: hồ sơ không tràn ngang`);
     /* C6 Báo cáo */
     await pg.evaluate(() => { location.hash = '#/bao-cao'; }); await w(1500);
+    await pg.locator('[data-testid=rp-hh] summary').click().catch(() => {}); await w(200); /* R3: mục thu gọn */
     const rw = pg.locator(`[data-hh="${R.id}"]`);
     ok(await rw.count() === 1 && (await rw.innerText()).includes(hhs.reduce((x, y) => x + y, 0).toLocaleString('vi-VN')), `${W}: Báo cáo › Hoa hồng giới thiệu có dòng người giới thiệu (cộng các HĐ trong kỳ)`);
     await rw.focus(); await kb.press('Enter'); await w(1500);

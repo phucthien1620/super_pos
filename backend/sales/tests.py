@@ -23,7 +23,7 @@ def shop(db):
         assert chu.post('/api/v1/catalog/products', p, format='json').status_code == 201
     assert chu.post('/api/v1/inventory/adjust', {'why': 'Kiểm kê', 'lines': [{'pid': 'keo', 'v': 50}, {'pid': 'son5', 'vid': '5L', 'v': 2}]}, format='json').status_code == 200
     assert chu.post('/api/v1/sales/customers', TUNG, format='json').status_code == 201
-    return chu, user('Lan', 'nv')
+    return chu, user('Lan', 'nv', ['km'])  # KM-1: Giảm giá bill vượt bớt lẻ cần quyền KM; bài ở đây không kiểm quyền đó (xem test_km1)
 
 
 def bill(uid, lines, need, pay, **kw):

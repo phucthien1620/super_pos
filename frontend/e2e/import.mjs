@@ -18,6 +18,7 @@ const kb = pg.keyboard, w = (t = 150) => pg.waitForTimeout(t);
 const dl = async (sel) => { const [d] = await Promise.all([pg.waitForEvent('download'), pg.click(sel)]); return d.suggestedFilename(); };
 /* Excel từng danh mục (T-1): nút xuất ở thẻ mở hộp Xuất (xem trước, quyền C) → XUẤT FILE */
 const dlx = async (sel) => { await pg.click(sel); await pg.waitForSelector('[data-testid=xl-cnt]'); const [d] = await Promise.all([pg.waitForEvent('download'), pg.click('#xl-go')]); return d; };
+const xx = async (sel) => { await pg.evaluate(() => { location.hash = '#/xuat-excel'; }); await pg.waitForSelector(sel); const d = await dlx(sel); await pg.evaluate(() => { location.hash = '#/nhap-xuat'; }); await pg.waitForSelector('#st-1'); return d; }; /* HT-2 C8: Xuất Excel là trang riêng */
 const txt = (s) => pg.textContent(s);
 
 /* 2.000 dòng CSV: 1.990 hàng mới, 1 cập nhật (KEO-100), 1 nghi trùng, 8 lỗi */
@@ -34,7 +35,8 @@ await pg.waitForSelector('[data-testid=login]');
 await pg.locator('[role=option]', { hasText: 'Chủ' }).click(); await kb.type('204816', { delay: 20 });
 await pg.waitForSelector('#t-dm');
 ok(/mau-danh-muc-v1\.xlsx/.test(await dl('#t-dm')), 'Tải mẫu .xlsx (Alt+T)');
-ok(/danh-muc-\d{4}-\d{2}-\d{2}\.xlsx/.test((await dlx('#x-dm')).suggestedFilename()), 'Xuất danh mục hiện tại (cùng mẫu, qua hộp Xuất)');
+ok(/danh-muc-\d{4}-\d{2}-\d{2}\.xlsx/.test((await xx('#x-dm')).suggestedFilename()), 'Xuất danh mục hiện tại (cùng mẫu, qua hộp Xuất)');
+await pg.click('[data-testid=nx-guide] summary'); /* HT-2: hướng dẫn gập mặc định */
 const gcol = await pg.$$eval('details table tbody tr td:first-child', (t) => t.map((x) => x.textContent));
 ok(gcol.includes('Giá Thợ') && gcol.includes('Giá Đại lý') && gcol.includes('Thương hiệu') && !gcol.some((x) => x.includes('·')) && /để trống ô/.test(await txt('[data-testid=guide-cap]')),
   'IMP-13: hướng dẫn mỗi cột một dòng (Giá Thợ, Giá Đại lý theo nhóm giá thật), không gộp bằng dấu ·');
@@ -83,8 +85,8 @@ const back = await call('GET', 'catalog');
 ok(back.products.find((p) => p.code === 'KEO-100').base === keo0 && back.products.find((p) => p.code === 'OC-3').st === 'luu' && back.products.find((p) => p.code === 'OC-3').stock === 0,
   'sau hoàn tác: giá cũ trở lại, hàng mới vào lưu trữ, tồn đầu bị đảo');
 /* xuất ra rồi nhập lại y nguyên: không đổi gì */
+const d = await xx('#x-dm');
 await pg.click('#st-1'); await w();
-const d = await dlx('#x-dm');
 await pg.click('#go2'); await w();
 await pg.setInputFiles('#file', await d.path());
 await pg.waitForSelector('[data-testid=sum]', { timeout: 120000 });

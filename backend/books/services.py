@@ -22,10 +22,10 @@ from sales.models import Customer, DebtAdj, Invoice, Return
 
 from .models import Recon
 
-TYPES = ('ban', 'tra', 'bg', 'dd', 'gh', 'pn', 'tn', 'tc', 'dc', 'bb', 'kho')
+TYPES = ('ban', 'tra', 'bg', 'dd', 'gh', 'pn', 'tn', 'tc', 'dc', 'bb', 'kho', 'pmh')
 NAMES = dict(zip(TYPES, (
-    'HĐ bán', 'Trả hàng', 'Báo giá', 'Đơn đặt', 'Đợt giao', 'Phiếu nhập', 'Trả NCC', 'Thu/Chi', 'Điều chỉnh nợ', 'Biên bản đối chiếu',
-    'Phiếu kho'), strict=True))
+    'HĐ bán', 'Trả hàng', 'Báo giá', 'Đơn đặt', 'Lần giao', 'Phiếu nhập', 'Trả NCC', 'Thu/Chi', 'Điều chỉnh nợ', 'Biên bản đối chiếu',
+    'Phiếu kho', 'Phiếu mua hàng'), strict=True))
 MGR_ONLY = {'pn', 'tn', 'tc', 'dc', 'bb'}  # dc (Lát D): phiếu điều chỉnh nợ NCC / khách · bb (Lát E): biên bản chốt đối chiếu
 KHO = {'dau': 'Tồn đầu kỳ', 'dc': 'Điều chỉnh / kiểm kê', 'ra': 'Rã hàng', 'cl': 'Chuyển loại', 'xh': 'Xuất huỷ', 'nb': 'Dùng nội bộ', 'gh': 'Gộp hàng'}
 PAGE = 50
@@ -75,7 +75,14 @@ def _ln(name, qty, unit, tot=None, now=None):
     return {'name': name, 'qty': num(qty), 'unit': unit, 'total': None if tot is None else num(tot), **({'now': now} if now else {})}
 
 
-def collect(types, lo, hi, f, t, mgr):
+def collect(types, lo, hi, f, t, mgr, ivf=None, one=None):
+    """ivf: MHH-1 A3 lọc HĐ theo người mua hộ / giới thiệu ({'buyer_id': …}) — khi có, chỉ còn HĐ bán + phiếu trả của HĐ đó."""
+    ivf = ivf or {}
+
+    def at(qs, lo, hi):  # MA-1: one = tìm đúng một số phiếu (không quét cả sổ)
+        return _at(qs.filter(no=one) if one and any(x.name == 'no' for x in qs.model._meta.fields) else qs, lo, hi)
+    if ivf:
+        types = types & {'ban', 'tra'}
     names = dict(Product.objects.values_list('id', 'name'))
     nm = lambda x: x.get('name') or names.get(x['pid'], x['pid']) + (f' {x["vid"]}' if x.get('vid') else '')  # noqa: E731
     from catalog.merge import follower
@@ -88,24 +95,29 @@ def collect(types, lo, hi, f, t, mgr):
                      for x in ls]
     out = []
     if 'ban' in types:
-        for v in _at(Invoice.objects.select_related('customer', 'by').prefetch_related('lines__product', 'lines__variant'), lo, hi):
-            who = v.customer.name if v.customer else (v.walk.get('name') or 'Khách mua nhanh') + (' · ' + v.walk['phone'] if v.walk.get('phone') else '')
+        iq = Invoice.objects.filter(**ivf).select_related('customer', 'by', 'khach', 'buyer', 'ref').prefetch_related('lines__product', 'lines__variant')
+        for v in at(iq, lo, hi):
+            c = v.khach or v.customer  # KH-1: người mua hộ chịu nợ → khách hàng là khach
+            who = c.name if c else (v.walk.get('name') or 'Khách mua nhanh') + (' · ' + v.walk['phone'] if v.walk.get('phone') else '')
+            mh = {**({'mh': v.buyer.name + (' · chịu nợ' if v.buyer_id == v.customer_id else '')} if v.buyer_id else {}),
+                  **({'gt': v.ref.name} if v.ref_id else {})}  # MHH-1 A3
             st = f'Còn nợ {num(v.debt):,}'.replace(',', '.') if v.debt > 0 else 'Đã thu'
             vk = lambda x: x.variant.key if x.variant_id else ''  # noqa: E731
             ls = [_ln(x.product.name + (f' {vk(x)}' if vk(x) else ''), x.qty, x.unit, x.total, now(x.product_id, vk(x)))
                   for x in v.lines.all()]
-            out.append(_row('ban', v.no, v.at, who, v.total, st, v.by.name, lines=ls))
+            kn = {**({'cid': c.id} if c else {}), **({'nk': c.nick} if c and c.nick else {})}  # KHG-1: tên gợi nhớ hiện / tìm trên màn hình (Excel sổ không có)
+            out.append(_row('ban', v.no, v.at, who, v.total, st, v.by.name, lines=ls, **mh, **kn))
     if 'tra' in types:
-        for r in _at(Return.objects.select_related('inv__customer', 'by'), lo, hi):
+        for r in at(Return.objects.filter(**{'inv__' + k: x for k, x in ivf.items()}).select_related('inv__customer', 'by'), lo, hi):
             c = r.inv.customer
             out.append(_row('tra', r.no, r.at, c.name if c else 'Khách mua nhanh', -r.refund, r.how, r.by.name, ref=r.inv.no, sub=r.reason))
     if types & {'bg', 'dd', 'gh'}:
         # đợt giao có thể sau ngày lập đơn: lấy mọi đơn lập trước "đến", lọc đợt theo ngày của đợt
-        for x in _at(Doc.objects.select_related('customer', 'by'), None if 'gh' in types else lo, hi):
+        for x in at(Doc.objects.select_related('customer', 'by'), None if 'gh' in types else lo, hi):
             dd = x.data
             k = 'bg' if x.kind == 'quote' else 'dd'
             if k in types and (not lo or x.at >= lo):
-                out.append(_row(k, x.no, x.at, x.customer.name, doc_total(dd), dd.get('status', ''), dd.get('staff') or x.by.name,
+                out.append(_row(k, x.no, x.at, x.customer.name if x.customer else 'Khách gọi ĐT', doc_total(dd), dd.get('status', ''), dd.get('staff') or x.by.name,
                                 lines=jl(dd.get('lines', []))))
             if 'gh' in types:  # đợt giao lưu trong đơn đặt (ngày tuyệt đối = số thứ tự ngày)
                 for b in dd.get('batches', []):
@@ -116,14 +128,14 @@ def collect(types, lo, hi, f, t, mgr):
                     out.append(_row('gh', f'{x.no}·đ{b["n"]}', bd, x.customer.name, None, b.get('st', ''), dd.get('staff') or x.by.name, ref=x.no,
                                     lines=[_ln(nm(ls[y['i']]), y['qty'], ls[y['i']]['unit']) for y in b.get('lines', []) if y['i'] < len(ls)]))
     if mgr and 'pn' in types:
-        for p in _at(Pn.objects.select_related('supplier', 'by'), lo, hi):
+        for p in at(Pn.objects.select_related('supplier', 'by'), lo, hi):
             who = p.supplier.name if p.supplier else 'Mua lẻ' + (' · ' + p.place if p.place else '')
             out.append(_row('pn', p.no, p.at, who, p.data.get('payable') if p.st == 'nhap' else None, 'Đã nhập' if p.st == 'nhap' else 'Chờ nhập giá',
                             p.by.name, sub=' · '.join(x for x in ('HĐ NCC ' + p.inv if p.inv else '', _dmy(p.inv_date)) if x),
                             lines=jl(p.lines)))
     tns = set()
     if mgr and 'tn' in types:
-        for x in _at(Tn.objects.select_related('supplier', 'pn', 'by'), lo, hi):
+        for x in at(Tn.objects.select_related('supplier', 'pn', 'by'), lo, hi):
             tns.add(x.no)
             st = {'gom': 'Đang gom', 'goi': 'Đã đóng gói', 'giao': 'Đã giao NCC · chờ xác nhận', 'huy': 'Đã huỷ'}.get(x.st) or (  # MH-2
                 'Trừ nợ NCC' if x.how == 'debt' else 'Đổi hàng / không tính tiền' if x.how == 'none' else 'NCC hoàn tiền')
@@ -132,7 +144,7 @@ def collect(types, lo, hi, f, t, mgr):
     if mgr and 'tc' in types:
         tns |= set(Tn.objects.values_list('no', flat=True))
         g = {}
-        for c in _at(Cash.objects.filter(src__in=('tay', 'pt', 'ncc')).select_related('by'), lo, hi).order_by('at'):
+        for c in at(Cash.objects.filter(src__in=('tay', 'pt', 'ncc')).select_related('by'), lo, hi).order_by('at'):
             if c.no in tns:
                 continue
             r = g.get(c.no)
@@ -153,14 +165,42 @@ def collect(types, lo, hi, f, t, mgr):
             out.append(_row('dc', x.no, x.at if not x.d else dd, who, x.amt, st, x.by.name, sub=x.why, ncc=ncc))
     if mgr and 'bb' in types:  # Lát E · T-5: biên bản chốt đối chiếu, theo ngày lập
         names = {('ncc', x.id): x.name for x in Supplier.objects.all()} | {('kh', x.id): x.name for x in Customer.objects.all()}
-        for x in _at(Recon.objects.select_related('by'), lo, hi):
+        for x in at(Recon.objects.select_related('by'), lo, hi):
             out.append(_row('bb', x.no, x.at, names.get((x.kind, x.party), x.party), x.amt, f'Chốt đến {x.to.strftime("%d/%m/%Y")} · {x.who} xác nhận',
                             x.by.name, sub=x.note, ncc=int(x.kind == 'ncc'), pid=x.party))
     if 'kho' in types:
-        for s in _at(StockDoc.objects.filter(kind__in=KHO).select_related('by').prefetch_related('moves__variant'), lo, hi):
+        for s in at(StockDoc.objects.filter(kind__in=KHO).select_related('by').prefetch_related('moves__variant'), lo, hi):
             out.append(_row('kho', s.no, s.at, s.why or KHO[s.kind], None, KHO[s.kind], s.by.name,
                             lines=[_ln(nm({'pid': m.product_id, 'vid': m.variant.key if m.variant_id else None}), m.qty, '') for m in s.moves.all()]))
+    if 'pmh' in types:  # UD-1 đợt 2: phiếu mua hàng theo ngày phát · trạng thái + HĐ phát / HĐ dùng
+        from sales.models import Voucher
+        from sales.ud import ready
+        today = timezone.localdate()
+        for v in at(Voucher.objects.select_related('inv', 'used', 'customer').filter(**({'code': one} if one else {})), lo, hi):
+            v = ready(v)
+            st = {'cho': 'Chờ thu đủ', 'dung': f'Đã dùng · {v.used.no if v.used_id else ""}', 'huy': 'Đã huỷ'}.get(v.st) or ('Hết hạn' if v.exp < today else 'Còn · hạn ' + v.exp.strftime('%d/%m/%Y'))
+            out.append(_row('pmh', v.code, v.at, v.customer.name if v.customer_id else 'Khách mua nhanh', v.v, st, '', ref=v.inv.no, sub=v.prog))
     return out
+
+
+PRE = {'PM': {'pmh'}, 'HD': {'ban'}, 'TH': {'tra'}, 'BG': {'bg'}, 'DH': {'dd', 'gh'}, 'PN': {'pn'}, 'TN': {'tn'}, 'PT': {'tc'}, 'PC': {'tc'}}
+
+
+def find(no, user):
+    """MA-1 ("đồng ý" 2026-11-28): GET books/find?no=HD000290 — một chứng từ theo số cho ô tìm POS. Quyền như sổ chứng từ
+    (nhân viên ngoài không nhận phiếu nhập / trả NCC / thu-chi) → {row | None, k: loại có quyền xem hay không}."""
+    no = str(no or '').strip().upper()[:24]
+    if no[:1] == 'T' and no[1:2].isdigit():  # OFF-1 số tạm in trên bill bán lúc mất kết nối → HĐ chính thức
+        no = Invoice.objects.filter(tam=no).values_list('no', flat=True).first() or no
+    want = PRE.get(no[:2], set())
+    if want and not user.mgr and want <= MGR_ONLY:
+        return {'row': None, 'deny': True}
+    want -= set() if user.mgr else MGR_ONLY
+    if not want:
+        return {'row': None}
+    _f, t, _lo, hi = _range(None, None)
+    rows = [r for r in collect(want, None, hi, None, t, user.mgr, one=no) if r['no'] == no]
+    return {'row': rows[0] if rows else None}
 
 
 def search(p, user, every=False):
@@ -169,10 +209,12 @@ def search(p, user, every=False):
     want = {x for x in (p.get('types') or ','.join(TYPES)).split(',') if x in TYPES}
     if not user.mgr:
         want -= MGR_ONLY
-    rows = collect(want, lo, hi, f, t, user.mgr)
+    ivf = {k + '_id': str(p[k]) for k in ('buyer', 'ref') if p.get(k)}
+    rows = collect(want, lo, hi, f, t, user.mgr, ivf)
     toks = fold(p.get('q')).split()
     if toks:
-        hay = lambda r: fold(' '.join([r['no'], r['who'], r.get('sub', ''), r.get('ref', ''), *(ln['name'] for ln in r.get('lines', []))]))  # noqa: E731
+        hay = lambda r: fold(' '.join([r['no'], r['who'], r.get('sub', ''), r.get('ref', ''), r.get('mh', ''), r.get('gt', ''), r.get('nk', ''),  # noqa: E731
+                                       *(ln['name'] for ln in r.get('lines', []))]))
         rows = [r for r in rows if all(x in hay(r) for x in toks)]
     rows.sort(key=lambda r: (r['d'], r['tm'], r['no']), reverse=True)
     s = lambda k, sign=0: sum(r['amt'] or 0 for r in rows if r['k'] == k and (sign == 0 or (r['amt'] or 0) * sign > 0))  # noqa: E731
@@ -192,9 +234,10 @@ def xlsx(p, user):
     wb = Workbook()
     ws = wb.active
     ws.title = 'Sổ chứng từ'
-    ws.append(['Ngày', 'Giờ', 'Số', 'Loại', 'Khách / NCC', 'Tiền', 'Trạng thái', 'Người lập', 'Ghi chú'])
+    ws.append(['Ngày', 'Giờ', 'Số', 'Loại', 'Khách / NCC', 'Tiền', 'Trạng thái', 'Người lập', 'Ghi chú', 'Người mua hộ', 'Người giới thiệu'])
     for x in search(p, user, every=True)['rows']:
-        ws.append([x['d'], x['tm'], x['no'], NAMES[x['k']], x['who'], x['amt'], x['st'], x['by'], x.get('sub') or x.get('ref') or ''])
+        ws.append([x['d'], x['tm'], x['no'], NAMES[x['k']], x['who'], x['amt'], x['st'], x['by'], x.get('sub') or x.get('ref') or '',
+                   x.get('mh', ''), x.get('gt', '')])
     freeze(ws, 'A2')
     b = BytesIO()
     wb.save(b)

@@ -2,13 +2,13 @@
    lưu mã hãng theo hàng / loại + đơn vị, tải lại còn nguyên, quét ở POS ra đúng hàng · loại · đơn vị, máy chủ tự chặn trùng (không tin giao diện),
    tiền tố chỉ Chủ đổi và chỉ áp cho mã cấp sau. Hàng là ví dụ. Chạy qua e2e/real.sh. */
 import { chromium } from 'playwright';
-import { asUser, BASE } from './seed.mjs';
+import { asUser, BASE, edPg } from './seed.mjs';
 
 let fail = 0;
 const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fail++; };
 const { call } = await asUser('Chủ'), nha = await asUser('Cô Hoa');
 const P = async (id) => (await call('GET', 'catalog')).products.find((p) => p.id === id || p.name === id);
-const br = await chromium.launch(), pg = await br.newPage({ viewport: { width: 1440, height: 900 } }), errs = [];
+const br = await chromium.launch(), pg = await edPg(br, { viewport: { width: 1440, height: 900 } }), errs = [];
 pg.on('pageerror', (e) => errs.push(e.message));
 const kb = pg.keyboard, w = (t = 300) => pg.waitForTimeout(t);
 const txt = async (s) => ((await pg.locator(s).first().textContent()) ?? '').replace(/\s+/g, ' ');
@@ -27,10 +27,10 @@ await pg.goto(BASE + '#/'); await login();
 /* T-1: hàng dữ liệu mẫu đã có Mã số + mã tự sinh do máy chủ cấp */
 let keo = await P('keo'), ong = await P('ong');
 ok(/^HH\d{5}$/.test(keo.no) && keo.bars.some((b) => b.src === 'hang' && b.c === '0893100000001') && keo.bars.some((b) => b.src === 'auto' && b.c.startsWith('20')), 'máy chủ: Keo có Mã số + mã hãng + mã tự sinh 20 · ' + keo.no);
-ok(JSON.stringify(ong.variants.no) === '{"21":1,"27":2}' && ong.bars.filter((b) => b.src === 'auto').map((b) => b.k).join() === '21,27', 'máy chủ: số loại theo thứ tự khai, mỗi loại một mã tự sinh');
+ok(ong.variants.no['21'] === 1 && ong.variants.no['27'] === 2 && ong.bars.filter((b) => b.src === 'auto').map((b) => b.k).join().startsWith('21,27'), /* bộ khác chạy trước có thể thêm loại */ `máy chủ: số loại theo thứ tự khai, mỗi loại một mã tự sinh (${JSON.stringify(ong.variants.no)} · ${ong.bars.filter((b) => b.src === 'auto').map((b) => b.k).join()})`);
 
 /* hồ sơ: thêm mã thùng → lưu máy chủ */
-await open('keo dan');
+await open(keo.no); /* tìm theo Mã số: bộ nhập file chạy trước có thể thêm hàng tên giống */
 ok(await txt('[data-testid=e-no]') === keo.no, 'hồ sơ hiện Mã số máy chủ cấp');
 await pg.fill('#e-bar-in', '8930000000999'); await kb.press('Enter'); await w();
 await pg.selectOption('[aria-label="Đơn vị của mã 8930000000999"]', 'thùng'); await w();
@@ -38,7 +38,7 @@ await kb.press('Control+Enter'); await w(1800);
 keo = await P('keo');
 ok(keo.bars.some((b) => b.c === '8930000000999' && b.u === 'thùng' && b.src === 'hang' && b.k === ''), 'máy chủ: mã hãng mới gắn đơn vị thùng');
 /* mã theo loại */
-await open('ong pvc');
+await open(ong.no);
 const i = await pg.evaluate(() => +(document.querySelector('[data-testid=v-t] tr[data-k="21"] [id^=ex-]')?.id.split('-')[1] ?? -1));
 await pg.click('#ex-' + i); await w();
 await pg.fill(`#d${i}-bar-in`, '8936012345688'); await kb.press('Enter'); await w();
@@ -51,19 +51,19 @@ await pg.evaluate(() => { location.hash = '#/'; }); await pg.reload(); await log
 await scan('8930000000999');
 ok((await lines()).includes('Keo dán ống|thùng'), 'tải lại → quét mã thùng → 1 thùng Keo');
 await scan('8936012345688');
-ok((await lines()).includes('Ống PVC Bình Minh Ø21|cây'), 'quét mã loại → đúng loại Ø21 · ' + (await lines()).join(' / ') + ' · ' + (await pg.locator('[role=status]').allTextContents()).join(' '));
+ok((await lines()).includes('Ống PVC Bình Minh Ø21|cây'), 'quét mã loại → đúng loại Ø21 · ' + (await lines()).join(' / ') + ' · ' + (await pg.locator('[role=status], [data-testid=toast-err]').allTextContents()).join(' '));
 await scan(ong.bars.find((b) => b.k === '27' && b.src === 'auto').c);
 ok((await lines()).includes('Ống PVC Bình Minh Ø27|cây'), 'quét mã tự sinh của loại Ø27 → đúng loại');
 
 /* hàng mới trên POS: máy chủ cấp Mã số + mã tự sinh, máy nhận lại */
 await pg.getByRole('button', { name: 'Hàng mới' }).click(); await w();
 await pg.locator('#np-name').fill('Van góc H8'); await pg.locator('#np-price').fill('55000');
-await pg.locator('#np-cat').selectOption({ label: 'Điện nước › Van & phụ kiện' }); await pg.getByLabel('Thêm 1 vào giỏ ngay sau khi tạo').uncheck();
+await pg.fill('#np-cat', 'van phu kien'); await pg.waitForTimeout(300); await pg.keyboard.press('Enter'); /* 2026-12-02 gõ tìm nhóm */ await pg.getByLabel('Thêm 1 vào giỏ ngay sau khi tạo').uncheck();
 await kb.press('Control+Enter'); await w(2000);
 const vg = await P('Van góc H8');
 ok(/^HH\d{5}$/.test(vg?.no) && vg.bars.length === 1 && vg.bars[0].src === 'auto' && vg.barcode === vg.bars[0].c, 'máy chủ: hàng mới trên POS có Mã số + mã tự sinh (không còn mã 20… ngẫu nhiên)');
 await scan(vg.no);
-ok((await lines()).includes('Van góc H8|cái'), 'gõ Mã số hàng vừa tạo (máy đã nhận số máy chủ cấp) → vào giỏ · ' + (await lines()).join(' / ') + ' · ' + (await pg.locator('[role=status]').allTextContents()).join(' '));
+ok((await lines()).includes('Van góc H8|cái'), 'gõ Mã số hàng vừa tạo (máy đã nhận số máy chủ cấp) → vào giỏ · ' + (await lines()).join(' / ') + ' · ' + (await pg.locator('[role=status], [data-testid=toast-err]').allTextContents()).join(' '));
 
 /* máy chủ tự chặn trùng, tiền tố chỉ Chủ */
 const dup = await call('POST', 'catalog/products', { id: 'x', code: 'XDUP', name: 'Trùng', cat: 'dn-van', barcode: '8936012345688', base: 1, units: [{ n: 'cái', f: 1 }], saleUnit: 'cái', buyUnit: 'cái' }).catch((e) => e.message);

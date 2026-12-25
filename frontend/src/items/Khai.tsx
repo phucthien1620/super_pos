@@ -12,7 +12,7 @@ import { codeClash } from '../lib/codes';
 import { lab } from '../lib/attr';
 import { NewAttr } from './ItemTabs';
 import { Combo } from '../ui/Combo';
-import { Modal } from '../ui/Modal';
+import { Modal, K } from '../ui/Modal';
 import { HelpBtn } from '../ui/Help';
 import { kNums } from '../lib/khung';
 import { usePref } from './PriceBlock';
@@ -200,10 +200,10 @@ export function Khai({ E, up, toast }: { E: Product; up: () => void; toast: (t: 
     {a3 && <div className="flex flex-wrap items-center gap-1 mt-1 text-[12px]" data-testid="m3" role="radiogroup" aria-label={A[2].label + ' khai thế nào'}>{A[2].label}:
       <label className="inline-flex items-center gap-1"><input type="radio" name="m3" id="m3-chung" checked={m3 === 'chung'} onChange={() => setMode('chung')} /> dùng chung mọi nhánh</label>
       <label className="inline-flex items-center gap-1"><input type="radio" name="m3" id="m3-nhanh" checked={m3 === 'nhanh'} onChange={() => setMode('nhanh')} /> khai theo nhánh</label>
-      {m3 === 'chung' && <>{A[2].values.map((y) => <span key={y} className={`${chip} border-line`}><span className="pl-2 pr-1 py-0.5">{lab(A[2], y)}</span>{x('Xoá giá trị ' + lab(A[2], y), () => delVal(2, y))}</span>)}
+      {m3 === 'chung' && <>{nat(A[2].values).map((y) => <span key={y} className={`${chip} border-line`}><span className="pl-2 pr-1 py-0.5">{lab(A[2], y)}</span>{x('Xoá giá trị ' + lab(A[2], y), () => delVal(2, y))}</span>)}
         {inp('v3c-add', `+ ${A[2].label}…`, `Thêm ${A[2].label} dùng chung`, addV3c)}{sugBox('v3c-add', 2, A[2].values, [], addV3c)}</>}</div>}
     {so3 && <div className="text-[12px] text-muted mt-1" data-testid="br-so">{A[2].label} kiểu Số: dải số của từng nhánh khai ở Khung &amp; giá.</div>}
-    {A.length >= 2 && A[1].kind !== 'so' && A[0].values.map((v, i) => {
+    {A.length >= 2 && A[1].kind !== 'so' && nat(A[0].values).map((v, i) => { /* người dùng 2026-11-28: giá trị cũ / nhập file cũng hiện theo thứ tự tự nhiên */
       const xs = brOf(v), id = 'v2-add-' + i, nk = all.filter((k) => P(k)[0] === v).length;
       return <div key={v} data-testid="br-row"><div className="flex flex-wrap items-center gap-1 border-t border-line py-1">
         <span className={`${chip} border-transparent font-bold min-w-[64px]`}><button type="button" className="pl-1.5 pr-1 py-0.5 cursor-pointer" id={'v1-' + i} title={`Gõ ${A[1].label} của ${lab(A[0], v)}`} onClick={() => document.getElementById(id)?.focus()}>{lab(A[0], v)}</button>
@@ -227,7 +227,7 @@ export function Khai({ E, up, toast }: { E: Product; up: () => void; toast: (t: 
       </div>;
     })}
     {A.length >= 2 && A[1].kind === 'so' && <div className="text-[12px] text-muted mt-1" data-testid="br-so">{A[1].label} kiểu Số: dải số của từng nhánh khai ở Khung &amp; giá.</div>}
-    {A.length === 1 && <div className="flex flex-wrap items-center gap-1 mt-1" data-testid="v1-vals">{A[0].values.map((v, j) => <span key={v} className={`${chip} border-line`}><span className="pl-2 pr-1 py-0.5" id={'v1-' + j}>{lab(A[0], v)}</span>{x('Xoá giá trị ' + lab(A[0], v), () => delVal(0, v))}</span>)}</div>}
+    {A.length === 1 && <div className="flex flex-wrap items-center gap-1 mt-1" data-testid="v1-vals">{nat(A[0].values).map((v, j) => <span key={v} className={`${chip} border-line`}><span className="pl-2 pr-1 py-0.5" id={'v1-' + j}>{lab(A[0], v)}</span>{x('Xoá giá trị ' + lab(A[0], v), () => delVal(0, v))}</span>)}</div>}
     {A.length > 0 && <div className="flex flex-wrap items-center gap-1 mt-1.5 border-t border-line pt-1.5">
       {inp('v1-add', A.length === 1 ? `+ ${d0.label}: 21 27 · 16-90 · Enter` : `+ ${d0.label} mới: 34 42 · Enter`, 'Thêm giá trị ' + d0.label, addV1, '!w-56')}
       {(d0.presets ?? []).length > 0 && <Combo id="v-pre" label={'Bộ giá trị hay dùng ' + d0.label} type="pre" ph="Bộ hay dùng ▾" wrap="w-36" value="" items={() => d0.presets!.map((p) => ({ v: p.n, t: p.n, s: p.vals.map((v) => lab(d0, v)).join(' ') }))}
@@ -267,7 +267,7 @@ function CopyB({ E, pend, kr, onClose, done }: { E: Product; pend: string[]; kr:
     const n = vkeys(E).length - k0;
     done(`Đã chép ${nm(f)} sang ${ts.length} nhánh: thêm ${n} loại${np.length ? ` · ${np.length} nhánh con trống` : ''}${pr ? ' kèm giá' + (pct ? ` ${pct > 0 ? '+' : ''}${pct}%` : '') : ''}${so3 ? ' · dải số: bấm Xem trước & áp ở Khung & giá' : ''}`, so3 ? [] : np);
   };
-  return <Modal size="md" title="Chép nhánh" onClose={onClose} footer={<><span className="flex-1" /><button className="btn" onClick={onClose}>Huỷ</button><button className="btn pri" id="cn-go" disabled={!ts.length} onClick={go}>CHÉP · Ctrl+Enter</button></>}>
+  return <Modal ce fit size="md" title="Chép nhánh" onClose={onClose} footer={<><span className="flex-1" /><button className="btn" onClick={onClose}>Huỷ</button><button className="btn pri" id="cn-go" disabled={!ts.length} onClick={go}>CHÉP<K>Ctrl+Enter</K></button></>}>
     <div className="text-[12.5px] flex flex-col gap-2" data-testid="cpn">
       <label className="lbl">Từ nhánh <select className="fld" id="cn-f" value={f} onChange={(e) => { setF(e.target.value); setTs([]); }}>
         {srcs.map((b) => <option key={b} value={b}>{nm(b)}{b.includes('|') ? ' (con)' : ' (cha · cả nhánh)'}</option>)}</select></label>

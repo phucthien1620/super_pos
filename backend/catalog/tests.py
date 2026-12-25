@@ -12,8 +12,8 @@ ONG = {'id': 'ong', 'code': 'PVC-BM', 'name': 'Ống PVC Bình Minh', 'cat': 'dn
                     'price': {'21-1.6': 38000, '27-1.8': 52000}, 'cost': {'21-1.6': 30600}}}
 
 
-def user(name, role):
-    u = User(name=name, role=role)
+def user(name, role, perms=()):
+    u = User(name=name, role=role, perms=list(perms))
     u.set_pin('204816')
     u.save()
     c = APIClient()

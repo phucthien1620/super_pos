@@ -7,7 +7,7 @@ let fail = 0;
 const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fail++; };
 const { call } = await asUser('Chủ');
 const T = Date.now() % 100000, SH = process.env.SHOT || '/tmp';
-const mk = (n, o = {}) => call('POST', 'sales/customers', { name: n + ' ' + T, type: 'than', phone: '09' + String(T).padStart(5, '0') + String(Math.random()).slice(2, 5), limit: 0, ...o });
+const mk = (n, o = {}) => call('POST', 'sales/customers', { name: n + ' ' + T, type: 'than', phone: '09' + String(T).padStart(5, '0') + (globalThis.sdtN = (globalThis.sdtN || 500) + 1), limit: 0, ...o });
 const K = await mk('Khách hàng tên khá dài để thử KH1', { member: true }), B = await mk('Anh Hùng thầu xây dựng Phường 7'), R = await mk('Chú Ba giới thiệu khách');
 const shop = (await call('GET', 'catalog')).shop; await call('PUT', 'catalog/settings/shop', { ...shop, hh: 5 });
 await call('POST', 'sales/invoices', { uid: 'sm' + T, cid: K.id, ref: R.id, buyer: B.id, group: 'Lẻ', lines: [{ pid: 'keo', vid: null, unit: 'lon', qty: 1, total: (await call('GET', 'catalog')).products.find((p) => p.id === 'keo').base }],
@@ -28,7 +28,8 @@ for (const W of [360, 320]) {
       const box = [...document.querySelectorAll('[data-modal]')].filter((m) => m.scrollWidth > m.clientWidth + 1).length;
       const cut = [...document.querySelectorAll('main *, [data-modal] *, section *')].filter((e) => {
         if (!vis(e) || !e.textContent.trim() || e.children.length > 3) return false;
-        const s = getComputedStyle(e); if (['auto', 'scroll'].includes(s.overflowX) || s.textOverflow === 'ellipsis' || e.tagName === 'INPUT') return false;
+        const s = getComputedStyle(e); if (s.position === 'absolute' && e.clientWidth <= 1) return false; /* sr-only: nhãn cho trình đọc màn hình, cố ý ẩn */
+        if (['auto', 'scroll'].includes(s.overflowX) || s.textOverflow === 'ellipsis' || e.tagName === 'INPUT') return false;
         return e.scrollWidth > e.clientWidth + 2 && e.clientWidth > 0;
       }).map((e) => `${e.tagName}${e.id ? '#' + e.id : ''} "${e.textContent.trim().slice(0, 30)}" ${e.scrollWidth}>${e.clientWidth}`);
       return { page, box, cut: [...new Set(cut)].slice(0, 6) };
@@ -58,7 +59,7 @@ for (const W of [360, 320]) {
     ok(!(await pg.getByTestId('c-roles').count()), `${W}: bỏ người mua hộ → giỏ không còn nhãn vai trò`);
     await esc(); if (await pg.getByLabel('Thu giỏ').first().isVisible()) { await pg.getByLabel('Thu giỏ').first().click(); await w(); }
     await pg.locator('#q').focus(); await pg.fill('#q', 'khong co hang nay'); await w(500);
-    if (await pg.locator('#p-adhoc').isVisible()) await pg.click('#p-adhoc'); else await pg.click('#p-adhoc2'); await w(300);
+    if (await pg.getByTestId('p-more').isVisible()) { await pg.getByTestId('p-more').click(); await pg.waitForTimeout(200); await pg.getByTestId('p-adhoc').click(); } else await pg.click('#p-adhoc2'); /* PSX-1 */ await w(300);
     await chk('hop Them cong (chon)'); await pg.press('#tc-q', 'End'); await kb.press('ArrowUp'); await kb.press('Enter'); await w(250); /* ↑ từ đầu = mục cuối: Công ngoài danh mục */
     await pg.fill('#tc-ad', 'Công đục tường đi ống âm tường phòng khách'); await pg.fill('#tc-pr', '150000'); await w(100);
     await chk('hop Them cong (ngoai danh muc)'); await esc();

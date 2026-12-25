@@ -3,7 +3,7 @@
    · Thêm thành loại → hồ sơ có sẵn loại, gõ giá, lưu → đã thêm + Cần mua · có tồn → Việc cần làm "Báo khách có hàng" → Đã báo · Thêm thành hàng mới: tên điền sẵn. */
 import { chromium } from 'playwright';
 import { bang } from './bang.mjs';
-import { asUser, BASE } from './seed.mjs';
+import { asUser, BASE, edPg } from './seed.mjs';
 
 let fail = 0;
 const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fail++; };
@@ -17,9 +17,9 @@ const login = async (pg, who, hash) => {
   await pg.waitForSelector('[data-testid=login]', { state: 'detached' }); await pg.waitForTimeout(1200);
   while (await pg.locator('[data-modal]').count()) { await kb.press('Escape'); await pg.waitForTimeout(200); }
 };
-const toast = async (p) => (await p.locator('[role=status]').allTextContents()).join(' ');
+const toast = async (p) => (await p.locator('[role=status], [data-testid=toast-err]').allTextContents()).join(' ');
 /* nhân viên ghi */
-const B = await (await br.newContext({ viewport: { width: 390, height: 844 } })).newPage(), w = (t = 500, p = B) => p.waitForTimeout(t);
+const B = await edPg(await br.newContext({ viewport: { width: 390, height: 844 } })), w = (t = 500, p = B) => p.waitForTimeout(t);
 B.on('pageerror', (e) => errs.push('Lan: ' + e.message));
 try {
   await login(B, 'Lan', '#/');
@@ -42,7 +42,7 @@ try {
   ok(await B.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), '390 không tràn ngang');
 } catch (e) { ok(false, '390 Lan lỗi: ' + e.message.split('\n').slice(0, 3).join(' ')); await B.screenshot({ path: (process.env.SHOT_DIR || '/tmp') + '/kh-real-lan.png' }).catch(() => {}); }
 /* Chủ quyết */
-const A = await (await br.newContext({ viewport: { width: 1440, height: 900 } })).newPage(), kb = A.keyboard;
+const A = await edPg(await br.newContext({ viewport: { width: 1440, height: 900 } })), kb = A.keyboard;
 A.on('pageerror', (e) => errs.push('Chủ: ' + e.message)); A.on('dialog', (d) => d.accept());
 try {
   await login(A, 'Chủ', '#/mua-hang');
@@ -56,7 +56,7 @@ try {
   ok(await A.evaluate(() => getComputedStyle(document.querySelector('[data-testid=ak-list] thead th')).position === 'sticky'), '1440 bảng Khách hỏi: tiêu đề dính');
   /* Thêm thành loại */
   await row(/(?<!\d)34(?!\d)/).locator('[data-act=add]').click(); await w(1500, A);
-  ok(/#\/hang-hoa/.test(A.url()) && (await A.locator('#tab-loai[aria-selected=true]').count()) === 1, '1440 Thêm thành loại: hồ sơ Ống PVC, tab Loại');
+  ok(/#\/hang-hoa/.test(A.url()) && (await A.locator('[data-testid=card-6][aria-expanded=true]').count()) === 1, '1440 Thêm thành loại: hồ sơ Ống PVC, khung Loại mở (HHM-1)');
   await A.locator('tr[data-k="34"] input[data-col=p]').fill('45000'); await A.click('#e-save'); await w(2500, A);
   const r = (await call('GET', 'purchase/asks?days=30')).find((x) => x.vk === '34');
   const need = (await call('GET', 'purchase')).need;

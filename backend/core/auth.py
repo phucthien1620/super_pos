@@ -17,12 +17,13 @@ from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from .errors import ApiError
+from .gio import LATE
 from .perm import PERMS, Chu
 from .models import UsedApproval, User, audit
 from .pin import weak
 
 MAX_FAILS, HARD = 5, 10  # 5 lần sai: khoá 15 phút, mỗi lần sai tiếp gấp đôi; 10 lần: chờ Chủ mở khoá (rules/security.md)
-me = lambda u: {'id': u.id, 'name': u.name, 'role': u.role, 'must_change': u.must_change, 'soan': u.soan, 'pv': u.pv, 'perms': list(u.perms or [])}  # noqa: E731 — không bao giờ trả PIN / hash
+me = lambda u: {'id': u.id, 'name': u.name, 'role': u.role, 'must_change': u.must_change, 'soan': u.soan, 'kt': u.kt, 'pv': u.pv, 'perms': list(u.perms or []), **({'nl': True} if not u.has_usable_password() else {})}  # noqa: E731 — NV-6 nl = người làm không đăng nhập (không PIN) — không bao giờ trả PIN / hash
 hard = lambda u: u.fails >= HARD  # noqa: E731
 
 
@@ -60,7 +61,8 @@ def verify(request, u, pin):
 
 def temp_pin(u):
     """AUTH-03: PIN tạm 6 số ngẫu nhiên (không yếu), mở khoá, bắt đổi ở lần đăng nhập kế. Trả PIN rõ một lần duy nhất."""
-    while weak(t := f'{secrets.randbelow(10 ** 6):06d}'):
+    from .off import is_code
+    while weak(t := f'{secrets.randbelow(10 ** 6):06d}') or is_code(t):
         pass
     u.set_pin(t)
     u.must_change, u.fails, u.locked_until = True, 0, None
@@ -91,8 +93,8 @@ class Pin(APIView):
     def post(self, request):
         u = User.objects.filter(pk=request.data.get('user'), is_active=True).first()
         pin = str(request.data.get('pin', ''))
-        if not u:
-            raise ApiError('bad_user', 'Không có người dùng này', status_code=status.HTTP_401_UNAUTHORIZED)
+        if not u or not u.has_usable_password():  # NV-6: người làm không đăng nhập
+            raise ApiError('bad_user', 'Không có người dùng này' if not u else f'{u.name} không đăng nhập máy (người làm không PIN)', status_code=status.HTTP_401_UNAUTHORIZED)
         verify(request, u, pin)
         audit(request, 'login', u, user=u)
         r = RefreshToken.for_user(u)
@@ -107,6 +109,8 @@ class Refresh(APIView):
         try:
             old = RefreshToken(request.COOKIES.get(settings.REFRESH_COOKIE, ''))
             u = User.objects.get(pk=old['user_id'], is_active=True)
+            if not u.has_usable_password():  # NV-6b: đã chuyển sang người làm không đăng nhập → hết phiên
+                raise User.DoesNotExist
         except (TokenError, User.DoesNotExist, KeyError):
             raise ApiError('no_session', 'Hết phiên, đăng nhập lại', status_code=status.HTTP_401_UNAUTHORIZED) from None
         # ponytail: không có danh sách thu hồi token; refresh cũ hết hạn theo thời gian. Thêm token_blacklist khi cần "đăng xuất mọi máy"
@@ -138,7 +142,8 @@ class ChangePin(APIView):
         u, old, new = request.user, str(request.data.get('old', '')), str(request.data.get('new', ''))
         if not u.check_pin(old):
             raise ApiError('bad_pin', 'PIN cũ không đúng', status_code=status.HTTP_401_UNAUTHORIZED)
-        if why := weak(new):
+        from .off import is_code
+        if why := weak(new) or ('PIN trùng mã mất kết nối (cả tiệm biết): chọn PIN khác' if is_code(new) else ''):
             raise ApiError('weak_pin', why, {'field': 'new'})
         u.set_pin(new)
         u.must_change = False
@@ -181,9 +186,16 @@ class Staff(APIView):
         if User.objects.filter(name__iexact=name).exists():
             raise ApiError('duplicate', f'Đã có người tên {name}', {'field': 'name'})
         u = User(name=name, role=role, phone=str(request.data.get('phone') or '').strip()[:20])
+        if request.data.get('nl'):  # NV-6 ("đồng ý" 2026-11-28): người làm không dùng máy — chỉ để chọn (giao, soạn, sửa, công); không PIN, không đăng nhập
+            if role != 'nv':
+                raise ApiError('invalid', 'Người làm không đăng nhập: vai trò Nhân viên', {'field': 'role'})
+            u.set_unusable_password()
+            u.save()
+            audit(request, 'user_add', u, after={'name': name, 'role': role, 'nl': True})
+            return Response({'user': me(u), 'pin': None}, status=201)
         _flags(u, request.data)
         t = temp_pin(u)
-        audit(request, 'user_add', u, after={'name': name, 'role': role, 'soan': u.soan, 'pv': u.pv, 'perms': u.perms})
+        audit(request, 'user_add', u, after={'name': name, 'role': role, 'soan': u.soan, 'kt': u.kt, 'pv': u.pv, 'perms': u.perms})
         return Response({'user': me(u), 'pin': t}, status=201)
 
 
@@ -227,11 +239,17 @@ def _flags(u, d):
     """P20: "Chỉ soạn đơn, không thu tiền" chỉ cho nhân viên; "Được xem giá bán" chỉ có nghĩa khi đang chỉ soạn đơn."""
     if 'soan' in d:
         u.soan = bool(d['soan'])
+        if u.soan:
+            u.kt = False
+    if 'kt' in d:  # NV-5 kiểu Kỹ thuật (loại trừ Chỉ soạn đơn)
+        u.kt = bool(d['kt'])
+        if u.kt:
+            u.soan = False
     if 'pv' in d:
         u.pv = bool(d['pv'])
     if u.role != 'nv':
-        u.soan = False
-    if not u.soan:
+        u.soan = u.kt = False
+    if not (u.soan or u.kt):
         u.pv = False
     if 'perms' in d:  # QNV: chỉ nhận mã đã khai
         ps = d['perms']
@@ -276,14 +294,21 @@ class StaffOne(APIView):
             return Response({**me(u), **lock(u), 'active': u.is_active, 'phone': u.phone, 'wage': _n(u.wage)})
         if u.pk == request.user.pk:
             raise ApiError('invalid', 'Không đổi vai trò / ngừng dùng chính mình')
-        before = {'role': u.role, 'active': u.is_active, 'soan': u.soan, 'pv': u.pv, 'perms': list(u.perms or [])}
+        if request.data.get('nl') is True and u.has_usable_password():  # NV-6b (người dùng 2026-11-28): người đang dùng máy → người làm không đăng nhập
+            before = {'role': u.role, 'nl': False}
+            u.role, u.soan, u.kt, u.pv, u.perms, u.must_change, u.fails, u.locked_until = 'nv', False, False, False, [], False, 0, None
+            u.set_unusable_password()
+            u.save()
+            audit(request, 'user_update', u, before, {'role': 'nv', 'nl': True})
+            return Response({**me(u), **lock(u), 'active': u.is_active, 'phone': u.phone, 'wage': _n(u.wage)})
+        before = {'role': u.role, 'active': u.is_active, 'soan': u.soan, 'kt': u.kt, 'pv': u.pv, 'perms': list(u.perms or [])}
         if request.data.get('role') in ('chu', 'nha', 'nv'):
             u.role = request.data['role']
         if 'active' in request.data:
             u.is_active = bool(request.data['active'])
         _flags(u, request.data)
-        u.save(update_fields=['role', 'is_active', 'soan', 'pv', 'perms'])
-        audit(request, 'user_update', u, before, {'role': u.role, 'active': u.is_active, 'soan': u.soan, 'pv': u.pv, 'perms': u.perms})
+        u.save(update_fields=['role', 'is_active', 'soan', 'kt', 'pv', 'perms'])
+        audit(request, 'user_update', u, before, {'role': u.role, 'active': u.is_active, 'soan': u.soan, 'kt': u.kt, 'pv': u.pv, 'perms': u.perms})
         return Response({**me(u), **lock(u), 'active': u.is_active, 'phone': u.phone, 'wage': _n(u.wage)})
 
 
@@ -337,6 +362,9 @@ def floor_ok(tok, user, why, key, total, qty, seen):
     Mã duyệt không có mức (kiểu cũ / cấp cho việc khác) = từ chối. seen: một mã dùng cho nhiều dòng cùng lượt (Hỗ trợ giá)."""
     if user.can('gia_san'):  # QNV
         return user
+    if (z := LATE.get()) is not None:  # bill gửi bù: tiền đã thu, chỉ ghi cờ
+        z.flag('gia', why)
+        return user
     if tok not in seen:
         seen[tok] = use_appr(tok, user, why, full=True)
     by, d = seen[tok]
@@ -356,6 +384,9 @@ def use_appr(tok, user, why, chu=False, full=False, force=False, perm=None):
     if perm and not force and not chu and user.can(perm):
         return (user, {}) if full else user
     if not force and ((user.role == 'chu') if chu else user.mgr):
+        return (user, {}) if full else user
+    if not force and (z := LATE.get()) is not None:
+        z.flag('no' if perm == 'no_vuot' else 'duyet', why)
         return (user, {}) if full else user
     try:
         d = signing.loads(tok or '', salt=APPR_SALT, max_age=APPR_AGE)

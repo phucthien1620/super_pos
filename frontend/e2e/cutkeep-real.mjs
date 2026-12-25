@@ -1,7 +1,7 @@
 /* Sửa lỗi cắt lẻ (người dùng báo 2026-11-09): ô "Dư tối thiểu giữ lại" / "Dài mỗi cuộn" mất dấu phẩy khi gõ → không nhập được dưới 1 m.
    Hồ sơ hàng: gõ "0,5" → lưu → máy chủ giữ 0,5 · đoạn dở của hàng không mất khi lưu hồ sơ. Chạy qua e2e/real.sh */
 import { chromium } from 'playwright';
-import { asUser, BASE } from './seed.mjs';
+import { asUser, BASE, edPg } from './seed.mjs';
 
 let fail = 0;
 const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fail++; };
@@ -10,7 +10,7 @@ const T = Date.now() % 100000, PID = 'ck' + T;
 await call('POST', 'catalog/products', { id: PID, code: 'CK' + T, name: 'Dây cắt lẻ ' + T, alias: '', spec: '', brand: '', cat: 'dn-ong', base: 8000, floor: 0, costFix: 5000, gp: {}, warranty: 'Không',
   units: [{ n: 'm', f: 1 }], saleUnit: 'm', buyUnit: 'm', cut: { roll: 50, keep: 1 } });
 const br = await chromium.launch(), errs = [];
-const pg = await (await br.newContext({ viewport: { width: 1440, height: 900 } })).newPage(), kb = pg.keyboard, w = (t = 500) => pg.waitForTimeout(t);
+const pg = await edPg(await br.newContext({ viewport: { width: 1440, height: 900 } })), kb = pg.keyboard, w = (t = 500) => pg.waitForTimeout(t);
 pg.on('pageerror', (e) => errs.push(e.message));
 try {
   await pg.goto(BASE + '#/'); await pg.waitForSelector('[data-testid=login]'); await w(400);

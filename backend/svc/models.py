@@ -45,6 +45,7 @@ class ScItem(models.Model):
     inv = models.CharField(max_length=20, blank=True)  # HĐ trả khách (có tiền)
     fee = models.DecimalField(null=True, blank=True, **MONEY)  # DV-4: phí kiểm tra (Sửa chữa) / phí BH (Bảo hành) ghi lúc tiếp nhận; trống = không thu
     keep = models.BooleanField(default=False)  # DV-3: Giữ ảnh (đang khiếu nại) — không tự xoá
+    tv = models.BooleanField(default=False)  # DV-16 D7 Thay vật tư (kind sc): vật tư + công chốt lúc nhận, khách đã đồng ý giá → Đang thay → Xong → Trả
     # DV-C2: ext = gửi NCC / hãng / thợ ngoài {to, ref s:<NCC> | x:<đối tác> | '', how tay | xe | bd, xe, note, d, back, kq, cost} ·
     # doi = đổi mới (Bảo hành) {pid, vid, q, doc, cost, old ncc | huy, end, ncc ngày đã trả NCC} · bo = khách bỏ {why, by, d, x kho | huy, pid, doc}
     own = models.CharField(max_length=100, blank=True)  # DV-5: món của khách khác trên phiếu người mang đến ("HĐ của …"); trống = của khách phiếu
@@ -55,6 +56,7 @@ class ScItem(models.Model):
     rv = models.CharField(max_length=300, blank=True)  # DV-6: người nhận của lần trả
     # DV-7: de = đề nghị linh kiện của nhân viên ngoài {uid, by, at, loi, note, lk [{pid, vid, unit, q}] (không giá), ret lý do trả lại, rby}
     de = models.JSONField(default=dict, blank=True)
+    dng = models.JSONField(default=dict, blank=True)  # NV-5 đề nghị gửi ngoài của nhân viên {uid, by, at, why} → Việc cần làm Chủ / Người nhà; gửi ngoài / bỏ đề nghị thì xoá
     # DV-8: lịch sử báo giá (món Sửa chữa), không xoá khi từ chối: [{n, cong, lk, amts (tiền từng linh kiện lúc báo), tot, why (phát sinh), by, at,
     # kq dong | tu | tu_cu (từ chối phát sinh → sửa theo lần trước) | dung (dừng sửa), doi {how, kby, kat, cong2} khách đổi ý → sửa,
     # how (tại quầy / gọi điện / nhắn tin), kby, kat, extra}]
@@ -62,6 +64,8 @@ class ScItem(models.Model):
     goi = models.DateTimeField(null=True, blank=True)  # DV-7: đã gọi khách báo xong (Việc cần làm ẩn nhắc)
     calls = models.JSONField(default=list, blank=True)  # DV-10C3 mỗi lần báo khách {kq hen | ch | kn | tn, d hẹn lấy, nhac, note, by, at}
     st_at = models.DateTimeField(auto_now_add=True)
+    xp = models.JSONField(null=True, blank=True)  # BH-5 phí xe gửi NCC (còn hạn BH) lúc nhận {d NCC đổi, s NCC sửa} theo HĐ; khách trả theo kết quả → ext.xk
+    ng = models.JSONField(default=dict, blank=True)  # NG-1 nguồn hàng {how lot | hd | tay, no phiếu nhập, lot, sup tên NCC, sid} (hàng cửa hàng; trống = chưa rõ)
 
     class Meta:
         unique_together = [('sc', 'i')]

@@ -12,7 +12,7 @@ await call('PUT', 'catalog/settings/groups', [...g0, { n: 'Công trình', k: 0.9
 const br = await chromium.launch(), pg = await br.newPage({ viewport: { width: 1440, height: 900 } }), errs = [];
 pg.on('pageerror', (e) => errs.push(e.message));
 const kb = pg.keyboard, w = (t = 250) => pg.waitForTimeout(t);
-const toast = async () => (await pg.locator('[role=status]').allTextContents()).join(' ');
+const toast = async () => (await pg.locator('[role=status], [data-testid=toast-err]').allTextContents()).join(' ');
 const go = async (h) => { await pg.evaluate(() => { location.hash = '#/'; }); await w(); await pg.evaluate((x) => { location.hash = x; }, h); await w(500); };
 await pg.goto(BASE + '#/'); await pg.waitForSelector('[data-testid=login]');
 await pg.locator('[role=option]', { hasText: 'Chủ' }).click(); await kb.type('204816', { delay: 20 }); await pg.waitForSelector('[data-testid=login]', { state: 'detached' }); await w(600);
@@ -20,7 +20,7 @@ while (await pg.locator('[data-modal]').count()) { await kb.press('Escape'); awa
 
 /* A3 */
 const names = ['Lẻ', ...g0.map((g) => g.n).filter((n) => n !== 'Lẻ'), 'Công trình'], seen = [];
-const last = async () => [...(await pg.locator('[role=status]').allTextContents()).join(' ').matchAll(/Nhóm giá: (.+?)(?=Nhóm giá:|$)/g)].map((x) => x[1].trim()).at(-1);
+const last = async () => [...(await pg.locator('[role=status], [data-testid=toast-err]').allTextContents()).join(' ').matchAll(/Nhóm giá: (.+?)(?=Nhóm giá:|$)/g)].map((x) => x[1].trim()).at(-1);
 await pg.locator('body').click({ position: { x: 5, y: 5 } }); await w(500);
 for (let i = 0; i <= names.length; i++) { await kb.press('F6'); await w(300); seen.push(await last()); }
 const s = seen.filter(Boolean), nx = (a) => names[(names.indexOf(a) + 1) % names.length];
@@ -33,7 +33,8 @@ ok(JSON.stringify(cat.cats).includes('"id":"khac"'), 'A6 máy chủ có nhóm kh
 /* B9 */
 await go('#/mau-in'); await pg.click('nav [data-t=shop]'); await w();
 if (!(await pg.inputValue('#s-name'))) await pg.fill('#s-name', 'Ngũ kim thử');
-await pg.check('#s-cm-cd'); await pg.click('#shop-save'); await w(600);
+await pg.click('#shop-save'); await w(600); /* ô vốn mặc định đã bỏ khỏi Mẫu in (TEM-5) → đặt qua API */
+await call('PUT', 'catalog/settings/shop', { ...(await call('GET', 'catalog')).shop, cost: 'cd' });
 ok((await call('GET', 'catalog')).shop.cost === 'cd', 'B9 vốn mặc định Cố định lưu trên máy chủ');
 const { call: nha } = await asUser('Cô Hoa');
 ok(await nha('PUT', 'catalog/settings/shop', { ...(await call('GET', 'catalog')).shop, cost: 'bq' }).then(() => false, () => true), 'B9 Người nhà không đổi được vốn mặc định');

@@ -1,6 +1,8 @@
 /* MH-3 (DUYỆT WIREFRAME 2026-11-01, "đồng ý MH-C3"): lọc ngày Hôm nay · 7 ngày · 30 ngày (mặc định) · Tháng này · Tháng trước · Chọn từ… đến….
    off = số ngày so với hôm nay (âm = trước), như Phiếu nhập / Đơn mua / Trả NCC. Máy nhớ lựa chọn gần nhất (localStorage, theo từng màn). */
 import { useState } from 'react';
+import { ChevronDown } from 'lucide-react';
+import { Drop } from './Drop';
 
 export interface Mr { k: 'hn' | '7' | '30' | 'thang' | 'truoc' | 'chon'; a?: string; b?: string }
 const KS: [Mr['k'], string][] = [['hn', 'Hôm nay'], ['7', '7 ngày'], ['30', '30 ngày'], ['thang', 'Tháng này'], ['truoc', 'Tháng trước'], ['chon', 'Chọn…']];
@@ -24,8 +26,23 @@ export function useMr(key: string) {
   return [m, set] as const;
 }
 
-export function DateRange({ m, set, note }: { m: Mr; set: (m: Mr) => void; note?: string }) {
+/* MH-13 W1: compact = một nút "30 ngày ▾" mở menu cùng các lựa chọn (giữ id mr-*) */
+export function DateRange({ m, set, note, compact }: { m: Mr; set: (m: Mr) => void; note?: string; compact?: boolean }) {
   const [a, b] = mrRange(m);
+  if (compact) return (
+    <div data-testid="mr-bar" role="group" aria-label="Lọc theo ngày" className="flex-none">
+      <Drop label={<>{mrTxt(m)}<ChevronDown className="size-3.5" /></>} className="btn sm" testid="mr-btn" title={`${a < -36000 ? 'mọi ngày' : dm(a)} → ${dm(b)}${note ? ' · ' + note : ''}`} wide>
+        <div role="radiogroup" aria-label="Khoảng ngày" className="flex flex-col">{KS.map(([k, n]) => (
+          <button key={k} type="button" id={'mr-' + k} role="radio" aria-checked={m.k === k} data-close={k === 'chon' ? undefined : ''}
+            className={`flex items-center min-h-10 px-2.5 rounded-md text-left cursor-pointer hover:bg-surface-2 focus-visible:bg-surface-2 ${m.k === k ? 'font-bold bg-soft text-soft-ink' : ''}`}
+            onClick={() => set(k === 'chon' ? { k, a: m.a ?? isoOf(-29), b: m.b ?? isoOf(0) } : { k })}>{n}</button>))}</div>
+        {m.k === 'chon' && <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-1.5 p-1.5 text-[12px]">
+          <label htmlFor="mr-a">Từ</label><input type="date" id="mr-a" className="fld" value={m.a ?? ''} max={m.b} onChange={(e) => set({ ...m, a: e.target.value })} />
+          <label htmlFor="mr-b">đến</label><input type="date" id="mr-b" className="fld" value={m.b ?? ''} min={m.a} onChange={(e) => set({ ...m, b: e.target.value })} /></div>}
+        <span className="text-[11.5px] text-muted px-2.5 py-1" data-testid="mr-txt">{a < -36000 ? 'mọi ngày' : dm(a)} → {dm(b)}{note ? ' · ' + note : ''}</span>
+      </Drop>
+    </div>
+  );
   return (
     <div className="flex flex-wrap items-center gap-1.5 basis-full" data-testid="mr-bar" role="group" aria-label="Lọc theo ngày">
       <div className="flex flex-wrap gap-1" role="radiogroup" aria-label="Khoảng ngày">{KS.map(([k, n]) => (

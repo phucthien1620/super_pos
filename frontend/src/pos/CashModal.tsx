@@ -1,3 +1,4 @@
+import { sure } from '../ui/Sure';
 import { useState } from 'react';
 import { fmt } from '../lib/pricing';
 import { Modal } from '../ui/Modal';
@@ -15,10 +16,10 @@ export function CashModal({ onClose, kind0, tm, onSaved }: { onClose: () => void
   const pos = usePos();
   const [kind, setKind] = useState<'thu' | 'chi'>(kind0 ?? 'chi'), [who, setWho] = useState(''), [cat, setCat] = useState(''), [amt, setAmt] = useState<number | null>(null);
   const [how, setHow] = useState('Tiền mặt'), [note, setNote] = useState(''), [err, setErr] = useState(''), [busy, setBusy] = useState(false);
-  const save = () => {
+  const save = async () => {
     if (!cat) { setErr('Chọn khoản ' + kind); return; }
     if (!(amt! > 0)) { setErr('Gõ số tiền'); document.getElementById('cs-amt')?.focus(); return; }
-    if (kind === 'chi' && how === 'Tiền mặt' && tm != null && amt! > tm && !confirm(`Tiền mặt trong két theo sổ chỉ còn ${fmt(tm)}đ (có thể chưa khai Số dư đầu kỳ).\nVẫn lưu phiếu chi ${fmt(amt!)}đ?`)) return;
+    if (kind === 'chi' && how === 'Tiền mặt' && tm != null && amt! > tm && !await sure(`Chi ${fmt(amt!)}đ nhiều hơn tiền trong két`, { d: `Theo sổ, két chỉ còn ${fmt(tm)}đ (có thể chưa khai Số dư đầu kỳ).`, ok: 'Vẫn lưu phiếu chi', no: 'Sửa lại', bad: true })) return;
     const go = async (appr?: string) => {
       setBusy(true); setErr('');
       try {
@@ -31,7 +32,7 @@ export function CashModal({ onClose, kind0, tm, onSaved }: { onClose: () => void
     if (kind === 'chi') pos.guard(`Phiếu chi ${fmt(amt!)}đ · ${cat}.`, (t) => void go(t), undefined, 'chi'); else void go();
   };
   return (
-    <Modal size="md" title="Thu / Chi ngoài bill" onClose={onClose}
+    <Modal ce fit size="md" title="Thu / Chi ngoài bill" onClose={onClose}
       footer={<><button className="btn" onClick={onClose}>Đóng</button><button className="btn pri xl" data-testid="cs-ok" disabled={busy} onClick={save}>LƯU PHIẾU {kind === 'chi' ? 'CHI' : 'THU'}</button></>}>
       <div className="grid grid-cols-2 gap-1.5" role="radiogroup" aria-label="Loại phiếu">
         {(['chi', 'thu'] as const).map((k) => <button key={k} role="radio" aria-checked={kind === k} className={`btn !h-11 ${kind === k ? 'pri' : ''}`} onClick={() => { setKind(k); setCat(''); }}>Phiếu {k.toUpperCase()}</button>)}

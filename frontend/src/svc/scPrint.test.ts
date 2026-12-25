@@ -80,3 +80,14 @@ describe('DV-6 in', () => {
     expect(guiHtml(s, s.items[0], true)).toContain('padding:10mm');
   });
 });
+
+describe('DV-15 nhiều SĐT', () => {
+  it('phiếu tiếp nhận in đủ số phụ kèm ghi chú; tem nội bộ chỉ số chính', () => {
+    const x = { ...s, phones: [{ n: '0903 111 222', lb: 'vợ' }, { n: '0988 000 111', lb: '' }] } as Sc;
+    const h = tnHtml(x);
+    expect(h).toContain('ĐT khác: 0903 111 222 (vợ)');
+    expect(h).toContain('ĐT khác: 0988 000 111<br>');
+    expect(temBody(x, x.items, { mau: 'noi', pk: false }).join('')).not.toContain('0903');
+    expect(tnHtml(s)).not.toContain('ĐT khác');
+  });
+});

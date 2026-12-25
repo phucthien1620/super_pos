@@ -2,7 +2,17 @@ import { describe, expect, it } from 'vitest';
 import { byId } from '../data/mock';
 import { calc } from './pricing';
 import { amShow, amtTxt, anchors, hasAmt, parseQty, pourTake, qtyTxt, wholeChip } from './small';
-import { noPin } from './small';
+import { noPin, smallCalc, lnQ } from './small';
+
+describe('RLN-1 C1', () => {
+  it('trần giá 1 đơn vị làm tròn lên 1.000 như nút lượng nhanh', () => expect(smallCalc(byId('xang'), 0.9, 27500)!.total).toBe(28000));
+  it('dòng HĐ: chữ quầy gõ khi đủ dòng, phần trả đổi sang chữ đo', () => {
+    expect(lnQ({ qty: 0.5, unit: 'lít', as: '1 xị × 2 phần' })).toBe('1 xị × 2 phần');
+    expect(lnQ({ qty: 0.5, unit: 'lít', as: '1 xị × 2 phần' }, 0.25)).toBe('1 xị');
+    expect(lnQ({ qty: 0.2, unit: 'kg' })).toBe('200 g');
+    expect(lnQ({ qty: 2, unit: 'bao' })).toBe('2 bao');
+  });
+});
 
 const line = (pid: string, s: string, group = 'Lẻ') => {
   const p = byId(pid), x = parseQty(p, s);
@@ -38,6 +48,10 @@ describe('UOM-16: mốc dưới bằng tiền + 3 luật (xăng 27.000/lít; 1 x
   it('chữ đo sai họ → báo; hàng không có mốc thì không có ◔', () => {
     expect(parseQty(byId('keo'), '200g')).toMatchObject({ err: expect.stringMatching(/tính theo lon/) });
     expect([hasAmt(byId('xang')), hasAmt(byId('keo')), hasAmt(byId('sonkova'))]).toEqual([true, false, true]);
+  });
+  it('LN-1: hàng nhiều loại kg có mốc → có ◔', () => {
+    const v = { ...byId('pu'), small: [{ at: 0.1, pct: 10 }], variants: { attrs: [{ key: 'm', label: 'Màu', values: ['Trắng'] }], stock: { Trắng: 1 }, price: { Trắng: 160000 } } } as unknown as Parameters<typeof hasAmt>[0];
+    expect(hasAmt(v)).toBe(true);
   });
   it('hiện / in theo lượng khách mua (UOM-09/10)', () => {
     expect([qtyTxt('kg', 0.2), qtyTxt('lít', 0.5), qtyTxt('lít', 0.25), qtyTxt('m', 0.3)]).toEqual(['200 g', '½ lít', '1 xị', '3 tấc']);

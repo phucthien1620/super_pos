@@ -24,7 +24,7 @@ const login = async () => {
   await pg.goto(BASE + '#/'); await pg.waitForSelector('[data-testid=login]');
   await pg.locator('[role=option]', { hasText: 'Chủ' }).click(); await kb().type('204816', { delay: 20 }); await pg.waitForSelector('[data-testid=login]', { state: 'detached' });
   await pg.waitForSelector('[data-pid]'); await w(500); while (await pg.locator('[data-modal]').count()) { await kb().press('Escape'); await w(); }
-  await pg.locator('#q').focus(); await kb().press('F4'); await w(); await pg.getByLabel('Tìm khách').fill(ph.slice(-6)); await w(500); await pg.click('text=Khách HG thử'); await w(500);
+  await pg.locator('#q').focus(); await kb().press('F4'); await w(); await pg.getByLabel('Tìm khách').fill(ph.slice(-6)); await w(500); await kb().press('Enter'); /* hộp F4: Enter chọn khách khớp đầu (text= còn khớp dòng bill gần đây) */ await w(500);
   while (await pg.locator('[data-modal]').count()) { await kb().press('Escape'); await w(); }
 };
 const q = async (t) => { await pg.locator('#q').click(); await pg.fill('#q', t); await w(400); await kb().press('Enter'); await w(); };
@@ -34,7 +34,7 @@ try {
   await q('2*keo');
   const price = pg.locator('[data-testid=line] [aria-label="Đơn giá"]').first();
   await price.fill('22.000'); await price.press('Enter'); await w();
-  const dc = pg.getByLabel('Giảm giá', { exact: true }).first(); await dc.fill('2.200'); await dc.press('Enter'); await w();
+  if (!(await pg.getByLabel('Giảm giá', { exact: true }).count())) { await pg.getByTestId('c-disc').click(); await w(300); } const dc = pg.getByLabel('Giảm giá', { exact: true }).first(); await dc.fill('2.200'); await dc.press('Enter'); await w();
   await pg.locator('#q').focus(); await kb().press('F9'); await pg.waitForSelector('#py-ok'); await pg.click('#py-ok'); await w(2000);
   while (await pg.locator('[data-modal]').count()) { await kb().press('Escape'); await w(); }
   const pm = (await call('GET', 'sales/customers')).find((x) => x.id === c.id).pm;

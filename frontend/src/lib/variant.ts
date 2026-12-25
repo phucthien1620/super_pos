@@ -1,7 +1,8 @@
 /* Hàng nhiều loại 1–4 thuộc tính (VAR-05), ghi chú đặc thù theo phạm vi loại (CNT-13), bảng giá theo dòng hàng (PRL-01..03).
    Wireframe duyệt: docs/wireframes/_shared/logic.js */
 import { byId, cats, products } from '../data/mock';
-import { aliasOf, forms, lab, specToks } from './attr';
+import { aliasOf, alHit, forms, lab, specToks } from './attr';
+import { GO, goName } from './go';
 import { groupPrice, isNa, skuOf } from './pricing';
 import { norm } from './search';
 import type { Attr, Note, Product } from './types';
@@ -13,10 +14,14 @@ export const natural = (a: string[]) => [...a].sort((x, y) => x.localeCompare(y,
 export const vn = (p: Product, vid: string | null) => vparts(vid).map((v, i) => lab(attrs(p)[i], v)).join('/');
 /* Hồ sơ v4 · T-1: chuỗi tìm của loại gồm mọi cách gõ (phi21, d21, 5tan, 5t) */
 export const vSearch = (p: Product, vid: string | null) => vparts(vid).flatMap((v, i) => forms(attrs(p)[i], v)).join(' ');
+/* TT-1: tên loại khi đang tìm: phần khớp theo tên khác ghi "tên khác = tên chính" (gõ DN15 → DN15 = Ø21); khớp tên chính / giá trị / mã → như vn */
+export const labQ = (a: Attr | undefined, v: string, q: string) => { const h = q.trim() ? alHit(a, v, specToks(q)) : ''; return h ? h + ' = ' + lab(a, v) : lab(a, v); };
+export const vnQ = (p: Product, vid: string | null, q: string) => vparts(vid).map((v, i) => labQ(attrs(p)[i], v, q)).join('/');
 /* HH-2: tên gọi khác của giá trị (Thuộc tính dùng chung; nhiều tên thì lấy tên đầu) — chỉ hiện màn hình, KHÔNG dùng khi in (fullName / lineName giữ như cũ) */
 export const alOf = (a: Attr | undefined, v: string) => aliasOf(a, v).split(/\s*[,;]\s*/)[0];
 export const alTxt = (p: Product, vid: string | null) => vparts(vid).map((v, i) => alOf(attrs(p)[i], v)).filter(Boolean).join('/');
-export const fullName = (l: { pid: string; vid: string | null }) => { const p = byId(l.pid); return p.name + (l.vid ? ' ' + vn(p, l.vid) : ''); };
+/* LV: dòng Hàng gõ tay = tên đã gõ (ghi chú dòng) */
+export const fullName = (l: { pid: string; vid: string | null; note?: string }) => { if (l.pid === GO) return goName(l.note); const p = byId(l.pid); return p.name + (l.vid ? ' ' + vn(p, l.vid) : ''); };
 /* từ gõ t (đã norm) khớp giá trị thuộc tính nào của loại k: "21", "ø21", từng chữ của "thép mạ".
    Giá trị có chữ đơn vị (4mm, M8, 370w): gõ số = đúng phần số (4 → 4mm, không ra 14mm); gõ dở số + chữ (4m) = đầu giá trị */
 const numPart = (n: string) => /^[a-zø]{0,3}\s?(\d+(?:\.\d+)?)\s?[a-z"]{0,4}$/.exec(n)?.[1];

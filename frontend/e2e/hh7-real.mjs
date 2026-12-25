@@ -3,7 +3,7 @@
    Hàng đi kèm: tìm ↓ Enter liên kết, nhãn lưu khi rời ô, hai chiều · POS: ảnh nhỏ trên ô, nút đi kèm, Alt+L → Enter / phím 1 thêm, hộp vẫn mở, Esc ·
    dòng giỏ đang chọn: Đi kèm + Ảnh (hộp thông tin có ảnh lớn) · danh sách Hàng hoá có ảnh · nhân viên: thêm ảnh được, không Xoá, Hàng đi kèm chỉ xem · chống tràn. */
 import { chromium } from 'playwright';
-import { asUser, BASE } from './seed.mjs';
+import { asUser, BASE, edPg } from './seed.mjs';
 
 let fail = 0;
 const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fail++; };
@@ -17,12 +17,12 @@ for (const [W, H, k0] of [[1440, 900, 1], [390, 844, 5]]) {
   await call('POST', 'catalog/products', P({ id: L, code: `LUOI-${T}-${k0}`, name: LN, base: 28000, costFix: 15000 }));
   await call('POST', 'inventory/adjust', { why: 'Tồn đầu (e2e)', lines: [{ pid: D, v: 12 }, { pid: L, v: 40 }] });
 
-  const ctx = await br.newContext({ viewport: { width: W, height: H } }), pg = await ctx.newPage(), kb = pg.keyboard;
+  const ctx = await br.newContext({ viewport: { width: W, height: H } }), pg = await edPg(ctx), kb = pg.keyboard;
   const w = (t = 400) => pg.waitForTimeout(t);
   pg.on('pageerror', (e) => errs.push(e.message));
   const esc = async () => { while (await pg.locator('[data-modal]').count()) { await kb.press('Escape'); await w(200); } };
   const noX = (sel) => pg.evaluate((s) => document.documentElement.scrollWidth <= innerWidth + 1 && [...document.querySelectorAll(s)].filter((e) => e.offsetParent).every((e) => e.scrollWidth <= e.clientWidth + 1), sel);
-  const toast = () => pg.evaluate(() => document.querySelector('[role=status]')?.textContent ?? '');
+  const toast = () => pg.evaluate(() => [...document.querySelectorAll('[role=status], [data-testid=toast-err]')].map((e) => e.textContent).join(' | ')); /* ANH-3: có thể chồng thông báo "vừa cập nhật" */
   const shot = (n) => (process.env.SHOT ? pg.screenshot({ path: `${process.env.SHOT}/hh7-${W}-${n}.png` }) : null);
   const login = async (n) => {
     await pg.goto(BASE + '#/'); await w(1200);
@@ -44,6 +44,7 @@ for (const [W, H, k0] of [[1440, 900, 1], [390, 844, 5]]) {
     ok(/0\/3 ảnh/.test(await pg.locator('[data-testid=g-n]').innerText()) && (await pg.locator('#img-add').innerText()).includes('Ảnh chính'), W + ' hồ sơ: chưa có ảnh → ô "+ Ảnh chính"');
     ok(await pg.evaluate(() => document.querySelector('[data-testid=gal]').getBoundingClientRect().bottom <= document.querySelector('#e-name').getBoundingClientRect().top + 1), W + ' khung ảnh nằm trên tên hàng');
     await pg.setInputFiles('[data-testid=img-file]', [await file('a.png', '#c03030'), await file('b.png', '#3050c0')]); await w(1500);
+    for (let i = 0; i < 4 && await pg.locator('#fit-skip').count(); i++) { await pg.click('#fit-skip'); await w(300); } /* ANH-3: hộp Căn ảnh tự mở → Bỏ qua */
     let im = await imgsOf(D);
     ok(im.length === 2 && /2\/3 ảnh/.test(await pg.locator('[data-testid=g-n]').innerText()) && await imgOk('#g-main img') && await imgOk('#g-t1 img'), W + ' chọn 2 ảnh → máy chủ lưu, ảnh chính + ảnh nhỏ hiện ảnh thật');
     const k1 = im[1].k;
@@ -52,6 +53,7 @@ for (const [W, H, k0] of [[1440, 900, 1], [390, 844, 5]]) {
     const b64 = await png('#30a050');
     await pg.evaluate((b) => { const bin = atob(b), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); const dt = new DataTransfer(); dt.items.add(new File([u], 'dan.png', { type: 'image/png' }));
       document.querySelector('[data-testid=gal]').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); }, b64); await w(1500);
+    for (let i = 0; i < 4 && await pg.locator('#fit-skip').count(); i++) { await pg.click('#fit-skip'); await w(300); } /* ANH-3: hộp Căn ảnh tự mở → Bỏ qua */
     ok((await imgsOf(D)).length === 3 && /3\/3 ảnh/.test(await pg.locator('[data-testid=g-n]').innerText()) && !(await pg.locator('#img-add').count()) && /Đủ 3 ảnh/.test(await pg.locator('[data-testid=gal]').innerText()), W + ' Ctrl+V dán ảnh → 3/3, hết ô thêm, báo đủ');
     ok(await noX('[data-testid=gal],[data-testid=gal] *'), W + ' khung ảnh không tràn');
     await pg.focus('#g-main'); await kb.press('Enter'); await w(800);
@@ -63,7 +65,7 @@ for (const [W, H, k0] of [[1440, 900, 1], [390, 844, 5]]) {
     ok((await imgsOf(D)).length === 2 && !(await pg.locator('[data-testid=vw-t]').count()) && /2\/3/.test(await pg.locator('[data-testid=g-n]').innerText()), W + ' Chủ xoá ảnh → 2/3');
 
     /* ---------- 2 · hàng đi kèm ---------- */
-    if (W < 760) { await pg.click('#tab-loai'); await w(); } /* HH-8: Đi kèm ở tab Giá · kho */
+    if (W < 760) { if (await pg.locator('#tab-loai').count()) await pg.click('#tab-loai'); /* HHM-1: bỏ thẻ Hàng / Giá · kho */ await w(); } /* HH-8: Đi kèm ở tab Giá · kho */
     await pg.fill('#lk-q', LN); await w(300);
     ok(await pg.locator(`#lk-cl [data-pick="${L}"]`).count() === 1 && !(await pg.locator(`#lk-cl [data-pick="${D}"]`).count()), W + ' tìm hàng đi kèm: có lưỡi, không có chính nó');
     await kb.press('ArrowDown'); await kb.press('Enter'); await w(1200);
@@ -76,7 +78,7 @@ for (const [W, H, k0] of [[1440, 900, 1], [390, 844, 5]]) {
     ok(wide[0] <= wide[1] + 1 && wide.length === 2, W + ' hồ sơ: ảnh + hàng đi kèm không tràn ngang ' + JSON.stringify(wide));
     await shot('ho-so');
     await esc(); await kb.press('Escape'); await w(400);
-    await go('#/hang-hoa?ed=' + L); await pg.reload(); await w(2000); await pg.waitForSelector('[data-testid=kem]', { state: 'attached' }); if (W < 760) { await pg.click('#tab-loai'); await w(); }
+    await go('#/hang-hoa?ed=' + L); await pg.reload(); await w(2000); await pg.waitForSelector('[data-testid=kem]', { state: 'attached' }); if (W < 760) { if (await pg.locator('#tab-loai').count()) await pg.click('#tab-loai'); /* HHM-1: bỏ thẻ Hàng / Giá · kho */ await w(); }
     ok(await pg.locator(`[data-testid=kem] [data-lk="${D}"]`).count() === 1, W + ' hai chiều: hồ sơ lưỡi thấy dao');
     await pg.fill(`[data-lab="${D}"]`, 'dùng cho dao'); await pg.locator('#lk-q').focus(); await w(1000);
     ok((await call('GET', 'catalog')).links.find((x) => x.a === D).lb === 'dùng cho dao', W + ' nhãn chiều ngược: rời ô lưu');
@@ -123,6 +125,7 @@ for (const [W, H, k0] of [[1440, 900, 1], [390, 844, 5]]) {
     await q2.fill(DN); await w(700); await kb.press('Alt+i'); await w(1000);
     ok(await pg.locator('#if-add').count() === 1 && await imgOk('[data-testid=if-img] img'), W + ' nhân viên: hộp thông tin có ảnh + nút "+ Ảnh"');
     await pg.setInputFiles('[data-testid=if-file]', [await file('c.png', '#909020')]); await w(1500);
+    ok(!(await pg.locator('[data-testid=fit-box]').count()), W + ' ANH-3: nhân viên thêm ảnh không mở hộp Căn ảnh');
     ok((await imgsOf(D)).length === 3 && !(await pg.locator('#if-add').count()), W + ' nhân viên thêm được ảnh → 3/3, hết nút thêm');
     await pg.click('#if-big'); await w(800);
     ok(await pg.locator('[data-testid=vw-t]').count() === 1 && !(await pg.locator('#vw-del').count()) && !(await pg.locator('#vw-main').count()), W + ' nhân viên: xem lớn, không Xoá / Đặt chính');

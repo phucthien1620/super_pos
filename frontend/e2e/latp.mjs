@@ -11,7 +11,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
   const pg = await br.newPage({ viewport: { width: W, height: H } }), errs = [];
   pg.on('pageerror', (e) => errs.push(e.message));
   const kb = pg.keyboard, w = (t = 200) => pg.waitForTimeout(t), ev = (f, a) => pg.evaluate(f, a);
-  const modal = () => pg.locator('[data-modal]').last(), toast = async () => (await pg.locator('[role=status]').allTextContents()).join(' ');
+  const modal = () => pg.locator('[data-modal]').last(), toast = async () => (await pg.locator('[role=status], [data-testid=toast-err]').allTextContents()).join(' ');
   const rows = () => ev(() => [...document.querySelectorAll('[data-testid=v-list] tr.vtr')].map((r) => r.dataset.pid + '|' + r.dataset.vid));
   const noH = () => ev(() => document.documentElement.scrollWidth <= innerWidth + 1 && [...document.querySelectorAll('[data-modal]')].every((m) => m.getBoundingClientRect().right <= innerWidth + 1));
   const lines = () => ev(() => [...document.querySelectorAll('[data-testid=cart-line], [data-line]')].length);
@@ -117,11 +117,11 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
 
   /* ---------- P-6 · B5: thẻ khách (điện thoại: mở ngăn giỏ trước, Alt+G) ---------- */
   const cart = async () => { if (!D && !(await pg.locator('#c-name').isVisible())) { await pg.locator('#q').focus(); await kb.press('Escape'); await kb.press('Alt+g'); await w(300); } };
-  await cart(); await pg.locator('#c-name').click(); await w();
+  await cart(); await pg.locator(D ? '#c-name' : '#c-pick').click(); await w(); /* GIO-2: điện thoại bấm khung khách mua nhanh = mở Tên · SĐT */
   ok(/Tìm khách/.test(await modal().textContent()) || (await pg.getByLabel('Tìm khách').count()) > 0, 'khách mua nhanh: bấm tên → chọn khách');
   await pg.getByLabel('Tìm khách').fill('tung tho'); await modal().getByRole('button', { name: /Anh Tùng – thợ điện/ }).click(); await w();
   if (await pg.locator('[data-modal]').count()) { await modal().getByRole('button', { name: 'XÁC NHẬN' }).click(); await w(); }
-  await cart(); await pg.getByTestId('c-debt').click(); await w();
+  await cart(); if (D) await pg.getByTestId('c-debt').click(); else { await pg.getByTestId('c-more').click(); await w(300); await pg.getByTestId('c-debt-m').click(); } await w(); /* GIO-2: điện thoại nợ trong +▾ */
   ok(/Thu nợ/.test(await modal().textContent()) && /Anh Tùng/.test(await modal().textContent()), 'nhãn nợ ở giỏ → thu nợ đúng khách');
   await kb.press('Escape'); await w();
   await cart(); await pg.locator('#c-name').click(); await w();

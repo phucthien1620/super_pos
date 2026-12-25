@@ -24,7 +24,7 @@ const login = async () => {
 const sell = async () => {
   await pg.locator('button[aria-label="Bill mới"]').click(); await w(400); /* bill mới, khách mua nhanh (bộ trước có thể để lại bill nháp) */
   await pg.locator('[data-pid=keo]').click(); await pg.locator('[data-pid=keo]').click(); await w();
-  const d = pg.getByLabel('Giảm giá', { exact: true }); await d.fill(String(D)); await d.press('Enter'); await w();
+  const d = pg.getByLabel('Giảm giá', { exact: true }); if (!(await d.count())) { await pg.getByTestId('c-disc').click(); await w(300); } /* ô giảm nằm trong nút Giảm giá */ await d.fill(String(D)); await d.press('Enter'); await w();
   await pg.locator('#q').focus(); await kb.press('F9'); await w(500); await kb.press('Alt+2'); await w(400);
 };
 

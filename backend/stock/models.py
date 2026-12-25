@@ -38,6 +38,7 @@ class Turn(models.Model):
     shelf = models.CharField(max_length=60, blank=True)
     q = models.DecimalField(**QTY)
     sys = models.DecimalField(**QTY)
+    ol = models.DecimalField(null=True, blank=True, **QTY)  # VAR-10: sơn đong lẻ — lít còn trong lon đang khui (ngoài sổ kho); None = không đếm
     at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

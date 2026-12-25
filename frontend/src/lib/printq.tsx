@@ -13,14 +13,19 @@ import bvp4v from '@fontsource/be-vietnam-pro/files/be-vietnam-pro-vietnamese-40
 import bvp8 from '@fontsource/be-vietnam-pro/files/be-vietnam-pro-latin-800-normal.woff2?url';
 import bvp8v from '@fontsource/be-vietnam-pro/files/be-vietnam-pro-vietnamese-800-normal.woff2?url';
 import { fontOf } from '../ui/Print';
+import { isOff } from './off';
+import { offPrint } from './offprint';
 
 type Toast = (t: string, act?: { label: string; ms?: number; fn: () => void }) => void;
 interface Job { id: number; st: 'cho' | 'in' | 'xong' | 'loi'; err: string; stale: boolean; n: number }
 export const devOf = (size: Size | 'tem') => (size === 'K80' ? 'k80' : size === 'tem' ? 'tem' : 'a4');
 
 /* ⟦n⟧ = lần in thứ mấy của chứng từ, máy chủ điền (BẢN IN LẠI lần n · L5) */
+/* Print Agent chỉ chụp [data-page] / .prt: mẫu quên khai báo (phiếu việc K80, phiếu ra lẻ — "In lỗi … thiếu data-page", 2026-12-07)
+   → bọc một khung co theo bề rộng phiếu (inline-block: K80 72mm vẫn đúng tỉ lệ) */
+const pg1 = (b: string) => (/data-page|class="prt/.test(b) ? b : `<div data-page style="display:inline-block">${b}</div>`);
 export const page = (body: string) => `<!doctype html><html lang="vi"><head><meta charset="utf-8"><style>${PRT}
-html,body{margin:0;background:#fff}.prt{border:0;margin:0}</style></head><body>${body}</body></html>`;
+html,body{margin:0;background:#fff}.prt{border:0;margin:0}</style></head><body>${pg1(body)}</body></html>`;
 export const sheetHtml = (d: PrintDoc, size: Size, opt: Partial<Record<Opt, boolean>> = {}) => page(renderToStaticMarkup(<Sheet d={d} size={size} opt={opt} />));
 
 /* IN-C4: Print Agent dựng phiếu từ HTML trên máy chính (không có Lexend / Be Vietnam Pro) → gửi kèm phông trong lệnh in (data URL, ~55–90KB).
@@ -37,9 +42,10 @@ export const fontCss = (f: string) => (cache[f] ??= Promise.all((FILES[f] ?? [])
 const withFont = async (html: string) => { const css = await fontCss(fontOf(shop.store)).catch(() => ''); return css ? html.replace('<style>', '<style>' + css) : html; };
 
 /* gửi một lệnh in; trả câu báo ngay. ref = số chứng từ (máy chủ đếm lần in) */
-export async function sendPrint(o: { html: string; dev: string; title: string; ref?: string; copies?: number; temDone?: string[] }, toast: Toast): Promise<string> {
+export async function sendPrint(o: { html: string; dev: string; title: string; ref?: string; copies?: number; temDone?: string[]; temKm?: Record<string, boolean> /* TKM-1 K5 */ }, toast: Toast): Promise<string> {
   const msg = `Đã gửi lệnh in ${o.title}${(o.copies ?? 1) > 1 ? ` × ${o.copies} bản` : ''}`;
   if (MOCK) return msg;
+  if (isOff()) return offPrint(o, withFont); /* OFF-1 Đợt 3: mất máy chủ → Agent trên máy này / hộp in trình duyệt / In khi có mạng */
   const j = await api.post<Job>('print/jobs', { ...o, html: await withFont(o.html), copies: o.copies ?? 1 });
   void watch(j.id, o, toast);
   return msg;

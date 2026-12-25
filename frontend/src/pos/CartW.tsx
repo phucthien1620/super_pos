@@ -1,11 +1,11 @@
 import { useRef, useState } from 'react';
 
 /* POS-14 (DUYỆT WIREFRAME pos-14.html, "đồng ý POS-14" 2026-11-14): kéo / ← → đổi độ rộng giỏ trên máy tính.
-   Nhỏ nhất = mặc định = độ rộng cũ clamp(350px, 34vw, 470px); rộng thêm tới 760px, không quá 60% màn hình (CSS tự giới hạn khi đổi khổ).
+   Nhỏ nhất = mặc định = độ rộng cũ clamp(350px, 34vw, 470px); rộng thêm tới 760px, không quá 60% màn hình và chừa phần hàng ≥ 620px (người dùng 2026-11-21: kéo rộng mất ô tìm) (CSS tự giới hạn khi đổi khổ).
    Nhớ theo máy (localStorage); Home / nhấp đúp = mặc định. Điện thoại (< 1024px) không có vạch chia. */
 const K = 'pos.cartW', DEF = 'clamp(350px,34vw,470px)';
 const lo = () => Math.max(350, Math.min(470, Math.round(innerWidth * 0.34)));
-const hi = () => Math.max(lo(), Math.min(760, Math.round(innerWidth * 0.6)));
+const hi = () => Math.max(lo(), Math.min(760, Math.round(innerWidth * 0.6), innerWidth - 620)); /* phần hàng (ô tìm + nút) giữ ≥ 620px */
 const fit = (v: number) => Math.max(lo(), Math.min(hi(), Math.round(v)));
 const read = () => { try { return Number(localStorage.getItem(K)) || 0; } catch { return 0; } };
 
@@ -19,7 +19,7 @@ export function useCartW() {
   };
   const now = () => el.current?.parentElement?.getBoundingClientRect().width || lo();
   const val = w ? fit(w) : lo();
-  const style = { '--cw': w ? `max(${DEF}, min(${w}px, 760px, 60vw))` : DEF } as React.CSSProperties;
+  const style = { '--cw': w ? `max(${DEF}, min(${w}px, 760px, 60vw, 100vw - 620px))` : DEF } as React.CSSProperties;
   const sep = (
     <div ref={el} role="separator" aria-orientation="vertical" aria-label="Độ rộng giỏ hàng: ← → đổi, Home về mặc định" tabIndex={0} data-testid="cart-sep"
       aria-valuemin={lo()} aria-valuemax={hi()} aria-valuenow={val} aria-valuetext={`giỏ rộng ${val} px`}

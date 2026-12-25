@@ -7,16 +7,16 @@ ngay, không tính vào tiền nộp) · GN2-2 thu thiếu: Khách nợ (ghi và
 hoặc tạo khách thân thiết) hoặc Lý do khác (cần duyệt) · GN2-3 SĐT người giao · GN2-4 Sửa đơn (HĐ sửa gắn vào phiếu Chờ giao, COD cộng / trừ) và
 khách trả lại khi giao (số cần thu giảm; phiếu trả hàng về kho lúc Nộp tiền)."""
 import re
-from datetime import timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 
-from django.db import transaction
+from django.db import models, transaction
 from django.utils import timezone
 
 from cash.models import Cash
 from cash.services import acc_of
 from cash.services import post as cash
-from catalog.services import dec, num
+from catalog.services import GO, dec, num
 from core.errors import ApiError
 from core.auth import use_appr
 from core.models import User, audit, next_no
@@ -27,10 +27,27 @@ Z = Decimal(0)
 MODE = {'ship': 'giao', 'bus': 'xe'}
 
 
-def make(inv, dl, docx, batch, cod):
-    """Bill có giao tận nơi (POS: delivery.on) hoặc đơn đặt nhận kiểu Giao tận nơi / Gửi xe → phiếu giao. Không giao → None."""
+def ln_name(ln):
+    """tên dòng HĐ để hiện / in: hàng gõ tay = tên đã gõ (ghi chú dòng), còn lại = tên hàng + loại (người dùng 2026-11-30: khách lấy sau hiện "Hàng gõ tay")"""
+    if ln.product_id == GO:
+        return ln.note or ln.product.name
+    return ln.product.name + (' ' + ln.variant.key if ln.variant else '')
+
+
+def make(inv, dl, docx, batch, cod, lay=None):
+    """Bill có giao tận nơi (POS: delivery.on) hoặc đơn đặt nhận kiểu Giao tận nơi / Gửi xe → phiếu giao. Không giao → None.
+    LS-1 lay = {k, slot, when}: khách lấy sau → phiếu kiểu "lay" chờ khách lấy (tem dán gói), phần chưa trả = COD thu tại quầy."""
     r = (docx.data.get('recv') or {}) if docx else {}
-    if dl and dl.get('on'):
+    kien, slot = 1, ''
+    if lay is not None:
+        if dl and dl.get('on'):
+            raise ApiError('invalid', 'Chọn một: Giao hàng hoặc Khách lấy sau')
+        if not inv.customer_id and not (inv.walk.get('name') or inv.walk.get('phone')):
+            raise ApiError('invalid', 'Khách lấy sau: nhập tên hoặc SĐT khách (in lên tem)', {'field': 'walk'})
+        how, fee, by, name, phone, addr, zone, note = 'lay', 0, 'Khách', None, None, '', '', ''
+        when = str(lay.get('when') or '')[:10]
+        kien, slot = max(1, min(99, int(lay.get('k') or 1))), str(lay.get('slot') or '').strip()[:60]
+    elif dl and dl.get('on'):
         how, fee, by = 'giao', dl.get('fee') or 0, dl.get('feeBy') or 'Khách'
         name, phone, addr, zone, note, when = dl.get('name'), dl.get('phone'), dl.get('addr'), dl.get('zone'), dl.get('note'), dl.get('when')
     elif r.get('mode') in MODE:
@@ -43,10 +60,10 @@ def make(inv, dl, docx, batch, cod):
             raise ApiError('invalid', 'COD (thu khi giao) chỉ dùng cho bill có giao hàng')
         return None
     who = inv.customer.name if inv.customer_id else (inv.walk.get('name') or 'Khách mua nhanh')
-    s = Ship(no=next_no('PG', Ship), inv=inv, src=inv.no + (f' · {docx.no} đợt {batch}' if docx and batch else f' · {docx.no}' if docx else ''),
+    s = Ship(no=next_no('PG', Ship), inv=inv, src=inv.no + (f' · {docx.no} lần {batch}' if docx and batch else f' · {docx.no}' if docx else ''),
              name=str(name or who)[:120], phone=str(phone or (inv.customer.phone if inv.customer_id else inv.walk.get('phone') or ''))[:40],
              addr=str(addr or '')[:200], zone=str(zone or '')[:40], note=str(note or '')[:200], when=when_of(when), how=how,
-             fee=dec(fee, 'fee'), fee_by='Cửa hàng' if by == 'Cửa hàng' else 'Khách', cod=cod, log=[_ev('cho', inv.by)])
+             fee=dec(fee, 'fee'), fee_by='Cửa hàng' if by == 'Cửa hàng' else 'Khách', cod=cod, log=[_ev('cho', inv.by)], kien=kien, slot=slot)
     k, _, i = str((dl or {}).get('driver') or '').partition(':')  # POS hộp Giao hàng đã chọn người giao: gắn sẵn (vẫn ở Chờ giao)
     if (k == 'u' and User.objects.filter(pk=i, is_active=True).exists()) or (k == 'x' and Driver.objects.filter(pk=i, arch=False).exists()):
         s.drv = f'{k}:{i}'
@@ -91,9 +108,9 @@ def _rows(s):
         for i, ln in enumerate(sorted(inv.lines.all(), key=lambda x: x.id)):
             q = ln.qty - done.get(i, Z) if not s.bu else Decimal(str(s.bu.get(str(i), 0)))  # BH-1 giao bù: chỉ các dòng thiếu
             if q > 0:
-                out.append({'k': f'{inv.no}:{i}', 'name': ln.product.name + (' ' + ln.variant.key if ln.variant else ''), 'qty': num(q), 'unit': ln.unit,
+                out.append({'k': f'{inv.no}:{i}', 'name': ln_name(ln), 'qty': num(q), 'unit': ln.unit,
                             'price': num(r0(ln.total / ln.qty)), 'q': q, 'ln': ln, 'inv': inv, 'i': i,
-                            'note': ln.note if 's' in ln.npr else ''})  # GC-1: ghi chú dòng chọn in phiếu giao
+                            'note': ln.note if 's' in ln.npr and ln.product_id != GO else ''})  # GC-1: ghi chú dòng chọn in phiếu giao
     return out
 
 
@@ -115,9 +132,11 @@ def front(s, users, drivers):
             'how': s.how, 'fee': num(s.fee), 'feeBy': s.fee_by, 'cod': num(s.cod), 'got': num(s.got) if s.got is not None else None, 'why': s.why,
             'fail': s.fail, 'st': s.st, 'drv': s.drv, 'drvName': dn, 'drvPhone': dp, 'xfee': num(s.xfee), 'nop': s.nop,
             'ckw': num(s.ckw), 'ck': num(s.ck), 'debt': num(s.debt), 'ret': s.ret or {}, 'more': s.more, 'need': num(need(s, rows)),
-            'walk': not s.inv.customer_id, 'paid': num(_paid(s.inv)),
+            'walk': not s.inv.customer_id, 'paid': num(_paid(s.inv)), 'kien': s.kien, 'slot': s.slot, 'nhan': s.nhan, 'cid': s.inv.customer_id or '',
             'log': s.log, 'at': s.at.isoformat(), 'n': len(rows),
-            'lines': [{k: r[k] for k in ('k', 'name', 'qty', 'unit', 'price')} | ({'note': r['note']} if r['note'] else {}) for r in rows[:40]],
+            'lines': [{k: r[k] for k in ('k', 'name', 'qty', 'unit', 'price')} | ({'note': r['note']} if r['note'] else {})
+                      | {'pid': r['ln'].product_id, 'vid': r['ln'].variant.key if r['ln'].variant_id else ''}
+                      | ({'q0': num(r['ln'].qty)} if s.more and r['q'] != r['ln'].qty else {}) for r in rows[:40]],  # PG-S1: SL trên HĐ (đã bớt khi sửa đơn)  # CN-1: tổng cân nặng ở máy khách
             **({'hdNote': s.inv.note} if s.inv.info.get('nship') and s.inv.note else {})}  # GC-1C3
 
 
@@ -127,12 +146,43 @@ def state(days=7):
     ds = list(Driver.objects.filter(arch=False).exclude(kind='th'))  # HH-5b thợ ngoài không giao hàng
     drivers = {str(d.id): (d.name + (f' · {d.plate}' if d.plate else ''), d.phone) for d in ds}
     more = {str(d.id): {'kind': d.kind, 'ben': d.ben, 'tuyen': d.tuyen} for d in ds}  # MH-6 nhà xe
-    since = timezone.now() - timedelta(days=max(1, min(int(days or 7), 90)))
-    qs = (Ship.objects.exclude(st__in=('xong', 'tl', 'huy'), at__lt=since).select_related('inv', 'inv__customer')
+    # lỗi 2026-11-29: cột Xong lọc theo NGÀY XONG (lần ghi cuối nhật ký) tính theo ngày lịch (Hôm nay = từ 0 giờ), trước lọc theo giờ lập phiếu, 24 giờ trượt
+    since = timezone.localtime().replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=max(1, min(int(days or 7), 90)) - 1)
+    END = ('xong', 'tl', 'huy')
+    done = [pk for pk, lg in Ship.objects.filter(st__in=END, at__gte=since - timedelta(days=60)).values_list('pk', 'log')  # ponytail: phiếu xong quá 60 ngày sau khi lập thì thôi
+            if lg and datetime.fromisoformat(lg[-1]['at']) >= since]
+    qs = Ship.objects.filter(~models.Q(st__in=END) | models.Q(pk__in=done))
+    qs = (qs.select_related('inv', 'inv__customer')
           .prefetch_related('inv__lines__product', 'inv__lines__variant', 'inv__returns').order_by('-at')[:500])
     return {'ships': [front(s, users, drivers) for s in qs],
             'drivers': [{'id': 'u:' + i, 'name': n, 'phone': p, 'kind': 'nv'} for i, (n, p) in users.items()]
             + [{'id': 'x:' + i, 'name': n, 'phone': p, **more[i]} for i, (n, p) in drivers.items()]}
+
+
+def by_phone(ph):
+    """POS-1 A1: địa chỉ đã giao tới SĐT này (khách mua nhanh gõ SĐT → điền sẵn). Mới nhất trước, mỗi địa chỉ 1 dòng, tối đa 5."""
+    d = re.sub(r'\D', '', str(ph or ''))[-9:]
+    if len(d) < 9:
+        return {'addrs': []}
+    out, seen = [], set()
+    # ponytail: lọc chữ số trong Python trên 2000 phiếu gần nhất; cần thêm cột phone_digits có index nếu sổ giao rất lớn
+    for s in Ship.objects.exclude(how='lay').exclude(addr='').order_by('-id').only('name', 'phone', 'addr', 'fee', 'at')[:2000]:
+        if d not in re.sub(r'\D', '', s.phone) or s.addr in seen:
+            continue
+        seen.add(s.addr)
+        out.append({'recv': s.name, 'phone': s.phone, 'addr': s.addr, 'fee': num(s.fee), 'last': timezone.localtime(s.at).strftime('%d/%m/%Y')})
+        if len(out) >= 5:
+            break
+    return {'addrs': out}
+
+
+def one(no):
+    """LS-1 quét tem: một phiếu theo số (mọi ngày, mọi trạng thái)."""
+    s = Ship.objects.select_related('inv', 'inv__customer').filter(no=str(no).strip().upper()).first()
+    if not s:
+        raise ApiError('not_found', 'Không có phiếu ' + str(no), status_code=404)
+    users = {str(u.id): (u.name, u.phone) for u in User.objects.filter(is_active=True)}
+    return front(s, users, {str(d.id): (d.name, d.phone) for d in Driver.objects.all()})
 
 
 def _get(no, st):
@@ -205,14 +255,29 @@ def act(no, d, user, request):
     """d = {do: start, drv, xfee} | {do: done, got, why, ret, short, appr} | {do: fail, why}
     | {do: ck, amt} (người giao: khách CK) | {do: ckok | ckno} (Chủ / Người nhà) | {do: ckx} (huỷ CK chờ) | {do: when, when} (GH-1 đổi hẹn)
     | {do: tl, pay: cash | ck | debt, appr} (GY-C4 khách tự lấy) | {do: huy, why, how: Tiền mặt | CK, appr} (GY-C4 huỷ đơn)."""
-    do, extra = d.get('do'), {}
+    do = d.get('do')
     if do in ('tl', 'huy'):
         return _gy(no, do, d, user, request)
+    s = _act(no, d, user, request)
+    if do == 'done' and d.get('nop') and s.st == 'nop':  # GN-7C1: người giao nộp tiền luôn (chỉ phiếu này) → thẳng Xong
+        if not user.mgr:
+            raise ApiError('forbidden', 'Chỉ Chủ / Người nhà nhận tiền nộp', status_code=403)
+        return _settle([s], s.drv, d['nop'] if isinstance(d['nop'], dict) else {}, user, request)
+    return state()
+
+
+def _act(no, d, user, request):
+    """Một thao tác trên một phiếu (act · GN-9 ve), trả phiếu đã lưu."""
+    do, extra = d.get('do'), {}
     if do == 'start':
         s = _get(no, ('cho',))
+        if s.how == 'lay':  # LS-1: khách đến lấy tại quầy, không có người giao
+            raise ApiError('invalid', f'{no} là gói chờ khách lấy: giao tại quầy (quét tem ở POS)')
         s.drv = _drv(d.get('drv'))
         s.xfee = dec(d.get('xfee') or 0, 'xfee') if s.drv.startswith('x:') else Z
         s.st = 'dang'
+        if d.get('bu'):  # GN-9: phiếu quên bấm Bắt đầu giao → ghi bù khi người giao về (không tính giờ giao)
+            extra = {'bu': 1}
     elif do == 'ck':
         s = _get(no, ('dang',))
         amt, left = dec(d.get('amt') or 0, 'amt'), need(s) - s.ck
@@ -266,15 +331,95 @@ def act(no, d, user, request):
         s.st = 'nop' if s.xfee and s.st == 'dang' else 'xong'
     else:
         raise ApiError('invalid', 'Thao tác không hợp lệ')
+    if do in ('done', 'fail') and str(d.get('may') or '').strip():  # GN-11: tên máy (quầy) đã bấm, chỉ để hiện
+        extra['may'] = str(d['may']).strip()[:40]
     s.log = [*s.log, _ev(s.st, user, do=do, **extra)]
     s.save()
     audit(request, 'ship_' + do, s.no, None, {'st': s.st, 'drv': s.drv, 'got': num(s.got) if s.got is not None else None, 'why': s.why,
                                               'ck': num(s.ck), 'debt': num(s.debt), 'ret': s.ret, **extra})
-    if do == 'done' and d.get('nop') and s.st == 'nop':  # GN-7C1: người giao nộp tiền luôn (chỉ phiếu này) → thẳng Xong
-        if not user.mgr:
-            raise ApiError('forbidden', 'Chỉ Chủ / Người nhà nhận tiền nộp', status_code=403)
-        return _settle([s], s.drv, d['nop'] if isinstance(d['nop'], dict) else {}, user, request)
-    return state()
+    return s
+
+
+@transaction.atomic
+def ve(d, user, request):
+    """GN-9 người giao về, quét nhiều phiếu: d = {drv, rows: [{no, do: done | fail, got, why, ret, short, ck, appr}], nop: {how, acc} | null}.
+    Từng phiếu: Chờ giao → ghi bù (đi giao + đã giao) · Đang giao → khách CK (Chủ / Người nhà nhận luôn) + đã giao / thất bại · Chờ nộp → chỉ nộp.
+    nop (Chủ / Người nhà): một phiếu thu chỉ gồm các phiếu này; phiếu khác của người giao vẫn chờ nộp."""
+    code, rows = _drv(d.get('drv')), d.get('rows') or []
+    if not isinstance(rows, list) or not rows:
+        raise ApiError('invalid', 'Chưa quét phiếu nào')
+    if d.get('nop') and not user.mgr:
+        raise ApiError('forbidden', 'Chỉ Chủ / Người nhà nhận tiền nộp', status_code=403)
+    nos = []
+    for r in rows:
+        no = str(r.get('no') or '').strip().upper()
+        s = Ship.objects.filter(no=no).first()
+        if not s:
+            raise ApiError('not_found', 'Không có phiếu giao ' + no)
+        if s.how == 'lay':
+            raise ApiError('invalid', f'{no} là gói chờ khách lấy: giao tại quầy')
+        if s.st not in ('cho', 'dang', 'nop'):
+            raise ApiError('invalid', f'{no} đang ở bước "{s.get_st_display()}"')
+        if s.st != 'cho' and s.drv != code:
+            raise ApiError('invalid', f'{no} là phiếu của người giao khác')
+        try:
+            if s.st == 'cho':
+                _act(no, {'do': 'start', 'drv': code, 'bu': 1}, user, request)
+            if s.st != 'nop':
+                ck = dec(r.get('ck') or 0, 'ck')
+                if ck:
+                    if not user.can('ck_ok'):
+                        raise ApiError('forbidden', 'Chỉ Chủ / Người nhà xác nhận tiền chuyển khoản', status_code=403)
+                    _act(no, {'do': 'ck', 'amt': ck}, user, request)
+                    _act(no, {'do': 'ckok'}, user, request)
+                _act(no, {k: r.get(k) for k in ('got', 'why', 'ret', 'short', 'appr')} | {'do': 'fail' if r.get('do') == 'fail' else 'done', 'may': d.get('may')}, user, request)
+        except ApiError as e:  # báo đúng phiếu (máy khách gắn mã duyệt PIN vào dòng này)
+            e.message, e.details = f'{no}: {e.message}', {**e.details, 'no': no}
+            raise
+        nos.append(no)
+    if d.get('nop'):
+        ps = list(Ship.objects.select_for_update().filter(no__in=nos, drv=code, st='nop'))
+        if ps:
+            return _settle(ps, code, d['nop'] if isinstance(d['nop'], dict) else {}, user, request)
+    return {**state(), 'nos': nos}
+
+
+def _luot_no():
+    """GN-8: số lượt trong ngày = lượt lớn nhất đã ghi hôm nay + 1 (lượt ghi ở nhật ký phiếu, không migration).
+    ponytail: quét phiếu lập trong 30 ngày (phiếu giao luôn xử lý trong vài ngày); cần thì thêm trường riêng."""
+    today, n = timezone.localdate().isoformat(), 0
+    for lg in Ship.objects.filter(at__gte=timezone.now() - timedelta(days=30)).exclude(st='cho').values_list('log', flat=True):
+        for e in lg:
+            if e.get('luot') and timezone.localtime(datetime.fromisoformat(e['at'])).date().isoformat() == today:
+                n = max(n, int(e['luot']))
+    return n + 1
+
+
+def luot(d, user, request):
+    """GN-8 giao theo lượt: d = {nos: [PG… theo thứ tự đi], drv, xfee}. Mỗi phiếu như Bắt đầu giao, cùng người giao + một số lượt;
+    phí xe ngoài / nhà xe ghi vào phiếu đầu lượt (trả một lần cho cả lượt). Phiếu lỗi báo riêng (errs), phiếu khác vẫn chạy."""
+    nos = [str(x).strip().upper() for x in (d.get('nos') or []) if str(x).strip()][:60]
+    if not nos:
+        raise ApiError('invalid', 'Chọn ít nhất một phiếu', {'field': 'nos'})
+    drv = _drv(d.get('drv'))
+    xfee = dec(d.get('xfee') or 0, 'xfee') if drv.startswith('x:') else Z
+    ok, errs = [], []
+    with transaction.atomic():
+        n = _luot_no()
+        for i, no in enumerate(dict.fromkeys(nos)):
+            try:
+                with transaction.atomic():
+                    s = _get(no, ('cho',))
+                    if s.how == 'lay':
+                        raise ApiError('invalid', f'{no} là gói chờ khách lấy: giao tại quầy')
+                    s.drv, s.xfee, s.st = drv, xfee if not ok else Z, 'dang'
+                    s.log = [*s.log, _ev('dang', user, do='start', luot=n, i=len(ok) + 1)]
+                    s.save()
+                    audit(request, 'ship_start', s.no, None, {'st': s.st, 'drv': s.drv, 'luot': n})
+                    ok.append(no)
+            except ApiError as e:
+                errs.append({'no': no, 'msg': e.message})
+    return {**state(), 'luot': n if ok else None, 'ok': ok, 'errs': errs}
 
 
 def _paid(inv):
@@ -304,7 +449,7 @@ def _gy(no, do, d, user, request):
             _short(s, left, {'short': 'no', 'appr': d.get('appr')}, user)
         elif left > 0:
             nt = next_no('NT', Cash)
-            cash(nt, 'gh', acc_of(pay), left, 'Thu tại quầy (khách tự lấy)', user, s.name, s.no)
+            cash(nt, 'gh', acc_of(pay), left, 'Thu khi khách lấy' if s.how == 'lay' else 'Thu tại quầy (khách tự lấy)', user, s.name, s.no)
             s.got, extra['no'] = left, nt
         elif left < 0:  # khách đã trả cả phí giao lúc lập bill → hoàn phần phí
             nt = next_no('NT', Cash)
@@ -312,7 +457,8 @@ def _gy(no, do, d, user, request):
             extra['no'] = nt
         if fee:
             Invoice.objects.filter(pk=inv.pk).update(info={**(inv.info or {}), 'feeOff': num(fee)})  # HĐ chỉ ghi thêm: như _short
-        s.st, s.why, s.xfee = 'tl', 'Khách tự lấy · không giao', Z
+        s.st, s.why, s.xfee = 'tl', 'Khách đến lấy' if s.how == 'lay' else 'Khách tự lấy · không giao', Z
+        s.nhan = str(d.get('nhan') or '').strip()[:120]  # LS-1 người nhận (người lấy hộ)
         extra.update(fee=num(fee), left=num(left), pay=pay)
     else:
         why = str(d.get('why') or '').strip()[:200]
@@ -325,7 +471,8 @@ def _gy(no, do, d, user, request):
         from .services import balances
         rows, inf = [r for r in _rows(s) if r['inv'].pk == inv.pk], inv.info or {}
         ls = list(inv.lines.all())
-        back = _paid(inv)
+        # DTR-1: trừ phần đã hoàn ở các lần trả hàng trước (trước đây huỷ đơn hoàn lại toàn bộ lần nữa)
+        back = max(Z, _paid(inv) + sum(Cash.objects.filter(no__in=[r.no for r in inv.returns.all()], src='th').values_list('amt', flat=True), Z))
         debt = min(inv.debt, max(Z, balances([inv.customer_id]).get(inv.customer_id, (Z, 0))[0])) if inv.customer_id else Z  # nợ HĐ còn
         sub = sum((x.total for x in ls), Z)
         red = Decimal(str(inf.get('disc') or 0)) + Decimal(str(inf.get('pts') or 0)) * POINT['valuePerPoint'] + Decimal(str(inf.get('bot') or 0))
@@ -348,20 +495,66 @@ def _gy(no, do, d, user, request):
     return state()
 
 
+def chua_thu(inv):
+    """DTR-1: phiếu còn tiền CHƯA THU của HĐ (chờ giao / chờ khách lấy / đang giao / giao thất bại), kể cả HĐ sửa đơn gắn thêm → (phiếu, số chưa thu).
+    Phiếu Chờ giao đã trả đủ cũng trả về (số = 0) để đóng khi khách trả hết. Không có → (None, 0)."""
+    q = models.Q(inv=inv) | (models.Q(inv__customer=inv.customer_id) & ~models.Q(more=[]))
+    for s in Ship.objects.filter(q).filter(models.Q(st__in=('cho', 'dang')) | models.Q(fail=True, cod__gt=0)).order_by('-id'):
+        if not s.bu and (s.inv_id == inv.pk or inv.no in s.more):
+            return s, max(Z, s.cod - s.ck)
+    return None, Z
+
+
+def tien_hang(inv):
+    """DTR-1: tiền hàng thật của HĐ còn lại (sau giảm giá, điểm, phiếu mua hàng, bớt lẻ, các lần trả trước) = trần tiền trả hàng mọi HĐ (không hoàn khoản đã giảm)."""
+    from .services import POINT
+    f = inv.info or {}
+    d = lambda k: Decimal(str(f.get(k) or 0))  # noqa: E731
+    return max(Z, sum((x.total for x in inv.lines.all()), Z) - d('disc') - d('pts') * POINT['valuePerPoint'] - Decimal(str((f.get('pmh') or {}).get('v') or 0)) - d('bot')
+               - sum((r.refund for r in inv.returns.all()), Z))
+
+
+def cho_tra(hd):
+    """DTR-1 hộp Đổi / Trả hỏi trước: HĐ này còn phiếu chưa giao / chưa thu không."""
+    inv = Invoice.objects.filter(no=str(hd).strip()).first()
+    s, left = chua_thu(inv) if inv else (None, Z)
+    return {'max': num(tien_hang(inv)) if inv else 0, 'pg': {'no': s.no, 'st': s.st, 'how': s.how, 'fail': s.fail, 'left': num(left), 'max': num(tien_hang(inv))} if s else None}
+
+
+def tru_cod(s, amt, user, **kw):
+    """DTR-1 trả hàng khi chưa thu đủ: trừ vào số chưa thu của phiếu trước; trả phần đã trừ (phần còn lại mới hoàn tiền thật)."""
+    u = min(amt, max(Z, s.cod - s.ck))
+    s.cod -= u
+    s.log = [*s.log, _ev(s.st, user, do='sua', cod=num(s.cod), **kw)]
+    s.save()
+    return u
+
+
+def dong_rong(s, user):
+    """Khách trả hết hàng của phiếu Chờ giao / chờ lấy → phiếu huỷ. Phí giao khách đã trả trước thì để phiếu lại: Huỷ đơn hoàn nốt phí."""
+    s = Ship.objects.get(pk=s.pk)
+    if s.st == 'cho' and not s.bu and s.cod >= _fee_k(s) and not _rows(s):
+        s.st, s.why, s.cod = 'huy', 'Khách trả hết hàng', Z
+        s.log = [*s.log, _ev('huy', user, do='trahet')]
+        s.save()
+
+
 def amend(no, inv, need_, cod, rh, user):
     """GN2-4 Sửa đơn: HĐ đổi / thêm hàng lúc phiếu còn Chờ giao gắn vào phiếu cũ (giữ người giao, khu, giờ hẹn); COD cộng phần mua thêm
-    hoặc trừ phần hoàn (rh = "Trừ COD")."""
+    hoặc trừ phần hoàn. Trả (phiếu, số còn phải hoàn tiền thật)."""
     s = _get(no, ('cho',))
     if s.inv.customer_id != inv.customer_id:
         raise ApiError('invalid', f'HĐ sửa đơn phải cùng khách với phiếu {no}')
-    delta = cod if need_ >= 0 else (need_ if rh == 'Trừ COD' else Z)
-    if s.cod + delta < 0:
-        raise ApiError('invalid', f'Hoàn vượt số cần thu khi giao ({num(s.cod):,}đ): chọn hoàn tiền mặt / CK'.replace(',', '.'))
-    s.cod += delta
-    s.more = [*s.more, inv.no]
-    s.log = [*s.log, _ev('cho', user, do='sua', hd=inv.no, cod=num(s.cod))]
-    s.save()
-    return s
+    s.more, back = [*s.more, inv.no], max(Z, -need_)
+    if need_ >= 0:
+        s.cod += cod
+        s.log = [*s.log, _ev('cho', user, do='sua', hd=inv.no, cod=num(s.cod))]
+        s.save()
+    else:  # DTR-1: luôn trừ số chưa thu trước, phần dư (khách đã trả trước) mới hoàn tiền thật
+        back -= tru_cod(s, back, user, hd=inv.no)
+        if back and rh == 'Trừ COD':
+            raise ApiError('invalid', f'Hoàn vượt số cần thu khi giao: còn {num(back):,}đ khách đã trả, chọn hoàn tiền mặt / CK'.replace(',', '.'))
+    return s, back
 
 
 @transaction.atomic

@@ -32,7 +32,7 @@ await call('POST', 'inventory/adjust', { why: 'Kiểm kê', lines: ['blx1', 'blx
 const br = await chromium.launch(), pg = await br.newPage({ viewport: { width: 1440, height: 900 } }), errs = [];
 pg.on('pageerror', (e) => errs.push(e.message));
 const kb = pg.keyboard, w = (t = 250) => pg.waitForTimeout(t), modal = () => pg.locator('[data-modal]').last();
-const toast = async () => (await pg.locator('[role=status]').allTextContents()).join(' ');
+const toast = async () => (await pg.locator('[role=status], [data-testid=toast-err]').allTextContents()).join(' ');
 const login = async (n) => {
   await pg.goto(BASE + '#/'); await pg.waitForSelector('[data-testid=login]');
   await pg.locator('[role=option]', { hasText: n }).click(); await kb.type('204816', { delay: 20 }); await pg.waitForSelector('[data-testid=login]', { state: 'detached' });
@@ -77,6 +77,7 @@ await kb.press('Escape'); await w(); await kb.press('Escape'); await w();
 await pg.evaluate(() => { location.hash = '#/'; }); await w(); await pg.evaluate(() => { location.hash = '#/mau-in'; }); await w(500);
 await pg.click('nav [data-t=shop]'); await w();
 if (!(await pg.inputValue('#s-name'))) await pg.fill('#s-name', 'Ngũ kim thử');
+await pg.click('#shop-save'); await w(400); await pg.click('nav [data-t=rule]'); await w(); /* HT-2: chip Hàng ở Quy định bán hàng */
 await pg.uncheck('#s-brand'); await pg.click('#shop-save'); await w(600);
 ok((await call('GET', 'catalog')).shop.brandChips === false, 'Chủ tắt chip thương hiệu → lưu máy chủ');
 ok(await nha('PUT', 'catalog/settings/shop', { ...(await call('GET', 'catalog')).shop, brandChips: true }).then(() => false, () => true), 'Người nhà không đổi được chip thương hiệu');

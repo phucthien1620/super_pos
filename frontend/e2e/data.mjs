@@ -12,7 +12,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
   pg.on('pageerror', (e) => errs.push(e.message));
   const kb = pg.keyboard, w = (t = 250) => pg.waitForTimeout(t);
   const txt = async (s) => ((await pg.locator(s).first().textContent()) ?? '').replace(/\s+/g, ' ');
-  const toast = async () => (await pg.locator('[role=status]').allTextContents()).join(' ');
+  const toast = async () => (await pg.locator('[role=status], [data-testid=toast-err]').allTextContents()).join(' ');
   const noH = () => pg.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1);
   const role = async (r) => { await pg.getByRole('button', { name: 'Mở menu chức năng' }).click(); await w(); await pg.locator('label:has-text("Vai trò") select').selectOption(r); await pg.getByRole('button', { name: 'Đóng menu' }).click(); await w(400); };
   await pg.goto(URL); await pg.evaluate(() => localStorage.clear()); await pg.goto(URL + '#/'); await pg.waitForSelector('[data-pid]');

@@ -62,8 +62,11 @@ export function adjCheck(a: Adj, cur: number, chu: boolean, pin: boolean) {
 }
 
 /* ---- DT-1 Đối tác ---- */
+export interface CardHd { no: string; d: string; total: number; left: number; src?: string; ret?: boolean; pick?: string /* NL-1C3 người lấy */; by?: string; bid?: string /* MHH-1 A2 người mua hộ */; for?: string; fid?: string /* HĐ khách này mua hộ cho người khác */ }
 export interface Card {
-  hd: { no: string; d: string; total: number; left: number; src?: string; ret?: boolean; pick?: string /* NL-1C3 người lấy */ }[]; /* DT-3 src nhãn nguồn · ret có phiếu trả */
+  hd: CardHd[];
+  noAt?: { id: string; name: string; amt: number }[]; /* MHH-2 C5: nợ của HĐ người khác mua hộ, nằm ở sổ người đó (chỉ xem) */
+  hdBy?: { id: string; name: string; n: number; cho?: boolean }[]; /* MHH-1 A2 chip lọc: '' = tự mua + từng người đã mua hộ (đếm mọi HĐ) */ /* DT-3 src nhãn nguồn · ret có phiếu trả */
   walk: { no: string; d: string; name: string; phone: string; total: number }[]; /* HĐ khách lẻ cùng SĐT (chỉ xem) */
   docs: { no: string; k: string; st: string; d: string; hot?: boolean; x?: string }[]; /* DT-3 hot = dễ quên (quá hạn / quá hẹn / chờ giao / còn cọc) · x tóm tắt */
   drv?: { id: string; kind: Drv['kind']; name: string; cong?: number }[]; /* DT-3 E: khách cũng là xe / nhà xe / thợ ngoài */
@@ -71,11 +74,13 @@ export interface Card {
 }
 export interface Drv { id: string; kind: 'xe' | 'nx' | 'th'; name: string; phone: string; plate: string; ben: string; tuyen: string; arch: boolean; cid: string; cname: string; last: string | null; cong?: number;
   note?: string; viec?: number; mo?: number; cdebt?: number /* DT-3: ghi chú · số việc (có việc: không xoá) · việc chưa xong (hiện ở danh sách) · nợ của khách liên kết (Chủ / Người nhà) */ }
+/* KHG-1: chữ tên để tìm khách = tên · tên gợi nhớ · tên gọi khác / cũ · MST · tên đơn vị (không gồm SĐT) */
+export const custKey = (x: { name: string; nick?: string; alias?: string; mst?: string; orgName?: string }) => `${x.name} ${x.nick ?? ''} ${x.alias ?? ''} ${x.mst ?? ''} ${x.orgName ?? ''}`;
 /* tìm: tên + nhãn / tên người giữ số, hoặc dãy số (≥ 3) nằm trong số nào đó (gõ liền hay có cách đều khớp) */
-export const custHit = (q: string, x: Parameters<typeof phonesOf>[0] & { name: string }) => {
+export const custHit = (q: string, x: Parameters<typeof phonesOf>[0] & { name: string; nick?: string; alias?: string; mst?: string; orgName?: string }) => {
   const d = dg(q);
-  if (d.length >= 3 && d.length === q.replace(/[\s.]/g, '').length) return phonesOf(x).some((p) => dg(p.n).includes(d));
-  const t = norm(q).split(/\s+/).filter(Boolean), h = norm(x.name + ' ' + phoneText(x));
+  if (d.length >= 3 && d.length === q.replace(/[\s.]/g, '').length) return phonesOf(x).some((p) => dg(p.n).includes(d)) || dg(x.mst ?? '').includes(d); /* KHG-1: cả MST */
+  const t = norm(q).split(/\s+/).filter(Boolean), h = norm(custKey(x) + ' ' + phoneText(x)); /* BDH-1 C4 + KHG-1: tên gọi khác / cũ, tên gợi nhớ, MST */
   return t.every((k) => h.includes(k));
 };
 /* nợ ròng khách ↔ NCC liên kết: khách nợ tiệm − tiệm nợ NCC */

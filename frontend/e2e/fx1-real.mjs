@@ -35,7 +35,7 @@ try {
   while (await pg.locator('[data-modal]').count()) { await kb.press('Escape'); await w(200); }
   await pg.evaluate(() => { location.hash = '#/bao-gia'; }); await pg.waitForSelector('[aria-label="Danh sách phiếu"]');
   await pg.locator('[aria-label="Danh sách phiếu"] > button', { hasText: q.no }).click(); await w(600);
-  await pg.click('#q-print'); await w(800);
+  await pg.getByTestId('q-more').click(); await pg.click('#q-print'); await w(800);
   ok((await pg.locator('.prt').first().innerText()).includes('Bóng RĐ 15W ' + T), 'in báo giá: có hàng tự do');
   while (await pg.locator('[data-modal]').count()) { await kb.press('Escape'); await w(200); }
   await pg.getByRole('button', { name: /Khách chốt: lập bill ở POS/ }).click(); await w(2000);

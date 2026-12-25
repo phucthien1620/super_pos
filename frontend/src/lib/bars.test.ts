@@ -54,3 +54,14 @@ describe('HH-3 tìm một phần mã vạch / Mã số', () => {
     expect(codeShow(p, 'keo', 'Keo dán ống')).toBeNull();
   });
 });
+
+describe('MV mã cũ: không phân biệt hoa thường', () => {
+  const p = { id: 'y', name: 'Băng keo', no: 'HH00020', units: [{ n: 'cuộn', f: 1 }, { n: 'cây', f: 10 }], bars: [{ c: 'sp000123', u: 'cuộn', k: '', src: 'cu' }, { c: 'SP000123C', u: 'cây', k: '', src: 'cu' }] } as unknown as Product;
+  it('gõ tìm / quét mã cũ ra đúng đơn vị, ghi "mã cũ"', () => {
+    expect(codeHit(p, 'SP0001', '')).toBe(true);
+    expect(codeHit(p, 'sp0001', '')).toBe(true);
+    expect(codeShow(p, 'SP0001', '')).toEqual({ lb: 'mã cũ', a: '', b: 'sp0001', c: '23' });
+    expect(findBar([p], 'SP000123')).toEqual({ p, k: null, u: 'cuộn' });
+    expect(findBar([p], 'sp000123c')).toEqual({ p, k: null, u: 'cây' });
+  });
+});

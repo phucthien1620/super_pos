@@ -14,6 +14,7 @@ import { Modal } from '../ui/Modal';
 import { NumInput } from '../ui/NumInput';
 import { histOf, usePos } from './usePos';
 import { khLabel, khNow, pmDate } from '../lib/sup';
+import { hoWho, pmOf, pmPick } from '../lib/bgl';
 
 type Row = { key?: number; pid: string; vid: string | null; unit: string; qty: number; list: number; cur?: number; pick: number };
 type How = 'g' | 't' | 'l';
@@ -26,7 +27,10 @@ export function SupModal({ mode, focus = 0, onClose, onCut, onMode }: { mode: 'c
     ? histOf(b).map((x, k) => { const r = { pid: x.pid, vid: x.vid, unit: x.unit, qty: k === focus ? 1 : 0 }; const list = listOf(r); return { ...r, list, pick: list }; })
     : b.lines.map((l) => { const cur = calc(l, g).unitPrice; return { key: l.key, pid: l.pid, vid: l.vid, unit: l.unit, qty: l.qty, list: listOf(l), cur, pick: cur }; }));
   const [cur, setCur] = useState(focus), [open, setOpen] = useState<Record<number, boolean>>({});
-  const sup = (r: Row) => support(b.cust, r, g, 100);
+  /* GMH-1 W1: lọc Mua cho (khách này từng mua hộ người khác) · Tất cả / Chính khách / Cho X; ≥ 5 người → ô chọn */
+  const ho = hoWho(b.cust), [f, setF] = useState('');
+  const memOf = (r: Row) => { const k = `${r.pid}|${r.vid ?? ''}|${r.unit}`; return ho.length ? pmPick(b.cust, k, f) : pmOf(b.cust, b.buyer, k); };
+  const sup = (r: Row) => support(b.cust, r, g, 100, memOf(r));
   const changed = (r: Row) => (hist ? r.qty > 0 : r.pick !== r.cur);
   const n = rows.filter(changed).length;
   const set = (k: number, x: Partial<Row>) => setRows((rs) => rs.map((r, i) => (i === k ? { ...r, ...x, qty: x.qty ?? (hist && !r.qty && x.pick != null ? 1 : r.qty) } : r)));
@@ -73,7 +77,7 @@ export function SupModal({ mode, focus = 0, onClose, onCut, onMode }: { mode: 'c
 
   const th = 'py-1.5 px-1.5 font-medium text-[11.5px] text-muted text-right whitespace-nowrap';
   return (
-    <Modal size="lg" title={<span className="inline-flex flex-wrap items-center gap-2"><BadgeDollarSign className="size-4" />Hỗ trợ giá · {b.cust.name}
+    <Modal ce size="lg" title={<span className="inline-flex flex-wrap items-center gap-2"><BadgeDollarSign className="size-4" />Hỗ trợ giá · {b.cust.name}
       {/* P6: một bảng, 2 chế độ (Alt+C / Alt+H) */}
       <span className="inline-flex gap-1" role="radiogroup" aria-label="Chế độ" data-testid="pm-mode">
         <button role="radio" aria-checked={!hist} className={`btn sm ${hist ? '' : 'pri'}`} data-k="c" disabled={!b.lines.length} onClick={() => onMode('cart')}>Giỏ hiện tại ({b.lines.length})</button>
@@ -88,7 +92,13 @@ export function SupModal({ mode, focus = 0, onClose, onCut, onMode }: { mode: 'c
       </>}>
       <div onKeyDown={keys}>
         {!mgr && <div className="alert warn mb-1.5" data-testid="pm-role"><div>Đang ở vai trò <b>Nhân viên</b>: ẩn cột Vốn, giá NCC, sàn, gợi ý giữ tỷ suất và lãi (CST-01). Chọn vai trò <b>Chủ</b> hoặc <b>Người nhà</b> trong menu ☰ để xem đủ.</div></div>}
-        <p className="text-[11.5px] text-muted m-0 mb-1.5">↑↓ đổi dòng · gõ số = giá chọn{hist && ' · gõ SL để thêm'} · Enter dòng dưới · <kbd>Alt+→</kbd> / <kbd>Alt+←</kbd> các lần mua trước · <kbd>Alt+G</kbd> lần trước{mgr && <> · <kbd>Alt+T</kbd> giữ tỷ suất</>} · <kbd>Alt+L</kbd> niêm yết · thêm <kbd>Shift</kbd> = mọi dòng · <kbd>Ctrl+Enter</kbd> {hist ? 'thêm vào giỏ' : 'áp'}</p>
+        {ho.length > 0 && <div className="flex flex-wrap items-center gap-1 mb-1.5" data-testid="pm-cho"><span className="text-[11.5px] text-muted">Mua cho</span>
+          {ho.length < 5
+            ? <span role="radiogroup" aria-label="Mua cho" className="inline-flex flex-wrap gap-1">{[{ id: '', n: 'Tất cả' }, { id: 'self', n: 'Chính ' + b.cust.name.split(' – ')[0] }, ...ho.map((x) => ({ id: x.id, n: 'Cho ' + x.n }))].map((x) =>
+              <button key={x.id} role="radio" aria-checked={f === x.id} className={`btn sm ${f === x.id ? 'pri' : ''}`} data-cho={x.id} onClick={() => setF(x.id)}>{x.n}</button>)}</span>
+            : <select className="fld !w-auto !h-7" aria-label="Mua cho" data-testid="pm-cho-sel" value={f} onChange={(e) => setF(e.target.value)}>
+              <option value="">Tất cả</option><option value="self">Chính {b.cust.name.split(' – ')[0]}</option>{ho.map((x) => <option key={x.id} value={x.id}>Cho {x.n}</option>)}</select>}</div>}
+        <p className="text-[11.5px] text-muted m-0 mb-1.5 max-sm:hidden">↑↓ đổi dòng · gõ số = giá chọn{hist && ' · gõ SL để thêm'} · Enter dòng dưới · <kbd>Alt+→</kbd> / <kbd>Alt+←</kbd> các lần mua trước · <kbd>Alt+G</kbd> lần trước{mgr && <> · <kbd>Alt+T</kbd> giữ tỷ suất</>} · <kbd>Alt+L</kbd> niêm yết · thêm <kbd>Shift</kbd> = mọi dòng · <kbd>Ctrl+Enter</kbd> {hist ? 'thêm vào giỏ' : 'áp'}</p>
         <div className="overflow-auto border border-line rounded-lg max-sm:border-0">
           <table className="w-full text-[12.5px] border-collapse sm:min-w-[760px] max-sm:block" data-testid="pmt">
             <thead className="bg-surface-2 max-sm:hidden"><tr className="border-b border-line">
@@ -111,7 +121,7 @@ export function SupModal({ mode, focus = 0, onClose, onCut, onMode }: { mode: 'c
                   </td>
                   {/* Lần trước: giá · khung lúc bán · ngày đủ năm (n ngày trước) · SL · bill giảm · đổi nhóm giá · ▸ các lần trước */}
                   <td className={td + ' max-sm:col-span-2'} data-testid="pm-last">{lb('Lần trước')}{t ? <>
-                    <b className="num">{fmt(t.p)}</b> · <span className={t.k ? '' : 'text-muted text-[11.5px]'} data-testid="pm-kh">{khLabel(t)}</span>
+                    <b className="num">{fmt(t.p)}</b> · <span className={t.k ? '' : 'text-muted text-[11.5px]'} data-testid="pm-kh">{khLabel(t)}</span>{t.cho && <span className="tag ml-1" data-testid="pm-for">cho {t.cho}</span>}
                     {t.bd ? <span className="tag ml-1" title={`Bill đó giảm cả bill ${String(t.bd).replace('.', ',')}%: khách thật trả ≈ ${fmt(Math.round(t.p * (1 - t.bd / 100)))}`}>bill giảm {String(t.bd).replace('.', ',')}%</span> : null}
                     <div className="text-[11px] text-muted font-normal">{dt!.full} ({dt!.ago} ngày trước) · {String(t.q).replace('.', ',')} {r.unit}</div>
                     {t.k?.g && t.k.g !== g && <div className="text-[11px] font-bold" data-testid="pm-grp">lần trước {t.k.g}, nay {g}</div>}
@@ -131,10 +141,10 @@ export function SupModal({ mode, focus = 0, onClose, onCut, onMode }: { mode: 'c
                     <span className="inline-flex items-center gap-1.5 whitespace-nowrap"><NumInput money id={'pm-p-' + k} autoFocus={!hist && k === focus} aria-label={'Giá chọn ' + p.name} value={r.pick} className={`fld !h-7 !w-24 text-right num font-bold ${low ? '!border-danger !border-2' : ''}`}
                       live={(v) => set(k, { pick: v ?? 0 })} onCommit={(v) => set(k, { pick: v ?? 0 })} onFocus={(e) => { setCur(k); e.target.select(); }} />
                       {mgr && <span className={`text-[11.5px] num ${m != null && m < 0 ? 'text-danger' : 'text-muted'}`} data-testid="pm-m">{m == null ? '' : 'lãi ' + (m < 0 ? '⛔ ' : '') + pc(m)}</span>}</span>
-                    <div className="flex justify-end max-sm:justify-start gap-0.5 mt-0.5">
-                      {t && <button className="btn sm !h-5 !px-1.5 !text-[10.5px]" tabIndex={-1} title={`Giá lần trước ${fmt(t.p)} (Alt+G)`} onClick={() => pick(k, 'g')}>G</button>}
-                      {mgr && s.sug && <button className="btn sm !h-5 !px-1.5 !text-[10.5px]" tabIndex={-1} title={`Giữ tỷ suất lần trước: ${fmt(s.sug)} (Alt+T)`} onClick={() => pick(k, 't')}>T</button>}
-                      <button className="btn sm !h-5 !px-1.5 !text-[10.5px]" tabIndex={-1} title={`Niêm yết ${fmt(s.list)} (Alt+L)`} onClick={() => pick(k, 'l')}>L</button>
+                    <div className="flex flex-wrap justify-end max-sm:justify-start gap-0.5 mt-0.5">
+                      {t && <button className="btn sm !h-5 !px-1.5 !text-[10.5px]" tabIndex={-1} title={`Giá lần trước ${fmt(t.p)} (Alt+G)`} onClick={() => pick(k, 'g')}>Lần trước</button>}
+                      {mgr && s.sug && <button className="btn sm !h-5 !px-1.5 !text-[10.5px]" tabIndex={-1} title={`Giữ tỷ suất lần trước: ${fmt(s.sug)} (Alt+T)`} onClick={() => pick(k, 't')}>Giữ lãi</button>}
+                      <button className="btn sm !h-5 !px-1.5 !text-[10.5px]" tabIndex={-1} title={`Niêm yết ${fmt(s.list)} (Alt+L)`} onClick={() => pick(k, 'l')}>Niêm yết</button>
                     </div>
                     {low && <div className="text-[11px] text-danger font-normal">dưới sàn{!mgr && ': cần PIN'}</div>}
                   </td>
@@ -144,7 +154,7 @@ export function SupModal({ mode, focus = 0, onClose, onCut, onMode }: { mode: 'c
                   <tr key={k + '-' + j} className="bg-surface-2 text-[11.5px] max-sm:block" data-testid="pm-sub"><td className="max-sm:hidden" /><td colSpan={mgr ? 5 : 4} className="py-0.5 px-1.5 max-sm:block">
                     {j ? 'Lần ' + (j + 1) : 'Lần trước'} · {d.full} · {String(x.q).replace('.', ',')} {r.unit} · <button className="btn sm !h-6 font-bold num" data-take={j} title="Lấy giá này làm Giá chọn"
                       onClick={(e) => { e.stopPropagation(); set(k, { pick: x.p }); setCur(k); pos.toast(`Giá chọn = giá lần ${d.full}: ${fmt(x.p)}`); }}>{fmt(x.p)}</button> · {khLabel(x)}
-                    {x.bd ? ` · bill giảm ${String(x.bd).replace('.', ',')}%` : ''}{mgr && x.c != null && ` · vốn lúc đó ${cf(x.c)}`}{x.hd && ` · HĐ ${x.hd}`}</td></tr>); }) : []),
+                    {x.bd ? ` · bill giảm ${String(x.bd).replace('.', ',')}%` : ''}{mgr && x.c != null && ` · vốn lúc đó ${cf(x.c)}`}{x.hd && ` · HĐ ${x.hd}`}{x.cho && ` · mua cho ${x.cho}`}</td></tr>); }) : []),
               ];
             })}</tbody>
           </table>

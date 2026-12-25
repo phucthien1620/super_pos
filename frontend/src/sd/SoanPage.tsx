@@ -3,8 +3,11 @@
    Quét mã / gõ tên → chọn loại, đơn vị, SL hoặc lượng nhỏ (200g, 1 xị), ghi chú dòng; chọn khách; 📨 GỬI QUẦY TÍNH TIỀN (quầy nào rảnh / quầy cụ thể).
    Không thấy giá, tổng, nợ, vốn (máy chủ không gửi; "Được xem giá bán" thì có giá niêm yết). Tab Đơn đã gửi: chờ · đang tính · đã thanh toán HĐ · trả lại sửa.
    F2 ô tìm · ↑↓ Enter chọn · Esc xoá ô tìm · Alt+K khách · Alt+G / Ctrl+Enter gửi. ponytail: chưa quét bằng camera (máy quét / gõ mã). */
+import { tbC } from '../ui/tab';
+import { Empty } from '../ui/Empty';
+import { sure } from '../ui/Sure';
 import { useQuery } from '@tanstack/react-query';
-import { Lock, UserRoundCog } from 'lucide-react';
+import { Lock, UserRoundCog, NotebookPen, Send, UserSearch, Pencil, StickyNote, Plus } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { keyBtn, useHardKeys, usePageKeys } from '../ui/Keys';
 import { store } from '../data/mock';
@@ -17,7 +20,8 @@ import { anchors, parseQty } from '../lib/small';
 import type { Attr, Bar, Category, Product } from '../lib/types';
 import { natural, vn } from '../lib/variant';
 import { usePos } from '../pos/usePos';
-import { Modal } from '../ui/Modal';
+import { K, Modal } from '../ui/Modal';
+import { ScanBtn } from '../ui/Scan';
 
 type St3 = 'con' | 'sap' | 'het';
 export interface SdProd { id: string; code: string; name: string; alias: string; spec: string; cat: string; barcode: string; bars: Bar[]; brand: string; units: { n: string; f: number }[]; saleUnit: string;
@@ -37,7 +41,7 @@ const qtyOf = (l: SdLine) => l.as || String(l.qty).replace('.', ',') + ' ' + l.u
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const EMPTY: Draft = { lines: [], cust: null, edit: null };
 
-export function SoanPage() {
+export function SoanPage({ top }: { top?: React.ReactNode } = {}) { /* NV-5: top = thanh thẻ của màn nhân viên kỹ thuật */
   const pos = usePos(), s = useSession(), me = s.me!;
   const cat = useQuery({ queryKey: ['sd-cat', me.id], queryFn: () => api.get<Cat>('sd/cat'), staleTime: 60_000, refetchInterval: 120_000 });
   const ord = useQuery({ queryKey: ['sd-orders', me.id], queryFn: () => api.get<{ orders: SdOrder[]; quays: { may: string; quay: string; user: string }[] }>('sd/orders'), refetchInterval: 3000 });
@@ -54,7 +58,7 @@ export function SoanPage() {
   useEffect(() => {
     for (const o of orders) {
       const was = last.current.get(o.id);
-      if (was && was !== o.st) pos.toast(o.st === 'dang' ? `🧾 ${o.by} đang tính đơn ${sdCust(o.cust, cs)}` : o.st === 'xong' ? `✔ Đơn ${sdCust(o.cust, cs)} đã thanh toán HĐ ${o.hd}` : o.st === 'tra' ? `↩ ${o.by.split(' · ')[0]} trả lại đơn: “${o.back}”` : `⏳ Đơn ${sdCust(o.cust, cs)} chờ tính tiền`);
+      if (was && was !== o.st) pos.toast(o.st === 'dang' ? `${o.by} đang tính đơn ${sdCust(o.cust, cs)}` : o.st === 'xong' ? `✔ Đơn ${sdCust(o.cust, cs)} đã thanh toán HĐ ${o.hd}` : o.st === 'tra' ? `↩ ${o.by.split(' · ')[0]} trả lại đơn: “${o.back}”` : `⏳ Đơn ${sdCust(o.cust, cs)} chờ tính tiền`);
       last.current.set(o.id, o.st);
     }
   }, [ord.data]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -107,32 +111,35 @@ export function SoanPage() {
   if (!C || !sd) return <div className="fixed inset-0 grid place-items-center text-muted" data-testid="sd-loading">{cat.isError ? <div className="text-center">Không tải được danh mục: {errMsg(cat.error)}<br /><button className="btn mt-2" onClick={() => cat.refetch()}>Thử lại</button></div> : 'Đang tải danh mục…'}</div>;
   return (
     <div className="min-h-dvh flex flex-col bg-bg" data-testid="sd">
+      {top}
       <header className="flex flex-wrap items-center gap-1.5 px-3 py-1.5 border-b border-line bg-surface">
         <b>Soạn đơn</b>
         <input className="fld !h-7 !w-36 text-[12px]" aria-label="Tên máy này" data-testid="sd-may" value={quay} onChange={(e) => setQ2(e.target.value)} onBlur={() => quay.trim() && setQuay(quay)} title="Tên máy — quầy thấy đơn gửi từ máy này" />
-        <span className="tag solid" data-testid="sd-who">{me.name} · chỉ soạn, không thu tiền</span>
+        <span className="tag solid" data-testid="sd-who">{me.name} · {me.kt ? 'kỹ thuật' : 'chỉ soạn'}, không thu tiền</span>
         <span className="flex-1" />
         <button className="btn sm ghost" onClick={s.switchUser} title="Đổi người dùng (Alt+U)"><UserRoundCog />Đổi người</button>
         <button className="btn sm ghost" onClick={s.lock} title="Khoá máy (Alt+L)"><Lock />Khoá</button>
       </header>
       <div className="flex gap-1 px-3 pt-1.5" role="tablist">
-        <button role="tab" aria-selected={tab === 'new'} className={`btn flex-1 min-h-11 ${tab === 'new' ? 'pri' : ''}`} data-testid="t-new" onClick={() => setTab('new')}>📝 Soạn đơn</button>
-        <button role="tab" aria-selected={tab === 'sent'} className={`btn flex-1 min-h-11 ${tab === 'sent' ? 'pri' : ''}`} data-testid="t-sent" onClick={() => setTab('sent')}>📤 Đơn đã gửi <b className="badge" data-testid="sd-n">{nOpen}</b></button>
+        <button role="tab" aria-selected={tab === 'new'} className={tbC(tab === 'new') + ' flex-1 justify-center'} data-testid="t-new" onClick={() => setTab('new')}><NotebookPen className="size-4" aria-hidden />Soạn đơn</button>
+        <button role="tab" aria-selected={tab === 'sent'} className={tbC(tab === 'sent') + ' flex-1 justify-center'} data-testid="t-sent" onClick={() => setTab('sent')}><Send className="size-4" aria-hidden />Đơn đã gửi <b className="badge" data-testid="sd-n">{nOpen}</b></button>
       </div>
       <main className="flex-1 w-full max-w-[1100px] mx-auto px-3 pt-2 pb-24">
         {tab === 'sent' ? <div data-testid="sd-sent">
-          {!orders.length && <div className="text-center text-muted py-8">Chưa gửi đơn nào</div>}
+          {!orders.length && <Empty title="Chưa gửi đơn nào" act={<button className="btn pri" onClick={() => setTab('new')}><Plus />Soạn đơn</button>}>Đơn gửi quầy hiện ở đây, kèm quầy đang tính tiền.</Empty>}
           {orders.map((o) => <div key={o.id} data-oid={o.id} className={`rounded-lg border-2 p-2 mb-2 bg-surface ${o.st === 'xong' ? 'border-dashed border-line opacity-75' : 'border-fg'}`}>
             <div className="flex gap-2 items-center"><b className="flex-1 min-w-0">{sdCust(o.cust, cs)}</b><span className="text-[11.5px] text-muted">{ago(o.at)}</span></div>
-            <div data-testid="sd-st"><b>{o.st === 'cho' ? `⏳ Chờ tính tiền · ${o.to ? ord.data?.quays.find((x) => x.may === o.to)?.quay ?? 'quầy đã chọn' : 'quầy nào rảnh'}` : o.st === 'dang' ? `🧾 Đang tính (${o.by})` : o.st === 'xong' ? `✔ Đã thanh toán HĐ ${o.hd}` : `↩ Trả lại sửa · ${o.by.split(' · ')[0]}: “${o.back}”`}</b></div>
+            <div data-testid="sd-st"><b>{o.st === 'cho' ? `Chờ tính tiền · ${o.to ? ord.data?.quays.find((x) => x.may === o.to)?.quay ?? 'quầy đã chọn' : 'quầy nào rảnh'}` : o.st === 'dang' ? `Đang tính (${o.by})` : o.st === 'xong' ? `✔ Đã thanh toán HĐ ${o.hd}` : `↩ Trả lại sửa · ${o.by.split(' · ')[0]}: “${o.back}”`}</b></div>
             <div className="text-[11.5px] text-muted">{o.lines.map((l) => `${lineName(l)} × ${qtyOf(l)}`).join(' · ')}</div>
-            {o.st === 'tra' && <button className="btn pri mt-1.5 min-h-11" data-testid="sd-fix" onClick={() => fix(o)}>✎ Sửa lại rồi gửi</button>}
+            {o.st === 'tra' && <button className="btn pri mt-1.5 min-h-11" data-testid="sd-fix" onClick={() => fix(o)}><Pencil />Sửa lại rồi gửi</button>}
           </div>)}
         </div> : <>
           {editing && <div className="alert warn !flex items-center gap-2 mb-1.5" data-testid="sd-editing">✎ Đang sửa đơn bị trả lại: “{editing.back}”<span className="flex-1" /><button className="btn sm" onClick={() => setSd(EMPTY)}>Bỏ sửa</button></div>}
-          <button className="btn w-full !justify-start min-h-12 text-[15px]" data-testid="sd-cust" onClick={() => setDlg('cu')}>👤 Khách:&nbsp;<b>{sdCust(D.cust, cs)}</b>&nbsp;▾<kbd className="ml-auto text-[11px] text-muted">Alt+K</kbd></button>
+          <button className="btn w-full !justify-start min-h-12 text-[15px]" data-testid="sd-cust" onClick={() => setDlg('cu')}><UserSearch />Khách:&nbsp;<b>{sdCust(D.cust, cs)}</b>&nbsp;▾<kbd className="ml-auto text-[11px] text-muted">Alt+K</kbd></button>
           <input ref={qRef} id="sd-q" className="fld mt-2 !min-h-12 text-[16px]" autoFocus autoComplete="off" placeholder="Quét mã / gõ tên hàng · F2" aria-label="Tìm hàng" value={q}
             onChange={(e) => { setQ(e.target.value); setHi(0); }} onKeyDown={qKey} />
+          {/* QM-1: quét bằng camera → mã vào ô tìm + Enter → hộp số lượng (khung tự đóng) */}
+          <div className="flex justify-end mt-1"><ScanBtn className="!h-11 !w-11" target="#sd-q" items={() => P.map((p) => ({ id: p.id, k: null, name: p.name, key: p.code, text: [p.alias, p.spec, p.brand].filter(Boolean).join(' '), codes: [p.code, p.barcode, ...p.bars.map((b) => b.c)].filter(Boolean) }))} /></div>
           <div className="grid gap-2.5 mt-1.5 min-[900px]:grid-cols-2">
             <div className={`min-[900px]:border-r min-[900px]:border-dashed min-[900px]:border-line min-[900px]:pr-2.5 ${q.trim() ? '' : 'max-[899px]:hidden'}`}>
               <div className="text-[11.5px] text-muted my-1">{q.trim() ? `${hits.length} kết quả · ↑↓ Enter chọn` : 'Hàng đầu danh mục'}</div>
@@ -142,7 +149,7 @@ export function SoanPage() {
                 : <div className="text-center text-muted py-6">Không thấy hàng. Ghi tên vào lời nhắn khi gửi để quầy thêm.</div>}</div>
             </div>
             <div className={q.trim() ? 'max-[899px]:hidden' : ''}>
-              <div className="flex items-center gap-1.5"><b className="flex-1">Đã soạn · {D.lines.length} dòng</b>{D.lines.length > 0 && <button className="btn sm ghost" onClick={() => { if (confirm('Xoá hết hàng đã soạn?')) edit((x) => ({ ...x, lines: [] })); }}>Xoá hết</button>}</div>
+              <div className="flex items-center gap-1.5"><b className="flex-1">Đã soạn · {D.lines.length} dòng</b>{D.lines.length > 0 && <button className="btn sm ghost" data-testid="sd-clr" onClick={() => void sure(`Xoá ${D.lines.length} dòng đã soạn?`, { d: 'Khách đang chọn giữ nguyên.', ok: 'Xoá hết', bad: true }).then((y) => { if (y) edit((x) => ({ ...x, lines: [] })); })}>Xoá hết</button>}</div>
               <div data-testid="sd-lines">{D.lines.length ? D.lines.map((l, i) => { const p = byId(l.pid); return <SdRow key={i + '|' + l.pid + l.vid + l.qty + l.as} l={l} name={lineName(l)} st={p ? (l.vid ? p.variants?.st3[l.vid] : p.st3) : undefined} price={p ? priceTxt(p, l.vid) : null}
                 onQty={(d) => qty(i, d)} onSet={(v) => qtySet(i, v)} onNote={(n) => edit((x) => ({ ...x, lines: x.lines.map((y, j) => (j === i ? { ...y, note: n } : y)) }))} onDel={() => edit((x) => ({ ...x, lines: x.lines.filter((_, j) => j !== i) }))} />; })
                 : <div className="text-center text-muted py-6">Chưa có hàng. Quét / gõ tên ở ô tìm.</div>}</div>
@@ -152,9 +159,9 @@ export function SoanPage() {
         </>}
       </main>
       <footer className="fixed inset-x-0 bottom-0 z-30 flex items-center gap-2 border-t-2 border-fg bg-surface px-3 py-2">
-        {tab === 'sent' ? <button className="btn pri flex-1 min-h-14 text-[16px]" onClick={() => setTab('new')}>＋ SOẠN ĐƠN MỚI</button> : <>
+        {tab === 'sent' ? <button className="btn pri flex-1 min-h-14 text-[16px]" onClick={() => setTab('new')}><Plus />SOẠN ĐƠN MỚI</button> : <>
           <span className="text-[11.5px] text-muted max-w-[40%]">{sdCust(D.cust, cs)}<br />{D.lines.length} dòng</span>
-          <button className="btn pri flex-1 min-h-14 text-[16px]" data-testid="sd-send" disabled={!D.lines.length} onClick={() => setDlg('send')}>📨 GỬI QUẦY TÍNH TIỀN</button></>}
+          <button className="btn pri flex-1 min-h-14 text-[16px]" data-testid="sd-send" disabled={!D.lines.length} onClick={() => setDlg('send')}><Send />GỬI QUẦY TÍNH TIỀN</button></>}
       </footer>
       {it && <ItemModal p={it} cats={C.cats} pv={priceTxt} onClose={() => setIt(null)} onAdd={(l) => {
         edit((x) => {
@@ -183,7 +190,7 @@ function SdRow({ l, name, st, price, onQty, onSet, onNote, onDel }: { l: SdLine;
         <button className="btn !w-11 !h-11 !rounded-l-none" aria-label="Tăng" onClick={() => onQty(1)}>＋</button>
       </div>
       <div className="col-span-2 flex flex-wrap gap-1.5 items-center">
-        {nt == null ? <button className="btn sm" onClick={() => setNt(l.note)}>📝 {l.note || 'Ghi chú dòng'}</button>
+        {nt == null ? <button className="btn sm" onClick={() => setNt(l.note)}><StickyNote />{l.note || 'Ghi chú dòng'}</button>
           : <input className="fld !h-8 flex-1 min-w-[160px]" autoFocus aria-label="Ghi chú dòng" value={nt} placeholder="VD: lấy loại tay gạt" onChange={(e) => setNt(e.target.value)}
             onBlur={() => { onNote(nt.trim()); setNt(null); }} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); else if (e.key === 'Escape') { e.stopPropagation(); setNt(null); } }} />}
         <button className="btn sm ghost" onClick={onDel}>✕ Bỏ</button>
@@ -205,7 +212,7 @@ function ItemModal({ p, cats, pv, onClose, onAdd }: { p: SdProd; cats: Category[
   };
   const enter = (e: React.KeyboardEvent) => { if (e.key === 'Enter') { e.preventDefault(); add(); } };
   return (
-    <Modal size="sm" title={p.name} onClose={onClose} footer={<><button className="btn" onClick={onClose}>Huỷ</button><button className="btn pri xl" data-testid="it-add" onClick={add}>THÊM VÀO ĐƠN · Enter</button></>}>
+    <Modal ce size="sm" title={p.name} onClose={onClose} footer={<><button className="btn" onClick={onClose}>Huỷ</button><button className="btn pri xl" data-testid="it-add" onClick={add}>THÊM VÀO ĐƠN<K>Enter</K></button></>}>
       <div data-testid="sd-it">
         <p className="text-[11.5px] text-muted mt-0">{p.spec}</p>
         {ks.length > 0 && <><span className="lbl">Chọn loại</span><div className="flex flex-wrap gap-1 max-h-[220px] overflow-auto" role="radiogroup">{ks.map((k) =>
@@ -253,7 +260,7 @@ function SendModal({ D, cs, quays, quay, onClose, onSent }: { D: Draft; cs: SdCu
     catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
   };
   return (
-    <Modal size="sm" title="Gửi quầy tính tiền" onClose={onClose} footer={<><button className="btn" onClick={onClose}>Huỷ</button><button className="btn pri xl" data-testid="sd-go" disabled={busy} onClick={() => void go()}>GỬI</button></>}>
+    <Modal ce fit size="sm" title="Gửi quầy tính tiền" onClose={onClose} footer={<><button className="btn" onClick={onClose}>Huỷ</button><button className="btn pri xl" data-testid="sd-go" disabled={busy} onClick={() => void go()}>GỬI</button></>}>
       <div data-testid="sd-to">
         <p className="text-[11.5px] text-muted mt-0">{sdCust(D.cust, cs)} · {D.lines.length} dòng{D.edit != null ? ' · gửi lại đơn đã sửa' : ''}</p>
         <div role="radiogroup" className="flex flex-col gap-1">{[{ may: '', quay: 'Quầy nào rảnh', user: '' }, ...quays].map((c) => <label key={c.may} className="flex items-center gap-2 rounded border border-line px-2 py-1.5 min-h-11 cursor-pointer">

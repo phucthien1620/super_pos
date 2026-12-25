@@ -14,7 +14,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
   await pg.goto(URL + '?fresh'); await pg.waitForSelector('[data-pid]');
   await role('chu');
   await pg.getByRole('button', { name: 'Mở menu chức năng' }).click(); await w();
-  await pg.getByRole('button', { name: 'Tài chính · Sổ quỹ' }).click(); await w(500);
+  await pg.getByRole('button', { name: 'Sổ quỹ', exact: true }).click(); await w(500);
   ok(/#\/so-quy/.test(pg.url()) && (await pg.getByTestId('sq-mock').count()) === 1, '☰ › Tài chính · Sổ quỹ → #/so-quy (bản giả: báo cần máy chủ)');
   await pg.evaluate(() => { location.hash = '#/'; }); await w(500);
   await pg.evaluate(() => document.activeElement?.blur()); await kb.press('Alt+t'); await w(400);

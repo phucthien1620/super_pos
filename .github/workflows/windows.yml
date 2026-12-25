@@ -1,0 +1,131 @@
+# WIN-1 · Kiểm bản Windows trên máy Windows của GitHub (xuat-github.sh chép file này vào .github/workflows/windows.yml).
+# Dựng thư mục SuperPOS (build.ps1) → cài vào C:\spos-data → chạy thật (PostgreSQL + waitress + Caddy HTTPS) → e2e trình duyệt.
+# Kết quả tóm tắt ghi thành "annotation" (::notice / ::error) để đọc được qua API công khai, không cần đăng nhập.
+name: Windows (WIN-1)
+on:
+  push:
+    branches: [main]
+    paths: ['backend/**', 'frontend/**', 'deploy/windows/**', '.github/workflows/windows.yml']
+  workflow_dispatch:
+
+jobs:
+  win:
+    runs-on: windows-2022
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      PYTHONUTF8: '1'
+      OUT: C:\spos-out
+      DATA: C:\spos-data
+      SUITES: auth persist sale3a-real pos3b-real items5-real
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Giờ Việt Nam cho cả máy (Chromium trên Windows theo giờ hệ thống)
+        run: tzutil /s "SE Asia Standard Time"
+
+      - uses: actions/cache@v4
+        with:
+          path: C:\spos-out\dl
+          key: win-dl-${{ hashFiles('deploy/windows/build.ps1') }}
+
+      - name: Dựng thư mục SuperPOS
+        id: build
+        run: deploy/windows/build.ps1 -Out $env:OUT
+
+      - name: Cài (init) + bật
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $py = "$env:OUT\SuperPOS\python\python.exe"
+          "204816" | & $py "$env:OUT\SuperPOS\spos_win.py" --data $env:DATA init --ip 127.0.0.1 --owner "Chủ" --pin-stdin
+          if ($LASTEXITCODE -ne 0) { echo "::error title=init::spos_win.py init lỗi $LASTEXITCODE"; exit 1 }
+          Start-Process -FilePath $py -ArgumentList "$env:OUT\SuperPOS\spos_win.py", "--data", $env:DATA, "start" -RedirectStandardOutput C:\start.log -RedirectStandardError C:\start.err -WindowStyle Hidden
+          $ok = $false
+          foreach ($i in 1..90) {
+            try { $r = Invoke-WebRequest https://localhost/api/v1/auth/users -SkipCertificateCheck -TimeoutSec 5; if ($r.StatusCode -eq 200) { $ok = $true; break } } catch {}
+            Start-Sleep 2
+          }
+          Get-Content C:\start.log, C:\start.err
+          if (-not $ok) { echo "::error title=start::máy chủ không lên sau 3 phút"; exit 1 }
+          echo "::notice title=start::máy chủ Windows lên, https://localhost trả 200"
+
+      - name: Tin chứng chỉ gốc Caddy (giống cài lên máy quầy)
+        run: |
+          certutil -f -addstore Root "$env:DATA\caddy\caddy\pki\authorities\local\root.crt"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Thêm người dùng mẫu (như real.sh)
+        run: |
+          $code = "from core.models import User`nfor n, r in [('Cô Hoa', 'nha'), ('Lan', 'nv'), ('Hùng', 'nv')]:`n    u = User(name=n, role=r); u.set_pin('204816'); u.save()"
+          & "$env:OUT\SuperPOS\python\python.exe" "$env:OUT\SuperPOS\spos_win.py" --data $env:DATA manage shell -c $code
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: e2e trình duyệt trên https://localhost
+        working-directory: frontend
+        env:
+          REAL_URL: https://localhost/
+          API_URL: https://localhost
+          TZ: Asia/Ho_Chi_Minh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $env:NODE_EXTRA_CA_CERTS = "$env:DATA\caddy\caddy\pki\authorities\local\root.crt"
+          npx playwright install chromium | Out-Null
+          node e2e/seed.mjs 2>&1 | Tee-Object -FilePath C:\e2e.log
+          if ($LASTEXITCODE -ne 0) { echo "::error title=seed::seed.mjs lỗi"; exit 1 }
+          $fail = 0
+          foreach ($s in $env:SUITES.Split(' ')) {
+            "=== $s" | Tee-Object -FilePath C:\e2e.log -Append
+            node "e2e/$s.mjs" 2>&1 | Tee-Object -FilePath C:\e2e.log -Append
+            if ($LASTEXITCODE -ne 0) { $fail++; echo "::error title=e2e $s::bộ $s ĐỎ" } else { echo "::notice title=e2e $s::bộ $s qua" }
+          }
+          exit $fail
+
+      - name: pytest backend trên Windows (SQLite)
+        if: always() && steps.build.outcome == 'success'
+        working-directory: backend
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $py = "$env:OUT\SuperPOS\python\python.exe"
+          & $py -m pip install -q --disable-pip-version-check pytest pytest-django
+          & $py -m pytest -q -p no:cacheprovider 2>&1 | Tee-Object -FilePath C:\pytest.log
+          $code = $LASTEXITCODE
+          $last = (Get-Content C:\pytest.log | Select-Object -Last 1)
+          if ($code -ne 0) {
+            Select-String -Path C:\pytest.log -Pattern '^FAILED|^ERROR' | Select-Object -First 30 | ForEach-Object { echo "::error title=pytest::$($_.Line)" }
+            echo "::error title=pytest tổng::$last"
+          } else { echo "::notice title=pytest::$last" }
+          exit $code
+
+      - name: Tóm tắt lỗi (annotation)
+        if: always()
+        run: |
+          function Ann([string]$file, [string]$title, [int]$n = 25) {
+            if (Test-Path $file) {
+              $t = (Get-Content $file -Tail $n) -join "`n"
+              $t = $t.Replace('%', '%25').Replace("`r", '').Replace("`n", '%0A')
+              echo "::warning title=$title::$t"
+            }
+          }
+          if (Test-Path C:\e2e.log) {
+            Select-String -Path C:\e2e.log -Pattern '^FAIL|Error:|^===' | Select-Object -First 40 | ForEach-Object { $_.Line } | Out-File C:\e2e-fail.log
+            Ann C:\e2e-fail.log "e2e: các dòng FAIL" 40
+          }
+          Ann "$env:DATA\logs\backend.log" "backend.log (cuối)"
+          Ann "$env:DATA\logs\caddy.log" "caddy.log (cuối)" 10
+          Ann "$env:DATA\logs\postgres.log" "postgres.log (cuối)" 10
+          Ann C:\start.log "start.log" 10
+          Ann C:\start.err "start.err" 15
+
+      - name: Lưu bộ chạy thử (zip)
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: SuperPOS-win
+          path: C:\spos-out\SuperPOS-win.zip
+          retention-days: 14

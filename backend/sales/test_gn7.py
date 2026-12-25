@@ -15,7 +15,9 @@ def test_gn7(shop):  # noqa: F811
     me = next(d['id'] for d in lan.get(S).json()['drivers'] if d['name'] == 'Chủ')
     for p in pgs[:2]:
         assert lan.post(S, {'no': p, 'do': 'start', 'drv': me}, format='json').status_code == 200
-    assert lan.post(S, {'no': pgs[0], 'do': 'done', 'got': 24000}, format='json').status_code == 200  # như nay: chờ nộp
+    assert lan.post(S, {'no': pgs[0], 'do': 'done', 'got': 24000, 'may': 'Quầy thử'}, format='json').status_code == 200  # như nay: chờ nộp
+    e = Ship.objects.get(no=pgs[0]).log[-1]
+    assert (e['st'], e['by'], e['may']) == ('nop', 'Lan', 'Quầy thử')  # GN-11 ai bấm · máy nào
     r = lan.post(S, {'no': pgs[1], 'do': 'done', 'got': 24000, 'nop': {'acc': 'tm'}}, format='json')
     assert r.status_code == 403 and Ship.objects.get(no=pgs[1]).st == 'dang'  # nhân viên: không ghi gì
     j = chu.post(S, {'no': pgs[1], 'do': 'done', 'got': 24000, 'nop': {'acc': 'tm', 'how': 'du'}}, format='json').json()

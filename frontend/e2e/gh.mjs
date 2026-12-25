@@ -20,20 +20,20 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
   if (!(await pg.inputValue('#sh-p'))) await pg.fill('#sh-p', '0903 000 412');
   if (!(await pg.inputValue('#sh-a'))) await pg.fill('#sh-a', '12 Lê Lợi');
   await pg.click('#sh-ok'); await w(400);
-  ok(/hẹn Chiều mai/.test(await pg.locator('[role=status]').innerText()), `${W}: lưu → "hẹn Chiều mai"`);
+  ok(/hẹn Chiều mai/.test(await pg.locator('[role=status], [data-testid=toast-err]').innerText()), `${W}: lưu → "hẹn Chiều mai"`);
   await kb.press('F8'); await pg.waitForSelector('[data-testid=sh-when]');
   ok(await pg.locator('#sh-when-d-mai').getAttribute('aria-checked') === 'true' && await pg.locator('#sh-when-p-Chiều').getAttribute('aria-pressed') === 'true', `${W}: mở lại: Mai + Chiều đang chọn`);
   await pg.fill('#sh-when-t', '9h'); await w(100); await pg.click('#sh-ok'); await w(400);
-  ok(/hẹn 09:00 mai/.test(await pg.locator('[role=status]').innerText()), `${W}: gõ "9h" → 09:00`);
+  ok(/hẹn 09:00 mai/.test(await pg.locator('[role=status], [data-testid=toast-err]').innerText()), `${W}: gõ "9h" → 09:00`);
   /* không cần gõ ":" : 1430 → 14:30, rời ô thì hiện lại 14:30; bàn phím số trên điện thoại */
   await kb.press('F8'); await pg.waitForSelector('[data-testid=sh-when]');
   ok(await pg.locator('#sh-when-t').getAttribute('inputmode') === 'numeric', `${W}: ô giờ mở bàn phím số`);
   await pg.fill('#sh-when-t', '1430'); await pg.locator('#sh-n').focus(); await w(100);
   ok(await pg.inputValue('#sh-when-t') === '14:30' && !(await pg.getByTestId('sh-when').getByRole('alert').count()), `${W}: gõ "1430" → ô hiện 14:30`);
   await pg.click('#sh-ok'); await w(400);
-  ok(/hẹn 14:30 mai/.test(await pg.locator('[role=status]').innerText()), `${W}: lưu → "hẹn 14:30 mai"`);
+  ok(/hẹn 14:30 mai/.test(await pg.locator('[role=status], [data-testid=toast-err]').innerText()), `${W}: lưu → "hẹn 14:30 mai"`);
   await kb.press('F8'); await pg.waitForSelector('[data-testid=sh-when]'); await pg.fill('#sh-when-t', '930'); await pg.click('#sh-ok'); await w(400);
-  ok(/hẹn 09:30 mai/.test(await pg.locator('[role=status]').innerText()), `${W}: gõ "930" → 09:30`);
+  ok(/hẹn 09:30 mai/.test(await pg.locator('[role=status], [data-testid=toast-err]').innerText()), `${W}: gõ "930" → 09:30`);
   /* IN-1 / IN-2: Mẫu in */
   await pg.goto(URL + '#/mau-in'); await w(400);
   if (W < 800) { const t = pg.locator('[data-t="Bill khách"]'); await t.scrollIntoViewIfNeeded(); }

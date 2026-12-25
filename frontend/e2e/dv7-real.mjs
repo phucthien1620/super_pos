@@ -69,7 +69,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     ok(/dich-vu\?sc=/.test(await pg.evaluate(() => location.hash)) && await card(A).isVisible(), `${W}: ↓ Enter mở đúng phiếu ${A} ở Dịch vụ`);
     /* 3 · Chủ báo giá từ Việc cần làm */
     await login('Chủ');
-    const nb = +(await pg.locator('[data-testid=topbar] [data-k=z] .badge-dot').innerText().catch(() => '0'));
+    const nb = +(await pg.locator('[data-testid=topbar] [data-testid=tb-tra] .badge-dot').innerText().catch(() => '0')); /* PSX-1: số gộp trên Tra cứu ▾ */
     if (W >= 640) ok(nb >= 3, `${W}: nút Sửa / BH có số món cần làm (${nb})`);
     await kb.press('Alt+j'); await w(900);
     const row = pg.locator(`[data-rid="cb${A}-1"]`);

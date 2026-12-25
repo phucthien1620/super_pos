@@ -16,7 +16,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
   pg.on('pageerror', (e) => errs.push(e.message)); pg.on('dialog', (d) => d.accept());
   const w = (t = 300) => pg.waitForTimeout(t), kb = pg.keyboard, ev = (f, a) => pg.evaluate(f, a), txt = (s) => pg.locator(s).first().innerText();
   const P = (id) => ev((i) => { const p = window.__spos.products.find((x) => x.id === i); return p && JSON.parse(JSON.stringify(p)); }, id);
-  const toast = async () => (await pg.locator('[role=status]').allTextContents()).join(' ');
+  const toast = async () => (await pg.locator('[role=status], [data-testid=toast-err]').allTextContents()).join(' ');
   const pick = async (q, ids) => { await pg.fill('#q', q); await w(400); for (const id of ids) await pg.locator(`#sp-t tr[data-id="${id}"]:not([data-vid]) input[type=checkbox]`).first().check(); await w(200); };
   const pin = async () => { await pg.waitForSelector('#pin-in'); await pg.fill('#pin-in', '1234'); await kb.press('Enter'); await w(600); };
   const row = (id) => txt(`[data-testid=g-match] tr[data-row="${id}"]`);

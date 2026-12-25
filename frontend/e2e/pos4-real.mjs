@@ -21,7 +21,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
   pg.on('pageerror', (e) => errs.push(e.message));
   const esc = async () => { while (await pg.locator('[data-modal]').count()) { await kb.press('Escape'); await w(200); } };
   const ta = () => pg.locator(`[data-pid="${A}"]`).first(), tb = () => pg.locator(`[data-pid="${B}"]`).first();
-  const one = (t, s) => t.locator(s).evaluate((e) => new Set([...e.getClientRects()].map((r) => Math.round(r.top))).size <= 1 && e.getBoundingClientRect().height <= 17); /* POS-7: dòng ghi chú cao 16px */
+  const one = (t, s) => t.locator(s).evaluate((e) => new Set([...e.getClientRects()].map((r) => Math.round(r.top))).size <= 1 && e.getBoundingClientRect().height <= 21); /* POS-7: dòng ghi chú cao 20px (2026-11-20: 16px cắt dấu chồng Ổ Ắ Ữ) */
   try {
     await pg.goto(BASE + '#/'); await w(1200);
     await pg.waitForSelector('[data-testid=login]');
@@ -41,7 +41,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     ok(await nt.locator('svg').count() === 1 && await nt.evaluate((e) => { const c = getComputedStyle(e); return c.backgroundColor !== 'rgba(0, 0, 0, 0)' && parseFloat(c.borderLeftWidth) >= 3 && c.borderLeftColor === c.color && e.dataset.lv === 'warn'; }),
       `${W}: POS-7: ghi chú có biểu tượng + nền + vạch trái 3px, Lưu ý vạch đỏ cùng màu chữ`);
     if (process.env.SHOT) await ta().screenshot({ path: `${process.env.SHOT}/pos7-${W}.png` });
-    ok(await one(ta(), '[data-testid=t-nt]') && await one(ta(), '[data-testid=t-al]'), `${W}: mỗi dòng một dòng (≤ 17px), không xuống hàng`);
+    ok(await one(ta(), '[data-testid=t-nt]') && await one(ta(), '[data-testid=t-al]'), `${W}: mỗi dòng một dòng (≤ 21px), không xuống hàng`);
     ok(await nt.locator('.truncate').evaluate((e) => e.scrollWidth > e.clientWidth) && /không giao buổi trưa/.test(await nt.getAttribute('title')) && /bình nóng lạnh/.test(await al.getAttribute('title')), `${W}: chữ dài cắt …, title có đủ chữ`);
     ok(/gọi là:/.test(await al.innerText()), `${W}: dòng tên lóng "gọi là: …"`);
     ok(!(await tb().locator('[data-testid=t-nt], [data-testid=t-al]').count()), `${W}: hàng không có ghi chú / tên lóng: không thêm dòng`);
@@ -51,7 +51,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     await pg.getByTestId('dsp').click(); await w(); await pg.getByTestId('dsp-al').uncheck(); await w(); await kb.press('Escape'); await w();
     ok(!(await ta().getByTestId('t-al').count()) && await ta().getByTestId('t-nt').count() === 1, `${W}: tắt tên phụ: hết dòng tên lóng, ghi chú còn`);
     await ta().focus(); await kb.press('Enter'); await w(600);
-    ok(/Hàng ghi chú P4/.test(await pg.locator('[role=status]').allTextContents().then((x) => x.join(' ')).catch(() => '')) || await pg.locator('[data-testid=line]').count() >= 1, `${W}: Enter trên ô vẫn thêm hàng vào giỏ`);
+    ok(/Hàng ghi chú P4/.test(await pg.locator('[role=status], [data-testid=toast-err]').allTextContents().then((x) => x.join(' ')).catch(() => '')) || await pg.locator('[data-testid=line]').count() >= 1, `${W}: Enter trên ô vẫn thêm hàng vào giỏ`);
   } catch (e) { ok(false, `${W}: lỗi ${e.message.split('\n')[0]}`); }
   await ctx.close();
 }

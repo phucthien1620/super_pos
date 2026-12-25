@@ -32,26 +32,35 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
     await pg.waitForSelector('[data-testid=login]', { state: 'detached' }); await w(1500); await esc();
     if (W === 1440) {
       /* 1 · Combo mới (bán kèm) */
-      await pg.click('#b-cb'); await w();
-      await pg.fill('#cb-name', 'Bộ thử bán kèm ' + T);
-      await pg.fill('#cb-p-0', 'Bộ đóng sẵn thử ' + T); await w();
-      ok(await pg.getByTestId('cb-err-row').count() === 1, 'thành phần là combo → chặn "combo không chứa combo khác"');
-      await pg.fill('#cb-p-0', 'Keo thử combo ' + T); await w();
+      await pg.getByTestId('b-new-more').click(); await pg.getByTestId('b-cb').click(); await pg.waitForSelector('#cb-p-0'); await w();
+      ok(await pg.evaluate(() => document.activeElement?.id === 'cb-p-0') && await pg.locator('[data-testid=cb-row]').count() === 2 && /Công thức & giá/.test(await pg.getByTestId('card-2').innerText()),
+        'CBX-1: Combo mới mở hộp Hàng hoá, khung 2 Thành phần & giá có 2 dòng trống, con trỏ ở ô thành phần đầu');
+      await pg.fill('#e-name', 'Bộ thử bán kèm ' + T);
+      await pg.fill('#cb-p-0', 'Bộ đóng sẵn thử ' + T); await w(); await pg.press('#cb-p-0', 'Enter'); await w(300);
+      ok(await pg.getByTestId('cb-err-row').count() === 0, 'SX-1: thành phần là combo đóng sẵn trong combo bán kèm → không chặn (hàng trộn sẵn)');
+      await pg.click('#cb-pack'); await w();
+      ok(await pg.getByTestId('cb-err-row').count() === 1, 'bật Có tồn riêng → chặn "combo không chứa combo khác"');
+      await pg.click('#cb-virt'); await w();
+      await pg.fill('#cb-p-0', 'cx ' + T); await w(); /* người dùng 2026-11-21: tìm thành phần như POS — gõ Mã SP (không dấu, tách chữ) */
+      ok(/Keo thử combo/.test(await pg.locator('#cb-p-0-l [role=option]').first().innerText().catch(() => '')), 'ô thành phần: gõ Mã SP "cx …" → gợi ý Keo thử combo đứng đầu');
+      await pg.press('#cb-p-0', 'Enter'); await w(300);
+      ok(await pg.inputValue('#cb-p-0') === 'Keo thử combo ' + T && await pg.evaluate(() => document.activeElement?.id === 'cb-q-0'), 'Enter chọn → ô hiện tên hàng, con trỏ sang ô SL');
       await pg.fill('#cb-q-0', '2'); await pg.press('#cb-q-0', 'Enter'); await w();
       ok(await pg.locator('[data-testid=cb-row]').count() === 2 && await pg.evaluate(() => document.activeElement?.id === 'cb-p-1'), 'Enter ở ô SL → thêm dòng, con trỏ ở ô hàng mới');
-      await pg.fill('#cb-p-1', 'Co thử combo ' + T); await w(); await pg.fill('#cb-q-1', '10');
-      await pg.fill('#cb-price', '75000'); await w();
-      ok(await pg.getByTestId('cb-neg').count() === 1 && /70\.000/.test(await pg.getByTestId('cb-sum').innerText()), 'tổng lẻ 70.000 < giá 75.000 → ⚠ lợi âm');
-      await pg.fill('#cb-price', '60000'); await w();
-      await kb.press('Control+Enter'); await w(1500);
-      ok(!(await pg.locator('[data-modal]').count()), 'Ctrl+Enter lưu combo trên máy chủ');
+      await pg.fill('#cb-p-1', 'Co thử combo ' + T); await w(); await pg.press('#cb-p-1', 'Enter'); await w(300); await pg.fill('#cb-q-1', '10');
+      await pg.fill('[data-card="2"] #e-base', '75000'); await kb.press('Tab'); await w();
+      ok(!(await pg.getByTestId('cb-low').count()) && /\+5\.000/.test(await pg.getByTestId('cb-vs').innerText()) && /70\.000/.test(await pg.getByTestId('cb-sum').innerText()), 'CB-2: tổng lẻ 70.000 < giá 75.000 → "So với mua lẻ +5.000", không ⚠ (chỉ báo khi dưới vốn)');
+      await pg.fill('[data-card="2"] #e-base', '60000'); await kb.press('Tab'); await w();
+      ok(!(await pg.locator('#e-addv').count()) && !(await pg.locator('#u-add').count()), 'CBX-1: combo không có "+ Thêm loại", không thêm đơn vị phụ');
+      await kb.press('Control+Enter'); await w(2000);
+      ok(!(await pg.locator('[data-testid=ed]').count()), 'Ctrl+Enter lưu combo (một nút LƯU của hộp Hàng hoá)');
       const b1 = (await call('GET', 'catalog')).products.find((p) => p.name === 'Bộ thử bán kèm ' + T);
       vid = b1?.id ?? '';
       ok(b1 && b1.cb && !b1.cb.pack && b1.cb.items.length === 2 && b1.cb.items[1].q === 10, 'máy chủ có combo bán kèm 2 thành phần');
     }
     await pg.fill('#q', 'thử'); await w(800);
     const r1 = await row('Bộ thử bán kèm ' + T).innerText(), kx = (await st(X)).stock, ky = (await st(Y)).stock, nb = Math.min(Math.floor(kx / 2), Math.floor(ky / 10));
-    ok(/Combo · bán kèm/.test(r1) && r1.includes(nb + ' bộ') && /ít nhất: Keo thử combo/.test(r1), `${W}: dòng combo bán kèm: nhãn + "${nb} bộ · ít nhất: Keo" (keo ${kx} ÷ 2)`);
+    ok(/Công thức · làm khi bán/.test(r1) && r1.includes(nb + ' bộ') && /ít nhất: Keo thử combo/.test(r1), `${W}: dòng combo bán kèm: nhãn + "${nb} bộ · ít nhất: Keo" (keo ${kx} ÷ 2)`);
     ok((await row('Bộ đóng sẵn thử ' + T).innerText()).includes('ghép thêm được ' + Math.min(kx, Math.floor(ky / 2))), `${W}: bộ đóng sẵn: tồn + "ghép thêm được ${Math.min(kx, Math.floor(ky / 2))}"`);
     ok(await noX('main, table') && await oneLine('[data-testid=cb-st] b, td .whitespace-nowrap'), `${W}: bảng Hàng hoá có combo không tràn, số không ngắt dòng`);
     if (W === 1440) {
@@ -62,18 +71,18 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
       const b = await st(B2), x = await st(X);
       ok(b.stock === 3 && x.stock === 7, `Đóng 1 bộ: bộ 2 → ${b.stock}, keo 8 → ${x.stock}`);
       await pg.evaluate((id) => document.getElementById(id)?.click(), 'qv_' + X); await w();
-      ok(/Thuộc combo/.test(await pg.getByTestId('qv-body').innerText()) && /Bộ thử bán kèm/.test(await pg.getByTestId('cb-in').innerText()), 'xem nhanh hàng lẻ: Thuộc combo liệt kê 2 combo');
+      ok(/Có trong công thức/.test(await pg.getByTestId('qv-body').innerText()) && /Bộ thử bán kèm/.test(await pg.getByTestId('cb-in').innerText()), 'xem nhanh hàng lẻ: Thuộc combo liệt kê 2 combo');
     } else {
-      await row('Bộ thử bán kèm ' + T).getByTestId('cb-ed-btn').click(); await w();
-      ok(await noX('[data-modal] [data-testid=cb-ed]') && await oneLine('[data-testid=cb-sum] b'), '390: hộp sửa combo không tràn, số không ngắt dòng');
-      await esc();
+      await row('Bộ thử bán kèm ' + T).getByTestId('cb-ed-btn').click(); await pg.waitForSelector('[data-testid=cb-ed]'); await w();
+      ok(await noX('[data-testid=cb-ed]') && await oneLine('[data-testid=cb-sum] b'), '390: khung thành phần combo trong hộp Hàng hoá không tràn, số không ngắt dòng');
+      await kb.press('Escape'); await w(400);
     }
     /* 2 · POS */
     await pg.evaluate(() => { location.hash = '#/'; }); await w(1200); await esc();
     await pg.fill('[aria-label="Tìm hàng"]', 'thử ' + T); await w(600);
     const t2 = await pg.locator(`[data-pid="${B2}"]`).first().innerText();
     const sb = (await st(B2)).stock;
-    ok(/Combo/.test(t2) && t2.includes(`Còn ${sb} bộ`), `${W}: ô bộ đóng sẵn: nhãn Combo + "Còn ${sb} bộ"`);
+    ok(/Công thức/.test(t2) && t2.includes(`Còn ${sb} bộ`), `${W}: ô bộ đóng sẵn: nhãn Combo + "Còn ${sb} bộ"`);
     if (W === 1440) {
       for (let i = 0; i < 4; i++) { await pg.locator(`[data-pid="${B2}"]`).first().click(); await w(250); }
       await pg.waitForSelector('[data-testid=cb-ask]', { timeout: 3000 }).catch(() => {});
@@ -81,7 +90,8 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
       await kb.press('Enter'); await w();
       ok(/đóng thêm 1 bộ/.test(await pg.getByTestId('ln-cb').innerText()), 'Enter = đồng ý → dòng giỏ ghi "+ đóng thêm 1 bộ"');
       await pg.locator(`[data-pid="${vid}"]`).first().click(); await w();
-      ok(/2 lon Keo thử combo/.test(await pg.locator('[data-testid=ln-kids]').last().innerText()), 'giỏ: combo bán kèm có dòng con "2 lon Keo…"');
+      const lk0 = pg.locator('[data-testid=ln-kids]').last();
+      ok(await lk0.locator('[data-kq="0"]').inputValue() === '2' && /lon Keo thử combo/.test(await lk0.innerText()), 'giỏ: combo bán kèm có dòng con "2 | lon Keo…" (SX-1: SL sửa được)');
       const x0 = (await st(X)).stock, y0 = (await st(Y)).stock;
       await kb.press('F9'); await pg.waitForSelector('#py-ok'); await w(); await pg.locator('#py-ok').click(); await pg.waitForSelector('[data-testid=rcp-saved]');
       const b = await st(B2), x = await st(X), y = await st(Y);
@@ -92,7 +102,7 @@ for (const [W, H] of [[1440, 900], [390, 844]]) {
       /* 3 · trả lẻ 1 cái co của dòng bán kèm */
       await pg.evaluate((no) => { location.hash = '#/?hd=' + no; }, inv.no); await w(800); /* Sổ chứng từ → Hoá đơn lọc đúng số */
       await pg.getByTestId('h-list').getByText('HĐ ' + inv.no).first().click(); await w();
-      await pg.getByRole('button', { name: 'Đổi / Trả' }).first().click(); await w();
+      await pg.getByRole('button', { name: /^Đổi \/ Trả/ }).first().click(); await w();
       const lk = pg.locator('[data-testid=rt-kids] [data-rk="1:1"]');
       await lk.locator('input').first().fill('1'); await w();
       const sug = Math.round(60000 * 30000 / 70000 / 10);
