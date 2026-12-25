@@ -22,7 +22,23 @@
 	}
 }
 
-# http://… → https:// đúng cổng (tự chuyển của Caddy bỏ mất cổng khi HTTPS_PORT khác 443). Đợt 2: thêm trang /chung-chi ở đây.
+# HTTP thường: chỉ có trang cài chứng chỉ (máy quầy / điện thoại chưa tin HTTPS thì vào đây trước), còn lại → https:// đúng cổng
+# (tự chuyển của Caddy bỏ mất cổng khi HTTPS_PORT khác 443). Chứng chỉ gốc không chứa khoá bí mật: công khai trong tiệm được.
 http:// {
-	redir https://{host}{$HTTPS_SUFFIX}{uri} 308
+	handle /chung-chi {
+		root * "{$SPOS_WIN}"
+		rewrite * /chung-chi.html
+		templates
+		file_server
+	}
+	handle /chung-chi-tiem.crt {
+		root * "{$SPOS_CA}"
+		rewrite * /root.crt
+		header Content-Type application/x-x509-ca-cert
+		header Content-Disposition "attachment; filename=chung-chi-tiem.crt"
+		file_server
+	}
+	handle {
+		redir https://{host}{$HTTPS_SUFFIX}{uri} 308
+	}
 }

@@ -1,25 +1,34 @@
-"""WIN-1 · Super POS chạy thẳng trên Windows (không Docker): PostgreSQL + backend (waitress) + Caddy.
+"""WIN-1 · Super POS chạy thẳng trên Windows (không Docker): PostgreSQL + backend (waitress) + Caddy + sao lưu + Google Drive.
 
 Bố cục bộ cài (thư mục gốc = nơi đặt file này):
-  python\\  pgsql\\  caddy\\caddy.exe  app\\backend\\  app\\web\\  Caddyfile  spos_win.py
-Dữ liệu (mặc định %ProgramData%\\SuperPOS): config.env (bí mật + địa chỉ), db\\, media\\, backups\\, bkreq\\, logs\\, caddy\\
+  python\\  pgsql\\  caddy\\caddy.exe  rclone\\rclone.exe  app\\backend\\  app\\web\\  Caddyfile  spos_win.py  backup.py  quanly.py
+  winsw.exe (WinSW: biến "start --dich-vu" thành dịch vụ Windows)  chung-chi.html
+Dữ liệu (mặc định %ProgramData%\\SuperPOS): config.env (bí mật + địa chỉ), db\\, media\\, backups\\, bkreq\\, logs\\, caddy\\, rclone\\
 Đường dẫn không ghi vào config.env: tính lại mỗi lần chạy, nên dời / cập nhật chương trình không phải sửa cấu hình.
+
+Hai dịch vụ Windows (đợt 2): SuperPOS-DB = PostgreSQL (pg_ctl register, tài khoản NetworkService) · SuperPOS = "start --dich-vu"
+(WinSW) trông 4 tiến trình con: waitress, Caddy, vòng sao lưu, vòng Drive; một con chết → thoát → WinSW bật lại cả nhóm.
 
 Lệnh:
   init  --ip IP [--https-port 443] [--owner TÊN --pin-stdin]   tạo cấu hình + CSDL (+ Chủ)
-  start                                                          chạy cả ba phần, Ctrl+C để dừng
+  start [--dich-vu]                                              chạy mọi phần, Ctrl+C để dừng (--dich-vu: CSDL là dịch vụ riêng)
   chay-thu                                                       hỏi IP / Chủ / PIN nếu chưa có, rồi start
   manage <lệnh manage.py…>                                       chạy lệnh Django với đúng cấu hình
+  dichvu cai|go|trangthai|batlai                                 cài / gỡ / xem / khởi động lại 2 dịch vụ (quyền quản trị)
+  saoluu · khoiphuc FILE [--yes] · doi-ip IP · gom-nhat-ky · drive-cai · drive-thu
+  backup-loop · cloud-loop                                       (start tự chạy, không gọi tay)
 Thử trên Linux: đặt SPOS_PG_BIN, SPOS_CADDY, SPOS_APP (thư mục có backend/ + web/) để dùng bản Linux.
 """
 import argparse
-import getpass
+import gzip
 import os
 import secrets
+import shutil
 import socket
 import subprocess
 import sys
 import time
+import zipfile
 from pathlib import Path
 
 WIN = os.name == 'nt'
@@ -30,8 +39,11 @@ CADDY = Path(os.environ.get('SPOS_CADDY', ROOT / 'caddy' / f'caddy{EXE}'))
 APP = Path(os.environ.get('SPOS_APP', ROOT / 'app'))
 CADDYFILE = Path(os.environ.get('SPOS_CADDYFILE', ROOT / 'Caddyfile'))
 DEFAULT_DATA = Path(os.environ.get('ProgramData', r'C:\ProgramData')) / 'SuperPOS' if WIN else Path.home() / '.spos-win'
+RCLONE = Path(os.environ.get('SPOS_RCLONE', ROOT / 'rclone' / f'rclone{EXE}'))
+WINSW = ROOT / 'winsw.exe'
 PG_PORT = '55432'  # riêng, tránh đụng PostgreSQL khác có sẵn trên máy
 API = os.environ.get('SPOS_API', '127.0.0.1:8000')
+SVC_DB, SVC = 'SuperPOS-DB', 'SuperPOS'
 
 
 def say(*a):
@@ -54,6 +66,7 @@ class Data:
         self.cfg = self.root / 'config.env'
         self.db = self.root / 'db'
         self.logs = self.root / 'logs'
+        self.pg_port = PG_PORT
 
     def conf(self):
         if not self.cfg.exists():
@@ -67,6 +80,8 @@ class Data:
         e.update(c)
         e.update(POSTGRES_HOST='127.0.0.1', POSTGRES_PORT=PG_PORT, MEDIA_ROOT=str(self.root / 'media'),
                  BACKUP_DIR=str(self.root / 'backups'), BKREQ_DIR=str(self.root / 'bkreq'),
+                 BACKUP_STATUS=str(self.root / 'bkreq' / 'status'),  # B5 + GD-1: backend đọc status / cloud do backup.py ghi
+                 BACKUP_CMD=f'"{sys.executable}" "{APP / "backend" / "backupreq.py"}"',  # B6: gửi yêu cầu qua bkreq như bản Docker
                  PYTHONUTF8='1', PYTHONIOENCODING='utf-8', DJANGO_DEBUG='0')
         e.pop('DJANGO_SETTINGS_MODULE', None)
         return e
@@ -76,8 +91,20 @@ class Data:
         e = dict(os.environ)
         e.update(SITE_ADDRESS=c['SITE_ADDRESS'], DEFAULT_SNI=c['DEFAULT_SNI'], HTTPS_PORT=c.get('HTTPS_PORT', '443'),
                  HTTP_PORT=c.get('HTTP_PORT', '80'), HTTPS_SUFFIX=origin('', c.get('HTTPS_PORT', '443'))[8:], SPOS_WEB=(APP / 'web').as_posix(), SPOS_API=API,
-                 XDG_DATA_HOME=str(self.root / 'caddy'), XDG_CONFIG_HOME=str(self.root / 'caddy-cfg'))
+                 XDG_DATA_HOME=str(self.root / 'caddy'), XDG_CONFIG_HOME=str(self.root / 'caddy-cfg'),
+                 SPOS_WIN=ROOT.as_posix(), SPOS_CA=self.root_crt().parent.as_posix())  # trang http://<IP>/chung-chi
         return e
+
+    def set_conf(self, **kv):
+        """Sửa vài khoá trong config.env, giữ nguyên các dòng khác (và chú thích)."""
+        lines, seen = self.cfg.read_text(encoding='utf-8').splitlines(), set()
+        for i, ln in enumerate(lines):
+            k = ln.split('=', 1)[0].strip()
+            if '=' in ln and not ln.lstrip().startswith('#') and k in kv:
+                lines[i] = f'{k}={kv[k]}'
+                seen.add(k)
+        lines += [f'{k}={v}' for k, v in kv.items() if k not in seen]
+        self.cfg.write_text('\n'.join(lines) + '\n', encoding='utf-8')
 
     def root_crt(self):
         return self.root / 'caddy' / 'caddy' / 'pki' / 'authorities' / 'local' / 'root.crt'
@@ -149,6 +176,13 @@ def origin(host, port):
     return f'https://{host}' + ('' if port == '443' else f':{port}')
 
 
+def addr_conf(ip, https_port):
+    """4 khoá theo IP máy chủ (init + đổi IP)."""
+    hosts = list(dict.fromkeys([ip, 'localhost', '127.0.0.1']))
+    return {'SITE_ADDRESS': ', '.join(dict.fromkeys([ip, 'localhost'])), 'DEFAULT_SNI': ip,
+            'DJANGO_ALLOWED_HOSTS': ','.join(hosts), 'DJANGO_CSRF_ORIGINS': ','.join(origin(h, https_port) for h in hosts)}
+
+
 def init(d, ip, https_port=None, owner=None, pin_stdin=False, http_port=None):
     for sub in ('db', 'media', 'backups', 'bkreq', 'logs', 'caddy', 'caddy-cfg'):
         (d.root / sub).mkdir(parents=True, exist_ok=True)
@@ -157,14 +191,10 @@ def init(d, ip, https_port=None, owner=None, pin_stdin=False, http_port=None):
     else:
         https_port = pick_port(https_port, (443, 8443, 9443), 'HTTPS')
         http_port = pick_port(http_port, (80, 8080, 8081, 9080), 'HTTP')
-        hosts = [ip, 'localhost', '127.0.0.1']
-        hosts = list(dict.fromkeys(hosts))
         c = {
             'DJANGO_SECRET_KEY': secrets.token_urlsafe(48), 'PIN_PEPPER': secrets.token_urlsafe(48), 'PIN_PEPPER_VERSION': '1',
             'POSTGRES_DB': 'superpos', 'POSTGRES_USER': 'superpos', 'POSTGRES_PASSWORD': secrets.token_urlsafe(24),
-            'SITE_ADDRESS': ', '.join(h for h in dict.fromkeys([ip, 'localhost'])), 'DEFAULT_SNI': ip,
-            'HTTPS_PORT': https_port, 'HTTP_PORT': http_port,
-            'DJANGO_ALLOWED_HOSTS': ','.join(hosts), 'DJANGO_CSRF_ORIGINS': ','.join(origin(h, https_port) for h in hosts),
+            **addr_conf(ip, https_port), 'HTTPS_PORT': https_port, 'HTTP_PORT': http_port, 'BACKUP_KEEP': '14',
         }
         body = '# Super POS · cấu hình máy chủ Windows. KHÔNG gửi file này cho ai (có khoá PIN + mật khẩu CSDL).\n'
         d.cfg.write_text(body + ''.join(f'{k}={v}\n' for k, v in c.items()), encoding='utf-8')
@@ -187,7 +217,9 @@ def init(d, ip, https_port=None, owner=None, pin_stdin=False, http_port=None):
         if r.returncode != 0:
             sys.exit(f'initdb lỗi (mã {r.returncode}):\n' + ilog.read_text(encoding='utf-8', errors='replace')[-1500:])
         with open(d.db / 'postgresql.conf', 'a', encoding='utf-8') as f:
-            f.write(f"\n# Super POS\nport = {PG_PORT}\nlisten_addresses = '127.0.0.1'\n")
+            # nhật ký vào db\\log, 7 file xoay vòng theo thứ (dịch vụ Windows không có cửa sổ để in ra)
+            f.write(f"\n# Super POS\nport = {PG_PORT}\nlisten_addresses = '127.0.0.1'\nlogging_collector = on\n"
+                    "log_filename = 'postgresql-%a.log'\nlog_truncate_on_rotation = on\nlog_rotation_age = 1d\nlog_rotation_size = 0\n")
     started = pg_start(d)
     try:
         import psycopg
@@ -231,31 +263,53 @@ def trust_root(d):
             'Trusted Root Certification Authorities')
 
 
-def start(d):
+def wait_port(port, secs):
+    t = time.time() + secs
+    while time.time() < t:
+        try:
+            with socket.create_connection(('127.0.0.1', int(port)), 2):
+                return True
+        except OSError:
+            time.sleep(1)
+    return False
+
+
+def start(d, service=False):
     c = d.conf()
-    pg_start(d)
+    if service:  # CSDL là dịch vụ SuperPOS-DB (khởi động trước, WinSW <depend>): chỉ chờ, không tự bật (pg_ctl trong dịch vụ hay lỗi)
+        if not wait_port(PG_PORT, 120):
+            say(f'CSDL (dịch vụ {SVC_DB}) chưa chạy sau 2 phút: thoát để WinSW thử lại')
+            return 1
+        started = False
+    else:
+        started = pg_start(d)
     procs = []
     try:
         manage(d, 'migrate', '--noinput', '-v0')
-        say('bật máy chủ phần mềm (waitress)…')
-        blog = open(d.logs / 'backend.log', 'a', encoding='utf-8')
-        names = ['máy chủ phần mềm (backend.log)', 'web HTTPS Caddy (caddy.log)']
-        procs.append(subprocess.Popen([sys.executable, '-m', 'waitress', f'--listen={API}', '--threads=16', '--channel-timeout=300',
-                                       'config.wsgi:application'], cwd=APP / 'backend', env=d.env(), stdout=blog, stderr=subprocess.STDOUT))
-        say('bật web HTTPS (Caddy)…')
-        clog = open(d.logs / 'caddy.log', 'a', encoding='utf-8')
-        procs.append(subprocess.Popen([str(CADDY), 'run', '--config', str(CADDYFILE), '--adapter', 'caddyfile'],
-                                      env=d.caddy_env(), stdout=clog, stderr=subprocess.STDOUT))
+        me = [sys.executable, str(ROOT / 'spos_win.py'), '--data', str(d.root)]
+        kids = [  # (tên, file nhật ký, lệnh, thư mục, môi trường)
+            ('máy chủ phần mềm', 'backend.log', [sys.executable, '-m', 'waitress', f'--listen={API}', '--threads=16', '--channel-timeout=300',
+                                                 'config.wsgi:application'], APP / 'backend', d.env()),
+            ('web HTTPS Caddy', 'caddy.log', [str(CADDY), 'run', '--config', str(CADDYFILE), '--adapter', 'caddyfile'], None, d.caddy_env()),
+            ('sao lưu', 'backup.log', [*me, 'backup-loop'], None, None),
+            ('Google Drive', 'cloud.log', [*me, 'cloud-loop'], None, None),
+        ]
+        for name, log, cmd, cwd, env in kids:
+            say(f'bật {name}…')
+            procs.append(subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+                                          stdout=open(d.logs / log, 'a', encoding='utf-8'), stderr=subprocess.STDOUT))
         trust_root(d)
         url = origin(c['DEFAULT_SNI'], c.get('HTTPS_PORT', '443'))
-        say(f'ĐANG CHẠY. Mở trên máy quầy: {url}   (Ctrl+C để dừng; nhật ký ở {d.logs})')
+        hp = c.get('HTTP_PORT', '80')
+        say(f'ĐANG CHẠY. Mở trên máy quầy: {url} · cài chứng chỉ: http://{c["DEFAULT_SNI"]}{"" if hp == "80" else ":" + hp}/chung-chi'
+            + ('' if service else f'   (Ctrl+C để dừng; nhật ký ở {d.logs})'))
         while all(p.poll() is None for p in procs):
             time.sleep(1)
-        for n, p in zip(names, procs):
+        for (name, log, *_), p in zip(kids, procs):
             if p.poll() is not None:
-                f = d.logs / n.split('(')[1].rstrip(')')
+                f = d.logs / log
                 tail = f.read_text(encoding='utf-8', errors='replace')[-800:] if f.exists() else ''
-                say(f'DỪNG: {n} thoát (mã {p.returncode}). Cuối {f}:\n{tail}')
+                say(f'DỪNG: {name} ({log}) thoát (mã {p.returncode}). Cuối {f}:\n{tail}')
         return 1
     except KeyboardInterrupt:
         say('đang dừng…')
@@ -269,7 +323,8 @@ def start(d):
                 p.wait(10)
             except subprocess.TimeoutExpired:
                 p.kill()
-        pg_stop(d)
+        if started:  # chỉ tắt CSDL do chính lệnh này bật (không tắt dịch vụ SuperPOS-DB / CSDL người khác bật)
+            pg_stop(d)
 
 
 def chay_thu(d):
@@ -286,6 +341,306 @@ def chay_thu(d):
     return start(d)
 
 
+# ---------- đợt 2: dịch vụ Windows, sao lưu, khôi phục, quản lý ----------
+
+def is_admin():
+    if not WIN:
+        return True
+    import ctypes
+    return bool(ctypes.windll.shell32.IsUserAnAdmin())
+
+
+def need_admin():
+    if not is_admin():
+        sys.exit('Cần quyền quản trị: mở "Quản lý Super POS" (tự hỏi quyền), hoặc bấm chuột phải › Run as administrator.')
+
+
+def run_ok(cmd, what):
+    r = subprocess.run([str(x) for x in cmd], stdin=subprocess.DEVNULL, capture_output=True, text=True, errors='replace')
+    if r.returncode:
+        sys.exit(f'{what} lỗi (mã {r.returncode}): {(r.stdout + r.stderr).strip()[-600:]}')
+    return r.stdout
+
+
+def ps(cmd):
+    return subprocess.run(['powershell', '-NoProfile', '-NonInteractive', '-Command', cmd], stdin=subprocess.DEVNULL,
+                          capture_output=True, text=True, errors='replace')
+
+
+def svc_state(name):
+    """'Running' / 'Stopped' / … ; '' = chưa cài (hoặc không phải Windows). Get-Service trả tên trạng thái tiếng Anh ở mọi ngôn ngữ."""
+    if not WIN:
+        return ''
+    return ps(f"$s = Get-Service -Name '{name}' -ErrorAction SilentlyContinue; if ($s) {{ [string]$s.Status }}").stdout.strip()
+
+
+def svc_do(verb, *names):
+    for n in names:
+        r = ps(f"{verb}-Service -Name '{n}' -ErrorAction Stop")
+        if r.returncode:
+            sys.exit(f'{verb} {n} lỗi: {r.stderr.strip()[-400:]}')
+
+
+def up(port):
+    try:
+        with socket.create_connection(('127.0.0.1', int(port)), 2):
+            return True
+    except OSError:
+        return False
+
+
+def winsw_xml(d):
+    from xml.sax.saxutils import escape as x
+    return f"""<service>
+  <id>{SVC}</id>
+  <name>Super POS</name>
+  <description>Super POS: máy chủ phần mềm, web HTTPS, sao lưu, Google Drive (CSDL ở dịch vụ {SVC_DB})</description>
+  <executable>{x(sys.executable)}</executable>
+  <arguments>"{x(str(ROOT / 'spos_win.py'))}" --data "{x(str(d.root))}" start --dich-vu</arguments>
+  <workingdirectory>{x(str(ROOT))}</workingdirectory>
+  <depend>{SVC_DB}</depend>
+  <startmode>Automatic</startmode>
+  <onfailure action="restart" delay="10 sec"/>
+  <onfailure action="restart" delay="30 sec"/>
+  <resetfailure>1 hour</resetfailure>
+  <stoptimeout>30 sec</stoptimeout>
+  <logpath>{x(str(d.logs))}</logpath>
+  <log mode="roll-by-size"><sizeThreshold>10240</sizeThreshold><keepFiles>5</keepFiles></log>
+  <env name="PYTHONUTF8" value="1"/>
+</service>
+"""
+
+
+def dichvu_cai(d):
+    """2 dịch vụ tự chạy khi bật máy (không cần đăng nhập Windows), tự bật lại khi lỗi."""
+    need_admin()
+    d.conf()
+    if not svc_state(SVC_DB):
+        pg_stop(d)  # CSDL đang chạy tay (chay-thu) phải tắt trước khi giao cho dịch vụ
+        # NetworkService (SID S-1-5-20, không phụ thuộc ngôn ngữ Windows) cần toàn quyền thư mục CSDL; postgres không chạy bằng quyền quản trị
+        run_ok(['icacls', d.db, '/grant', '*S-1-5-20:(OI)(CI)F', '/T', '/Q'], 'cấp quyền thư mục CSDL')
+        run_ok([PG_BIN / f'pg_ctl{EXE}', 'register', '-N', SVC_DB, '-U', r'NT AUTHORITY\NetworkService', '-D', d.db, '-S', 'auto', '-w'],
+               'đăng ký dịch vụ CSDL')
+        subprocess.run(['sc', 'failure', SVC_DB, 'reset=', '86400', 'actions=', 'restart/10000/restart/10000/restart/60000'], capture_output=True)
+        subprocess.run(['sc', 'description', SVC_DB, 'Super POS: cơ sở dữ liệu PostgreSQL (chỉ nghe 127.0.0.1:55432)'], capture_output=True)
+        say(f'đã đăng ký dịch vụ {SVC_DB}')
+    if svc_state(SVC):  # cài lại (đổi thư mục / bản mới): WinSW 2 không có "refresh" → gỡ rồi cài
+        subprocess.run([str(WINSW), 'stop'], capture_output=True)
+        run_ok([WINSW, 'uninstall'], f'gỡ dịch vụ {SVC} cũ')
+    WINSW.with_suffix('.xml').write_text(winsw_xml(d), encoding='utf-8')
+    run_ok([WINSW, 'install'], f'cài dịch vụ {SVC}')
+    say(f'đã cài dịch vụ {SVC}')
+    svc_do('Start', SVC_DB, SVC)
+    say('đã bật 2 dịch vụ (tự chạy mỗi khi bật máy)')
+
+
+def dichvu_go(d):
+    need_admin()
+    if svc_state(SVC):
+        subprocess.run([str(WINSW), 'stop'], capture_output=True)
+        run_ok([WINSW, 'uninstall'], f'gỡ dịch vụ {SVC}')
+        say(f'đã gỡ dịch vụ {SVC}')
+    if svc_state(SVC_DB):
+        ps(f"Stop-Service -Name '{SVC_DB}' -Force")
+        run_ok([PG_BIN / f'pg_ctl{EXE}', 'unregister', '-N', SVC_DB], f'gỡ dịch vụ {SVC_DB}')
+        say(f'đã gỡ dịch vụ {SVC_DB} (dữ liệu giữ nguyên ở {d.root})')
+
+
+def dichvu_trangthai(d):
+    c = d.conf()
+    for n, what in ((SVC_DB, 'cơ sở dữ liệu'), (SVC, 'phần mềm + web + sao lưu')):
+        st = svc_state(n)
+        say(f'{n:12} ({what}): ' + {'Running': 'ĐANG CHẠY', 'Stopped': 'ĐÃ DỪNG', '': 'chưa cài'}.get(st, st))
+    say(f'CSDL 127.0.0.1:{PG_PORT}: {"trả lời" if up(PG_PORT) else "KHÔNG trả lời"} · '
+        f'máy chủ phần mềm {API}: {"trả lời" if up(API.split(":")[1]) else "KHÔNG trả lời"} · '
+        f'web cổng {c.get("HTTPS_PORT", "443")}: {"trả lời" if up(c.get("HTTPS_PORT", "443")) else "KHÔNG trả lời"}')
+    b = backup_mod()
+    st = b.read_kv(d.root / 'bkreq' / 'status')
+    if st.get('last', '').isdigit():
+        from datetime import datetime
+        say(f'sao lưu gần nhất: {datetime.fromtimestamp(int(st["last"]), b.VN):%d/%m/%Y %H:%M} {st.get("file", "")}'
+            + (f' · LỖI: {st["err"]}' if st.get('err') else ''))
+
+
+def dichvu_batlai(d):
+    need_admin()
+    svc_do('Stop', SVC)
+    svc_do('Restart', SVC_DB)
+    svc_do('Start', SVC)
+    say('đã khởi động lại 2 dịch vụ')
+
+
+def backup_mod():
+    import backup  # backup.py cạnh file này
+    return backup
+
+
+def ctx(d):
+    return backup_mod().Ctx(d, PG_BIN, EXE)
+
+
+def db_on(d):
+    """Bảo đảm CSDL chạy. Trả True nếu lệnh này tự bật (phải tắt khi xong)."""
+    if up(PG_PORT):
+        return False
+    if svc_state(SVC_DB):
+        svc_do('Start', SVC_DB)
+        return False
+    return pg_start(d)
+
+
+def saoluu(d, tag='tay'):
+    started = db_on(d)
+    try:
+        f, e = backup_mod().dump(ctx(d), tag)
+    finally:
+        if started:
+            pg_stop(d)
+    if not f:
+        sys.exit(f'Sao lưu LỖI: {e}')
+    say(f'đã sao lưu: {d.root / "backups" / f}')
+    return f
+
+
+def khoiphuc(d, f, yes=False):
+    """Giống deploy/khoi-phuc.sh: GHI ĐÈ toàn bộ dữ liệu bằng một bản sao lưu; tự sao lưu bản hiện tại trước."""
+    p = Path(f)
+    if not p.exists():
+        p = d.root / 'backups' / f
+    if not p.is_file() or p.stat().st_size == 0:
+        sys.exit(f'Không thấy file {f}')
+    if p.suffix == '.gz':
+        try:
+            with gzip.open(p, 'rb') as g:
+                while g.read(1 << 20):
+                    pass
+        except (OSError, EOFError):
+            sys.exit('File nén hỏng: không khôi phục')
+    if not yes:
+        say(f'Sắp GHI ĐÈ toàn bộ dữ liệu hiện tại bằng: {p.name}')
+        if input('Gõ đúng KHOI PHUC để tiếp tục: ').strip() != 'KHOI PHUC':
+            sys.exit('Không đúng: không làm gì.')
+    svc = svc_state(SVC) == 'Running'
+    if not svc and up(API.split(':')[1]):
+        sys.exit('Phần mềm đang chạy ở cửa sổ chạy thử: đóng cửa sổ đó trước.')
+    started = db_on(d)
+    try:
+        b = backup_mod()
+        x = ctx(d)
+        cur, e = b.dump(x, 'truoc-khoiphuc')
+        if not cur:
+            sys.exit(f'Không sao lưu được bản hiện tại: dừng, chưa đổi gì. ({e})')
+        say(f'đã sao lưu bản hiện tại: {cur}')
+        if svc:
+            svc_do('Stop', SVC)
+        try:
+            import psycopg
+            c = x.c
+            with psycopg.connect(host='127.0.0.1', port=PG_PORT, user=c['POSTGRES_USER'], password=c['POSTGRES_PASSWORD'],
+                                 dbname='postgres', autocommit=True) as cn:
+                cn.execute(f'drop database if exists "{c["POSTGRES_DB"]}" with (force)')
+                cn.execute(f'create database "{c["POSTGRES_DB"]}" owner "{c["POSTGRES_USER"]}"')
+            errf = d.logs / 'khoiphuc.err'
+            with open(errf, 'wb') as ef:
+                q = subprocess.Popen([x.psql, *x.conn, '-d', c['POSTGRES_DB'], '-q', '-v', 'ON_ERROR_STOP=1'], stdin=subprocess.PIPE,
+                                     stdout=subprocess.DEVNULL, stderr=ef, env=x.env)
+                with (gzip.open(p, 'rb') if p.suffix == '.gz' else open(p, 'rb')) as src:
+                    try:
+                        shutil.copyfileobj(src, q.stdin, 1 << 20)
+                    except BrokenPipeError:
+                        pass  # psql dừng vì lỗi (ON_ERROR_STOP): mã lỗi + thông báo ở dưới
+                q.stdin.close()
+                code = q.wait()
+            if code:
+                sys.exit(f'Khôi phục LỖI (mã {code}): {errf.read_text(encoding="utf-8", errors="replace")[-600:]}\n'
+                         f'Bản trước khi khôi phục còn nguyên: {cur} (khôi phục lại bản đó nếu cần).')
+            manage(d, 'migrate', '--noinput', '-v0')  # bản sao lưu cũ hơn chương trình: nâng cấu trúc cho khớp
+        finally:
+            if svc:
+                svc_do('Start', SVC)
+    finally:
+        if started:
+            pg_stop(d)
+    say(f'đã khôi phục từ {p.name}. Các máy quầy tải lại trang (Ctrl+Shift+R).')
+
+
+def doi_ip(d, ip):
+    c = d.conf()
+    d.set_conf(**addr_conf(ip, c.get('HTTPS_PORT', '443')))
+    say(f'đã đổi IP máy chủ thành {ip} trong {d.cfg}. Chứng chỉ đã cài trên máy quầy vẫn dùng được.')
+    if svc_state(SVC) == 'Running':
+        need_admin()
+        svc_do('Restart', SVC)
+        say('đã khởi động lại dịch vụ')
+
+
+def gom_nhat_ky(d):
+    """Zip nhật ký để gửi hỗ trợ: KHÔNG có config.env, rclone.conf, dữ liệu, bản sao lưu (chỉ liệt kê tên)."""
+    out = d.root / 'hotro'
+    out.mkdir(exist_ok=True)
+    z = out / f'nhatky-{time.strftime("%Y%m%d-%H%M%S")}.zip'
+    info = [f'gio may: {time.strftime("%Y-%m-%d %H:%M:%S %z")}', f'chuong trinh: {ROOT}', f'du lieu: {d.root}',
+            f'python: {sys.version.split()[0]}', f'dich vu: {SVC_DB}={svc_state(SVC_DB) or "chua cai"} {SVC}={svc_state(SVC) or "chua cai"}',
+            f'o dia trong: {shutil.disk_usage(d.root).free // 2**30} GB',
+            'config.env co cac khoa: ' + ', '.join(sorted(d.conf())), 'ban sao luu:']
+    info += [f'  {p.name} {p.stat().st_size}' for p in sorted((d.root / 'backups').glob('*.sql.gz'))]
+    with zipfile.ZipFile(z, 'w', zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr('thongtin.txt', '\n'.join(info) + '\n')
+        for base, arc in ((d.logs, 'logs'), (d.db / 'log', 'postgres-log')):
+            if base.is_dir():
+                for f in base.rglob('*'):
+                    if f.is_file() and f.suffix in ('.log', '.err', '.txt', '.xml', '') and 'config' not in f.name:
+                        try:
+                            zf.write(f, f'{arc}/{f.relative_to(base)}')
+                        except OSError:
+                            pass  # file đang bị ghi khoá: bỏ qua
+    say(f'đã gom nhật ký: {z} (không có mật khẩu / khoá). Gửi file này cho người hỗ trợ.')
+    if WIN:
+        subprocess.run(['explorer', '/select,', str(z)])
+    return z
+
+
+def drive_cai(d):
+    """GD-1 trên Windows: tạo mật khẩu mã hoá (nếu chưa có) + lấy token Google bằng rclone ngay trên máy chủ (có trình duyệt)."""
+    c = d.conf()
+    if not c.get('BACKUP_CRYPT_PASS'):
+        pw, salt = secrets.token_urlsafe(24), secrets.token_urlsafe(24)
+        d.set_conf(BACKUP_CRYPT_PASS=pw, BACKUP_CRYPT_SALT=salt)
+        print('\n' + '=' * 70 + '\nMẬT KHẨU MÃ HOÁ BẢN SAO LƯU TRÊN GOOGLE DRIVE. MẤT LÀ KHÔNG ĐỌC ĐƯỢC BẢN TRÊN DRIVE.\n'
+              'CHÉP RA GIẤY, CẤT RIÊNG (không chụp ảnh gửi Zalo):\n'
+              + ''.join(f'  {k}={v}\n' for k, v in (('BACKUP_CRYPT_PASS', pw), ('BACKUP_CRYPT_SALT', salt))) + '=' * 70 + '\n')
+        input('Chép xong bấm Enter để tiếp… ')
+    say('Trình duyệt sẽ mở trang Google: đăng nhập tài khoản Google RIÊNG của tiệm, bấm Cho phép (Allow).')
+    r = subprocess.run([str(RCLONE), 'authorize', 'drive'], stdin=subprocess.DEVNULL, capture_output=True, text=True, errors='replace')
+    import re
+    m = re.search(r'(\{.*"access_token".*\})', r.stdout)
+    if not m:
+        sys.exit(f'Không lấy được token Google (mã {r.returncode}): {(r.stdout + r.stderr).strip()[-400:]}')
+    conf = d.root / 'rclone' / 'rclone.conf'
+    conf.parent.mkdir(exist_ok=True)
+    conf.write_text(f'[gdrive]\ntype = drive\nscope = drive\ntoken = {m.group(1)}\n', encoding='utf-8')
+    if WIN:  # token Google: chỉ quản trị + SYSTEM đọc được
+        subprocess.run(['icacls', str(conf.parent), '/inheritance:r', '/grant:r', '*S-1-5-32-544:(OI)(CI)F', '*S-1-5-18:(OI)(CI)F', '/T', '/Q'],
+                       capture_output=True)
+    say('đã lưu token Google')
+    if svc_state(SVC) == 'Running':
+        need_admin()
+        svc_do('Restart', SVC)
+    drive_thu(d)
+
+
+def drive_thu(d):
+    cl = backup_mod().Cloud(ctx(d), str(RCLONE))
+    if not cl.ready():
+        sys.exit('Chưa cài Google Drive (Quản lý › Cài sao lưu Google Drive)')
+    say('đẩy lên Google Drive…')
+    cl.loop(once=True)
+    st = backup_mod().read_kv(cl.st)
+    if st.get('err'):
+        sys.exit(f'Drive LỖI: {st["err"]}')
+    say(f'Drive: {st.get("n", 0)} bản trên Drive, mới nhất {st.get("file") or "(chưa có bản đêm)"}')
+
+
 def main():
     ap = argparse.ArgumentParser(prog='spos_win')
     ap.add_argument('--data', default=str(DEFAULT_DATA), help='thư mục dữ liệu')
@@ -296,16 +651,48 @@ def main():
     p.add_argument('--http-port', default=None, help='bỏ trống = 80, bận thì 8080…')
     p.add_argument('--owner')
     p.add_argument('--pin-stdin', action='store_true')
-    sp.add_parser('start')
+    p = sp.add_parser('start')
+    p.add_argument('--dich-vu', action='store_true', help='chạy trong dịch vụ Windows (CSDL là dịch vụ riêng)')
     sp.add_parser('chay-thu')
     p = sp.add_parser('manage')
     p.add_argument('args', nargs=argparse.REMAINDER)
+    p = sp.add_parser('dichvu')
+    p.add_argument('viec', choices=['cai', 'go', 'trangthai', 'batlai'])
+    p = sp.add_parser('saoluu')
+    p.add_argument('--tag', default='tay')
+    p = sp.add_parser('khoiphuc')
+    p.add_argument('file')
+    p.add_argument('--yes', action='store_true', help='không hỏi KHOI PHUC (kiểm thử tự động)')
+    p = sp.add_parser('doi-ip')
+    p.add_argument('ip')
+    for n in ('gom-nhat-ky', 'drive-cai', 'drive-thu', 'backup-loop', 'cloud-loop'):
+        sp.add_parser(n)
     a = ap.parse_args()
     d = Data(a.data)
     if a.cmd == 'init':
         init(d, a.ip or lan_ip(), a.https_port, a.owner, a.pin_stdin, a.http_port)
     elif a.cmd == 'start':
-        sys.exit(start(d))
+        sys.exit(start(d, a.dich_vu))
+    elif a.cmd == 'dichvu':
+        {'cai': dichvu_cai, 'go': dichvu_go, 'trangthai': dichvu_trangthai, 'batlai': dichvu_batlai}[a.viec](d)
+    elif a.cmd == 'saoluu':
+        saoluu(d, a.tag)
+    elif a.cmd == 'khoiphuc':
+        khoiphuc(d, a.file, a.yes)
+    elif a.cmd == 'doi-ip':
+        doi_ip(d, a.ip)
+    elif a.cmd == 'gom-nhat-ky':
+        gom_nhat_ky(d)
+    elif a.cmd == 'drive-cai':
+        drive_cai(d)
+    elif a.cmd == 'drive-thu':
+        drive_thu(d)
+    elif a.cmd == 'backup-loop':
+        if not wait_port(PG_PORT, 300):
+            sys.exit('CSDL chưa chạy')
+        backup_mod().loop(ctx(d))
+    elif a.cmd == 'cloud-loop':
+        backup_mod().Cloud(ctx(d), str(RCLONE)).loop()
     elif a.cmd == 'chay-thu':
         sys.exit(chay_thu(d))
     elif a.cmd == 'manage':

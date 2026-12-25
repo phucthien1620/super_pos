@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cài chứng chỉ · Super POS</title>
+<style>
+  :root { color-scheme: light; }
+  body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #1f2937; background: #f5f6f8; }
+  main { max-width: 640px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 20px; margin: 8px 0 4px; }
+  h2 { font-size: 16px; margin: 0 0 6px; }
+  p { margin: 6px 0; }
+  .card { background: #fff; border: 1px solid #e5e7eb; border-radius: 10px; padding: 14px 16px; margin: 12px 0; }
+  .btn { display: inline-block; background: #2563eb; color: #fff; text-decoration: none; padding: 10px 16px; border-radius: 8px; font-weight: 600; }
+  .btn.alt { background: #fff; color: #2563eb; border: 1px solid #2563eb; }
+  ol { margin: 6px 0; padding-left: 22px; }
+  li { margin: 3px 0; }
+  b { font-weight: 600; }
+  .muted { color: #6b7280; font-size: 13px; }
+  code { background: #f3f4f6; padding: 1px 5px; border-radius: 4px; word-break: break-all; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Cài chứng chỉ của cửa hàng</h1>
+  <p>Mỗi máy quầy và điện thoại cài <b>một lần</b>. Cài xong, trình duyệt hiện ổ khoá, không còn báo "không an toàn", và bán được cả khi mất mạng.</p>
+
+  <div class="card">
+    <h2>Bước 1 · Tải chứng chỉ</h2>
+    <p><a class="btn" href="/chung-chi-tiem.crt">Tải chung-chi-tiem.crt</a></p>
+    <p class="muted">File này không chứa khoá bí mật, chép cho máy khác trong tiệm được.</p>
+  </div>
+
+  <div class="card">
+    <h2>Bước 2 · Cài theo loại máy</h2>
+    <p><b>Máy tính Windows</b></p>
+    <ol>
+      <li>Mở file vừa tải (thanh tải về của trình duyệt), bấm <b>Install Certificate</b>.</li>
+      <li>Chọn <b>Local Machine</b> › Next › Yes.</li>
+      <li>Chọn <b>Place all certificates in the following store</b> › Browse › <b>Trusted Root Certification Authorities</b> › OK.</li>
+      <li>Next › Finish. Đóng hết Chrome / Edge rồi mở lại.</li>
+    </ol>
+    <p><b>Điện thoại Android</b></p>
+    <ol>
+      <li>Mở <b>Cài đặt</b>, tìm chữ <b>chứng chỉ</b> (certificate).</li>
+      <li>Chọn <b>Cài đặt chứng chỉ</b> › <b>Chứng chỉ CA</b> › <b>Vẫn cài đặt</b>.</li>
+      <li>Chọn file <code>chung-chi-tiem.crt</code> trong mục Tải xuống.</li>
+    </ol>
+    <p><b>iPhone / iPad</b> (mở trang này bằng Safari)</p>
+    <ol>
+      <li>Bấm nút tải ở Bước 1 › <b>Cho phép</b>.</li>
+      <li><b>Cài đặt</b> › <b>Đã tải về hồ sơ</b> › <b>Cài đặt</b> (nhập mật mã máy).</li>
+      <li><b>Cài đặt</b> › <b>Cài đặt chung</b> › <b>Giới thiệu</b> › <b>Cài đặt tin cậy chứng nhận</b> › bật công tắc của chứng chỉ vừa cài.</li>
+    </ol>
+  </div>
+
+  <div class="card">
+    <h2>Bước 3 · Mở phần mềm</h2>
+    <p><a class="btn alt" id="go" href="https://{{.Host}}{{env "HTTPS_SUFFIX"}}/">Mở Super POS</a></p>
+    <p class="muted">Lưu trang đó vào dấu trang (máy tính) hoặc "Thêm vào Màn hình chính" (điện thoại).</p>
+  </div>
+</main>
+</body>
+</html>

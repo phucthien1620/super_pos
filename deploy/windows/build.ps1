@@ -1,12 +1,14 @@
-﻿# WIN-1 · Dựng thư mục Super POS cho Windows (đợt 1: zip chạy thử). Chạy trên Windows 10/11 64-bit có Node 22:
+﻿# WIN-1 · Dựng thư mục Super POS cho Windows (đợt 1: zip chạy thử · đợt 2: + WinSW, rclone, sao lưu, quản lý). Chạy trên Windows 10/11 64-bit có Node 22:
 #   powershell -ExecutionPolicy Bypass -File deploy\windows\build.ps1 [-Out C:\spos-out]
-# Kết quả: <Out>\SuperPOS\ (python, pgsql, caddy, app\backend, app\web, spos_win.py, Caddyfile, chay-thu.bat) + <Out>\SuperPOS-win.zip
+# Kết quả: <Out>\SuperPOS\ (python, pgsql, caddy, rclone, winsw.exe, app\backend, app\web, spos_win.py, backup.py, quanly.py, …) + <Out>\SuperPOS-win.zip
 # File tải về giữ ở <Out>\dl (chạy lại không tải lại). In SHA256 từng file để ghim ở đợt 3.
 param(
   [string]$Out = "$PSScriptRoot\..\..\out-win",
   [string]$PyVer = "3.13.17",     # 3.13 (Docker dùng 3.12): trên Windows, giờ của 3.12 chỉ chính xác ~15 ms → phiếu tạo sát nhau trùng giờ, đảo thứ tự; 3.13 chính xác tới µs như Linux
   [string]$PgVer = "16.16-1",     # cùng dòng 16 với ảnh Docker postgres:16-alpine → file sao lưu dùng chung
   [string]$CaddyVer = "2.11.9",
+  [string]$RcloneVer = "1.68.2",  # cùng bản với container cloud (rclone/rclone:1.68.2)
+  [string]$WinswVer = "2.12.0",   # bản NET461: 650 KB, .NET 4.8 có sẵn trên Windows 10/11
   [switch]$NoZip
 )
 $ErrorActionPreference = "Stop"
@@ -58,6 +60,14 @@ Unzip $cz "$Dl\caddy"
 New-Item -ItemType Directory -Force "$Dst\caddy" | Out-Null
 Move-Item "$Dl\caddy\caddy.exe" "$Dst\caddy\caddy.exe"
 
+# 3b · rclone (Google Drive, GD-1) + WinSW (dịch vụ Windows)
+$rz = Get-File "https://github.com/rclone/rclone/releases/download/v$RcloneVer/rclone-v$RcloneVer-windows-amd64.zip" "rclone-$RcloneVer.zip"
+Unzip $rz "$Dl\rclone"
+New-Item -ItemType Directory -Force "$Dst\rclone" | Out-Null
+Move-Item "$Dl\rclone\rclone-v$RcloneVer-windows-amd64\rclone.exe" "$Dst\rclone\rclone.exe"
+$ws = Get-File "https://github.com/winsw/winsw/releases/download/v$WinswVer/WinSW.NET461.exe" "winsw-$WinswVer.exe"
+Copy-Item $ws "$Dst\winsw.exe"
+
 # 4 · Giao diện (bản thật, không VITE_MOCK)
 Push-Location "$Repo\frontend"
 try {
@@ -71,7 +81,7 @@ Copy-Item -Recurse "$Repo\frontend\dist" "$Dst\app\web"
 if ($LASTEXITCODE -ne 0) { throw "chép backend lỗi" }
 
 # 6 · Tệp chạy
-foreach ($f in "spos_win.py", "Caddyfile", "chay-thu.bat") { Copy-Item "$PSScriptRoot\$f" "$Dst\$f" }
+foreach ($f in "spos_win.py", "backup.py", "quanly.py", "Caddyfile", "chung-chi.html", "chay-thu.bat", "quanly.bat") { Copy-Item "$PSScriptRoot\$f" "$Dst\$f" }
 
 $mb = [math]::Round(((Get-ChildItem -Recurse $Dst | Measure-Object Length -Sum).Sum) / 1MB)
 Write-Host "XONG: $Dst ($mb MB)"
