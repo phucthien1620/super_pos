@@ -88,17 +88,21 @@ def pg(*a, **kw):
 
 
 def pg_start(d):
-    if pg('pg_ctl', 'status', '-D', str(d.db), capture_output=True).returncode == 0:
+    if pg('pg_ctl', 'status', '-D', str(d.db), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
         return False
     say('bật cơ sở dữ liệu…')
-    r = pg('pg_ctl', 'start', '-w', '-t', '120', '-D', str(d.db), '-l', str(d.logs / 'postgres.log'), capture_output=True, text=True)
+    log = d.logs / 'postgres.log'
+    # KHÔNG bắt đầu ra bằng ống (capture_output): trên Windows postgres.exe con thừa hưởng ống → Python chờ ống đóng mãi (treo, CI 2026-12-25)
+    r = pg('pg_ctl', 'start', '-w', '-t', '120', '-D', str(d.db), '-l', str(log),
+           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if r.returncode != 0:
-        sys.exit(f'Không bật được PostgreSQL: {r.stdout}{r.stderr}\nXem {d.logs / "postgres.log"}')
+        tail = log.read_text(encoding='utf-8', errors='replace')[-1500:] if log.exists() else ''
+        sys.exit(f'Không bật được PostgreSQL (mã {r.returncode}). Cuối {log}:\n{tail}')
     return True
 
 
 def pg_stop(d):
-    pg('pg_ctl', 'stop', '-w', '-m', 'fast', '-D', str(d.db), capture_output=True)
+    pg('pg_ctl', 'stop', '-w', '-m', 'fast', '-D', str(d.db), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def manage(d, *a, inp=None, check=True):
@@ -148,12 +152,14 @@ def init(d, ip, https_port='443', owner=None, pin_stdin=False, http_port='80'):
         pw.write_text(c['POSTGRES_PASSWORD'], encoding='utf-8')
         try:
             # C = so chữ theo byte, giống ảnh postgres:16-alpine của bản Docker (sắp xếp tên giống nhau giữa hai bản)
-            r = pg('initdb', '-D', str(d.db), '-U', c['POSTGRES_USER'], f'--pwfile={pw}', '-E', 'UTF8', '--locale=C',
-                   '--auth=scram-sha-256', capture_output=True, text=True)
+            ilog = d.logs / 'initdb.log'
+            with open(ilog, 'w', encoding='utf-8') as f:  # ghi ra file, không dùng ống (xem pg_start)
+                r = pg('initdb', '-D', str(d.db), '-U', c['POSTGRES_USER'], f'--pwfile={pw}', '-E', 'UTF8', '--locale=C',
+                       '--auth=scram-sha-256', stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT)
         finally:
             pw.unlink(missing_ok=True)
         if r.returncode != 0:
-            sys.exit(f'initdb lỗi: {r.stdout}{r.stderr}')
+            sys.exit(f'initdb lỗi (mã {r.returncode}):\n' + ilog.read_text(encoding='utf-8', errors='replace')[-1500:])
         with open(d.db / 'postgresql.conf', 'a', encoding='utf-8') as f:
             f.write(f"\n# Super POS\nport = {PG_PORT}\nlisten_addresses = '127.0.0.1'\n")
     started = pg_start(d)

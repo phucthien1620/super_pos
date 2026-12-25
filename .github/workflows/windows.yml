@@ -40,6 +40,7 @@ jobs:
         run: deploy/windows/build.ps1 -Out $env:OUT
 
       - name: Cài (init) + bật
+        timeout-minutes: 10
         run: |
           $ErrorActionPreference = 'Continue'
           $py = "$env:OUT\SuperPOS\python\python.exe"
@@ -61,12 +62,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
       - name: Thêm người dùng mẫu (như real.sh)
+        timeout-minutes: 5
         run: |
           $code = "from core.models import User`nfor n, r in [('Cô Hoa', 'nha'), ('Lan', 'nv'), ('Hùng', 'nv')]:`n    u = User(name=n, role=r); u.set_pin('204816'); u.save()"
           & "$env:OUT\SuperPOS\python\python.exe" "$env:OUT\SuperPOS\spos_win.py" --data $env:DATA manage shell -c $code
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
       - name: e2e trình duyệt trên https://localhost
+        timeout-minutes: 25
         working-directory: frontend
         env:
           REAL_URL: https://localhost/
@@ -88,6 +91,7 @@ jobs:
 
       - name: pytest backend trên Windows (SQLite)
         if: always() && steps.build.outcome == 'success'
+        timeout-minutes: 25
         working-directory: backend
         run: |
           $ErrorActionPreference = 'Continue'
