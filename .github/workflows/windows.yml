@@ -1,5 +1,5 @@
 # WIN-1 · Kiểm bản Windows trên máy Windows của GitHub (xuat-github.sh chép file này vào .github/workflows/windows.yml).
-# Dựng thư mục SuperPOS (build.ps1) → cài vào C:\spos-data → chạy thật (PostgreSQL + waitress + Caddy HTTPS) → e2e trình duyệt.
+# Dựng thư mục SuperPOS (build.ps1) → cài vào C:\spos-data → 2 dịch vụ Windows (đợt 2) → e2e trình duyệt → sao lưu / khôi phục → tự lên lại.
 # Kết quả tóm tắt ghi thành "annotation" (::notice / ::error) để đọc được qua API công khai, không cần đăng nhập.
 name: Windows (WIN-1)
 on:
@@ -45,52 +45,52 @@ jobs:
           $ErrorActionPreference = 'Continue'
           "204816" | & "$env:OUT\SuperPOS\python\python.exe" "$env:OUT\SuperPOS\spos_win.py" --data $env:DATA init --ip 127.0.0.1 --owner "Chủ" --pin-stdin
           if ($LASTEXITCODE -ne 0) { echo "::error title=init::spos_win.py init lỗi $LASTEXITCODE"; exit 1 }
+          # như real.sh: nới giới hạn nhập PIN (mặc định 20/phút, đếm theo IP: mọi bộ e2e chạy từ một máy, bộ auth cố ý sai PIN nhiều lần).
+          # Dịch vụ không nhận biến môi trường của bước → ghi vào config.env (spos_win.py chuyển config.env cho backend)
+          Add-Content "$env:DATA\config.env" "PIN_RATE=1000/min"
+          $port = (Select-String -Path "$env:DATA\config.env" -Pattern '^HTTPS_PORT=(.*)').Matches[0].Groups[1].Value
+          $url = if ($port -eq '443') { 'https://localhost' } else { "https://localhost:$port" }
+          "SPOS_URL=$url" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Chromium cho e2e
         working-directory: frontend
         run: npx playwright install chromium | Out-Null
 
-      # GitHub tắt mọi tiến trình nền của một bước khi bước đó xong (CI lượt 5: chỉ còn postgres) → bật máy chủ, thêm người dùng
-      # và e2e phải nằm CHUNG một bước. Máy tiệm không bị vậy (Đợt 2 chạy bằng dịch vụ Windows).
-      - name: Bật máy chủ + người dùng mẫu + e2e trình duyệt
-        timeout-minutes: 35
+      # Đợt 2: 2 dịch vụ Windows (SuperPOS-DB + SuperPOS) — không phải tiến trình con của bước nên sống qua các bước sau
+      - name: Cài 2 dịch vụ Windows + chờ lên
+        timeout-minutes: 10
+        run: |
+          $ErrorActionPreference = 'Continue'
+          & "$env:OUT\SuperPOS\python\python.exe" "$env:OUT\SuperPOS\spos_win.py" --data $env:DATA dichvu cai
+          if ($LASTEXITCODE -ne 0) { echo "::error title=dichvu::dichvu cai lỗi $LASTEXITCODE"; exit 1 }
+          $t0 = Get-Date; $ok = $false
+          while (((Get-Date) - $t0).TotalSeconds -lt 180) {
+            try { if ((Invoke-WebRequest "$env:SPOS_URL/api/v1/auth/users" -SkipCertificateCheck -TimeoutSec 5).StatusCode -eq 200) { $ok = $true; break } } catch {}
+            Start-Sleep 2
+          }
+          & "$env:OUT\SuperPOS\python\python.exe" "$env:OUT\SuperPOS\spos_win.py" --data $env:DATA dichvu trangthai
+          if (-not $ok) { echo "::error title=dichvu::máy chủ không lên sau 3 phút"; exit 1 }
+          echo "::notice title=dịch vụ::2 dịch vụ chạy, $env:SPOS_URL trả 200 sau $([int]((Get-Date) - $t0).TotalSeconds) giây"
+
+      - name: Người dùng mẫu + e2e trình duyệt
+        timeout-minutes: 30
         working-directory: frontend
         env:
           TZ: Asia/Ho_Chi_Minh
         run: |
           $ErrorActionPreference = 'Continue'
-          $py = "$env:OUT\SuperPOS\python\python.exe"
-          # init tự chọn cổng (80 / 443 bận thì 8080 / 8443): đọc lại cổng đã chọn
-          $port = (Select-String -Path "$env:DATA\config.env" -Pattern '^HTTPS_PORT=(.*)').Matches[0].Groups[1].Value
-          $hport = (Select-String -Path "$env:DATA\config.env" -Pattern '^HTTP_PORT=(.*)').Matches[0].Groups[1].Value
-          $url = if ($port -eq '443') { 'https://localhost' } else { "https://localhost:$port" }
-          # như real.sh: nới giới hạn nhập PIN (mặc định 20/phút, đếm theo IP: bộ auth cố ý sai PIN nhiều lần → bộ sau bị chặn, CI lượt 8)
-          $env:PIN_RATE = '1000/min'
-          Start-Process -FilePath $py -ArgumentList "$env:OUT\SuperPOS\spos_win.py", "--data", $env:DATA, "start" -RedirectStandardOutput C:\start.log -RedirectStandardError C:\start.err -WindowStyle Hidden
-          $ok = $false
-          $t0 = Get-Date
-          while (((Get-Date) - $t0).TotalSeconds -lt 180) {
-            try { $r = Invoke-WebRequest "$url/api/v1/auth/users" -SkipCertificateCheck -TimeoutSec 5; if ($r.StatusCode -eq 200) { $ok = $true; break } } catch {}
-            Start-Sleep 2
-          }
-          Get-Content C:\start.log, C:\start.err
-          if (-not $ok) { echo "::error title=start::máy chủ không lên sau 3 phút"; exit 1 }
-          echo "::notice title=start::máy chủ Windows lên sau $([int]((Get-Date) - $t0).TotalSeconds) giây, $url trả 200 (cổng HTTP $hport)"
-
-          # người dùng mẫu như real.sh
           $code = "from core.models import User`nfor n, r in [('Cô Hoa', 'nha'), ('Lan', 'nv'), ('Hùng', 'nv')]:`n    u = User(name=n, role=r); u.set_pin('204816'); u.save()"
-          & $py "$env:OUT\SuperPOS\spos_win.py" --data $env:DATA manage shell -c $code
+          & "$env:OUT\SuperPOS\python\python.exe" "$env:OUT\SuperPOS\spos_win.py" --data $env:DATA manage shell -c $code
           if ($LASTEXITCODE -ne 0) { echo "::error title=users::thêm người dùng mẫu lỗi"; exit 1 }
-
-          # e2e: Chromium tin chứng chỉ qua kho Windows (start đã certutil); node tin qua NODE_EXTRA_CA_CERTS
-          $env:REAL_URL = "$url/"; $env:API_URL = $url
+          # Chromium tin chứng chỉ qua kho Windows (start đã certutil); node tin qua NODE_EXTRA_CA_CERTS
+          $env:REAL_URL = "$env:SPOS_URL/"; $env:API_URL = $env:SPOS_URL
           $env:NODE_EXTRA_CA_CERTS = "$env:DATA\caddy\caddy\pki\authorities\local\root.crt"
           node e2e/seed.mjs 2>&1 | Tee-Object -FilePath C:\e2e.log
           if ($LASTEXITCODE -ne 0) { echo "::error title=seed::seed.mjs lỗi"; exit 1 }
-          $fail = 0
           # bộ đỏ: ghi mã thoát + 25 dòng cuối vào annotation (nhật ký đầy đủ chỉ tải được khi đăng nhập).
-          # Không chạy lại: dữ liệu đã bị lần 1 sửa (real.sh khôi phục bản chụp mỗi bộ, ở đây các bộ chạy nối tiếp) → lần 2 vô nghĩa (CI lượt 8)
+          # Không chạy lại: các bộ chạy nối tiếp trên cùng dữ liệu (real.sh khôi phục bản chụp mỗi bộ) → lần 2 vô nghĩa (CI lượt 8)
           function Tail([string[]]$o) { (($o | Select-Object -Last 25) -join "`n").Replace('%', '%25').Replace("`r", '').Replace("`n", '%0A') }
+          $fail = 0
           foreach ($s in $env:SUITES.Split(' ')) {
             "=== $s" | Tee-Object -FilePath C:\e2e.log -Append
             $o = @(node "e2e/$s.mjs" 2>&1 | ForEach-Object { "$_" }); $code = $LASTEXITCODE
@@ -98,6 +98,62 @@ jobs:
             if ($code -eq 0) { echo "::notice title=e2e $s::bộ $s qua" }
             else { $fail++; echo "::error title=e2e $s ĐỎ (mã $code)::$(Tail $o)" }
           }
+          exit $fail
+
+      - name: Sao lưu ngay + khôi phục (đợt 2)
+        if: always() && steps.build.outcome == 'success'
+        timeout-minutes: 10
+        working-directory: frontend
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $env:REAL_URL = "$env:SPOS_URL/"
+          $env:NODE_EXTRA_CA_CERTS = "$env:DATA\caddy\caddy\pki\authorities\local\root.crt"
+          function Tail([string[]]$o) { (($o | Select-Object -Last 25) -join "`n").Replace('%', '%25').Replace("`r", '').Replace("`n", '%0A') }
+          $o = @(node e2e/win2-real.mjs truoc 2>&1 | ForEach-Object { "$_" }); $code = $LASTEXITCODE
+          $o
+          if ($code -ne 0) { echo "::error title=sao lưu ngay ĐỎ::$(Tail $o)"; exit 1 }
+          $made = ($o | Select-String '^MADE (.+)$').Matches[0].Groups[1].Value
+          $k = @(& "$env:OUT\SuperPOS\python\python.exe" "$env:OUT\SuperPOS\spos_win.py" --data $env:DATA khoiphuc $made --yes 2>&1 | ForEach-Object { "$_" }); $code = $LASTEXITCODE
+          $k
+          if ($code -ne 0) { echo "::error title=khôi phục ĐỎ (mã $code)::$(Tail $k)"; exit 1 }
+          $t0 = Get-Date
+          while (((Get-Date) - $t0).TotalSeconds -lt 120) {
+            try { if ((Invoke-WebRequest "$env:SPOS_URL/api/v1/auth/users" -SkipCertificateCheck -TimeoutSec 5).StatusCode -eq 200) { break } } catch {}
+            Start-Sleep 2
+          }
+          $o = @(node e2e/win2-real.mjs sau 2>&1 | ForEach-Object { "$_" }); $code = $LASTEXITCODE
+          $o
+          if ($code -ne 0) { echo "::error title=sau khôi phục ĐỎ::$(Tail $o)"; exit 1 }
+          echo "::notice title=sao lưu + khôi phục::Sao lưu ngay ($made) qua bkreq + khôi phục bằng spos_win.py: qua"
+
+      - name: Dịch vụ tự lên lại (phần mềm chết · khởi động lại)
+        if: always() && steps.build.outcome == 'success'
+        timeout-minutes: 10
+        run: |
+          $ErrorActionPreference = 'Continue'
+          function WaitUp([int]$secs) {
+            $t0 = Get-Date
+            while (((Get-Date) - $t0).TotalSeconds -lt $secs) {
+              try { if ((Invoke-WebRequest "$env:SPOS_URL/api/v1/auth/users" -SkipCertificateCheck -TimeoutSec 5).StatusCode -eq 200) { return [int]((Get-Date) - $t0).TotalSeconds } } catch {}
+              Start-Sleep 2
+            }
+            return -1
+          }
+          $fail = 0
+          # 1 · máy chủ phần mềm (waitress) chết đột ngột → start --dich-vu thoát → WinSW bật lại cả nhóm sau 10 giây
+          $w = Get-CimInstance Win32_Process -Filter "Name = 'python.exe'" | Where-Object { $_.CommandLine -match 'waitress' }
+          if (-not $w) { echo "::error title=tự lên::không thấy tiến trình waitress"; $fail++ }
+          else {
+            $w | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+            Start-Sleep 3
+            $n = WaitUp 120
+            if ($n -lt 0) { echo "::error title=tự lên::giết waitress: không tự lên sau 2 phút"; $fail++ } else { echo "::notice title=tự lên::giết waitress → tự lên lại sau $n giây" }
+          }
+          # 2 · Quản lý › Khởi động lại (dừng SuperPOS, khởi động lại SuperPOS-DB, bật SuperPOS)
+          & "$env:OUT\SuperPOS\python\python.exe" "$env:OUT\SuperPOS\spos_win.py" --data $env:DATA dichvu batlai
+          $n = WaitUp 180
+          if ($LASTEXITCODE -ne 0 -or $n -lt 0) { echo "::error title=khởi động lại::dichvu batlai: không lên lại"; $fail++ } else { echo "::notice title=khởi động lại::dichvu batlai → lên lại sau $n giây" }
+          & "$env:OUT\SuperPOS\python\python.exe" "$env:OUT\SuperPOS\spos_win.py" --data $env:DATA dichvu trangthai
           exit $fail
 
       - name: pytest backend trên Windows (SQLite)
@@ -129,13 +185,17 @@ jobs:
           }
           if (Test-Path C:\e2e.log) {
             Select-String -Path C:\e2e.log -Pattern '^FAIL|Error:|^===|hộp PIN còn mở' | Select-Object -First 40 | ForEach-Object { $_.Line } | Out-File C:\e2e-fail.log
-            Ann C:\e2e-fail.log "e2e: các dòng FAIL" 40
+            if (Select-String -Path C:\e2e-fail.log -Pattern '^FAIL|Error:' -Quiet) { Ann C:\e2e-fail.log "e2e: các dòng FAIL" 40 }
           }
           Ann "$env:DATA\logs\backend.log" "backend.log (cuối)"
           Ann "$env:DATA\logs\caddy.log" "caddy.log (cuối)" 10
-          Ann "$env:DATA\logs\postgres.log" "postgres.log (cuối)" 10
-          Ann C:\start.log "start.log" 10
-          Ann C:\start.err "start.err" 15
+          Ann "$env:DATA\logs\backup.log" "backup.log (cuối)" 10
+          Ann "$env:DATA\logs\cloud.log" "cloud.log (cuối)" 5
+          Ann "$env:DATA\logs\winsw.out.log" "dịch vụ SuperPOS: winsw.out.log (cuối)" 15
+          Ann "$env:DATA\logs\winsw.err.log" "dịch vụ SuperPOS: winsw.err.log (cuối)" 15
+          Ann "$env:DATA\logs\winsw.wrapper.log" "WinSW wrapper (cuối)" 10
+          $pl = Get-ChildItem "$env:DATA\db\log\*.log" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1
+          if ($pl) { Ann $pl.FullName "PostgreSQL $($pl.Name) (cuối)" 10 }
 
       - name: Lưu bộ chạy thử (zip)
         if: success()
