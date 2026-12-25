@@ -208,6 +208,29 @@ def init(d, ip, https_port=None, owner=None, pin_stdin=False, http_port=None):
     say('cài xong. Chạy: spos_win.py start')
 
 
+def trust_root(d):
+    """Cho máy chủ tin chứng chỉ gốc Caddy (một lần). Kho cả máy (certutil, cần quyền quản trị) không hiện hộp thoại hỏi."""
+    crt = d.root_crt()
+    mark = crt.with_name('da-tin-may-chu')
+    if os.name != 'nt' or mark.exists():
+        return
+    for _ in range(30):
+        if crt.exists():
+            break
+        time.sleep(0.5)
+    else:
+        say('chưa thấy chứng chỉ gốc của Caddy (xem caddy.log)')
+        return
+    r = subprocess.run(['certutil', '-f', '-addstore', 'Root', str(crt)],
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if r.returncode == 0:
+        mark.write_text('1')
+        say('máy chủ đã tin chứng chỉ HTTPS của cửa hàng')
+    else:
+        say(f'chưa cài được chứng chỉ (cần quyền quản trị). Cài tay: bấm đúp {crt} → Install Certificate → Local Machine → '
+            'Trusted Root Certification Authorities')
+
+
 def start(d):
     c = d.conf()
     pg_start(d)
@@ -223,6 +246,7 @@ def start(d):
         clog = open(d.logs / 'caddy.log', 'a', encoding='utf-8')
         procs.append(subprocess.Popen([str(CADDY), 'run', '--config', str(CADDYFILE), '--adapter', 'caddyfile'],
                                       env=d.caddy_env(), stdout=clog, stderr=subprocess.STDOUT))
+        trust_root(d)
         url = origin(c['DEFAULT_SNI'], c.get('HTTPS_PORT', '443'))
         say(f'ĐANG CHẠY. Mở trên máy quầy: {url}   (Ctrl+C để dừng; nhật ký ở {d.logs})')
         while all(p.poll() is None for p in procs):
