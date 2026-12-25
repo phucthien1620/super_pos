@@ -68,6 +68,8 @@ jobs:
       - name: Thêm người dùng mẫu (như real.sh)
         timeout-minutes: 5
         run: |
+          $ps = (Get-Process python,postgres,caddy -ErrorAction SilentlyContinue | Group-Object Name | ForEach-Object { "$($_.Name) x$($_.Count)" }) -join ', '
+          echo "::notice title=tiến trình sau bước bật::$ps"
           $code = "from core.models import User`nfor n, r in [('Cô Hoa', 'nha'), ('Lan', 'nv'), ('Hùng', 'nv')]:`n    u = User(name=n, role=r); u.set_pin('204816'); u.save()"
           & "$env:OUT\SuperPOS\python\python.exe" "$env:OUT\SuperPOS\spos_win.py" --data $env:DATA manage shell -c $code
           if ($LASTEXITCODE -ne 0) { exit 1 }

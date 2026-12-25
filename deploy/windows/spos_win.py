@@ -93,8 +93,11 @@ def pg_start(d):
     say('bật cơ sở dữ liệu…')
     log = d.logs / 'postgres.log'
     # KHÔNG bắt đầu ra bằng ống (capture_output): trên Windows postgres.exe con thừa hưởng ống → Python chờ ống đóng mãi (treo, CI 2026-12-25)
+    # Console ẩn RIÊNG cho postgres (CREATE_NO_WINDOW): nếu thừa hưởng console của cửa sổ/tiến trình bật, khi console đó bị
+    # đóng thì mọi tiến trình con postgres mở sau (mỗi kết nối một tiến trình) chết 0xC0000142 → CSDL tắt (CI lượt 3, 2026-12-25)
+    nw = {'creationflags': subprocess.CREATE_NO_WINDOW} if os.name == 'nt' else {}
     r = pg('pg_ctl', 'start', '-w', '-t', '120', '-D', str(d.db), '-l', str(log),
-           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **nw)
     if r.returncode != 0:
         tail = log.read_text(encoding='utf-8', errors='replace')[-1500:] if log.exists() else ''
         sys.exit(f'Không bật được PostgreSQL (mã {r.returncode}). Cuối {log}:\n{tail}')
