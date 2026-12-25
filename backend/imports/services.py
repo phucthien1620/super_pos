@@ -960,7 +960,9 @@ def _backup(tag):
     cmd = getattr(settings, 'BACKUP_CMD', '')
     if not cmd:
         return ''
-    r = subprocess.run([*shlex.split(cmd), tag], capture_output=True, text=True, timeout=600)
+    # WIN-1: shlex kiểu POSIX nuốt dấu \ của đường dẫn Windows → tách kiểu Windows rồi bỏ ngoặc kép
+    args = shlex.split(cmd) if os.name != 'nt' else [a.strip('"') for a in shlex.split(cmd, posix=False)]
+    r = subprocess.run([*args, tag], capture_output=True, text=True, timeout=600)
     if r.returncode:
         raise ApiError('backup_failed', 'Sao lưu trước khi nhập bị lỗi, chưa ghi gì', {'out': r.stderr[-300:]})
     return (r.stdout.strip().splitlines() or [tag])[-1]

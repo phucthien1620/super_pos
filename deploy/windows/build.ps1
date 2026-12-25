@@ -4,7 +4,7 @@
 # File tải về giữ ở <Out>\dl (chạy lại không tải lại). In SHA256 từng file để ghim ở đợt 3.
 param(
   [string]$Out = "$PSScriptRoot\..\..\out-win",
-  [string]$PyVer = "3.12.10",     # cùng dòng 3.12 với ảnh Docker python:3.12-slim
+  [string]$PyVer = "3.13.17",     # 3.13 (Docker dùng 3.12): trên Windows, giờ của 3.12 chỉ chính xác ~15 ms → phiếu tạo sát nhau trùng giờ, đảo thứ tự; 3.13 chính xác tới µs như Linux
   [string]$PgVer = "16.16-1",     # cùng dòng 16 với ảnh Docker postgres:16-alpine → file sao lưu dùng chung
   [string]$CaddyVer = "2.11.9",
   [switch]$NoZip

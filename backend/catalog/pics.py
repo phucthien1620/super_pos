@@ -187,7 +187,7 @@ def delete(pid, k, user, request):
     for s in SIZES:  # ponytail: xoá file ngay (sao lưu đêm trước vẫn còn bản chép)
         try:
             os.remove(_path(k, s))
-        except FileNotFoundError:
+        except OSError:  # WIN-1: Windows không xoá được file đang có máy tải → để lại file thừa, không lỗi 500
             pass
     return p.imgs
 

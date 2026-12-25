@@ -166,7 +166,7 @@ def purge(today=None, force=False):
         if end and end <= today:
             try:
                 os.remove(_path(p.f))
-            except FileNotFoundError:
+            except OSError:  # WIN-1: Windows khoá file đang mở (đang có máy xem) → bỏ qua
                 pass
             p.gone = today
             p.save(update_fields=['gone'])

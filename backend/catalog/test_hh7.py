@@ -34,8 +34,8 @@ def test_anh_hang(shop, settings, tmp_path):  # noqa: F811
     imgs = r.json()
     assert len(imgs) == 2 and all(x['v'] == '' for x in imgs)
     k = imgs[1]['k']
-    big, small = Image.open(tmp_path / 'sp' / f'{k}-800.webp'), Image.open(tmp_path / 'sp' / f'{k}-200.webp')
-    assert big.format == 'WEBP' and max(big.size) == 800 and max(small.size) == 200 and not big.getexif()  # nén lại, bỏ EXIF
+    with Image.open(tmp_path / 'sp' / f'{k}-800.webp') as big, Image.open(tmp_path / 'sp' / f'{k}-200.webp') as small:
+        assert big.format == 'WEBP' and max(big.size) == 800 and max(small.size) == 200 and not big.getexif()  # nén lại, bỏ EXIF
     r = up(lan, 'keo', 2)
     assert r.status_code == 400 and 'Tối đa 3 ảnh' in r.json()['message']
     bad = lan.post(f'{P}/keo/imgs', {'files': [SimpleUploadedFile('x.jpg', b'not image', 'image/jpeg')]}, format='multipart')
@@ -53,6 +53,7 @@ def test_anh_hang(shop, settings, tmp_path):  # noqa: F811
     # xem: phải đăng nhập · 200 / 800
     g = lan.get(f'/api/v1/catalog/img/{k}?s=200')
     assert g.status_code == 200 and g['Content-Type'] == 'image/webp'
+    g.close()  # WIN-1: đóng file (Windows không xoá được file đang mở)
     assert APIClient().get(f'/api/v1/catalog/img/{k}').status_code in (401, 403)
     assert lan.get('/api/v1/catalog/img/..%2Fx').status_code == 404
     # xoá: Chủ / Người nhà · file mất · nhật ký

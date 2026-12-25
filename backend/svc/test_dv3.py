@@ -42,8 +42,8 @@ def test_anh_va_nguoi_nhan(shop, settings, tmp_path):  # noqa: F811
     r = up(lan, no, 2, i=0, kind='tt')
     assert r.status_code == 201, r.json()
     p = ScPhoto.objects.get(pk=r.json()[0]['id'])
-    im = Image.open(os.path.join(settings.MEDIA_ROOT, p.f))
-    assert max(im.size) == 1600 and not im.getexif() and p.st == 'nhan'
+    with Image.open(os.path.join(settings.MEDIA_ROOT, p.f)) as im:  # WIN-1: đóng file (Windows không xoá được file đang mở)
+        assert max(im.size) == 1600 and not im.getexif() and p.st == 'nhan'
     bad = lan.post(f'{S}/{no}/photo', {'i': 0, 'files': [SimpleUploadedFile('x.jpg', b'khong phai anh', 'image/jpeg')]}, format='multipart')
     assert bad.status_code == 400 and 'không phải ảnh' in bad.json()['message']
     assert up(lan, no, 5, i=0).status_code == 400 and up(lan, no, 4, i=0).status_code == 201  # tối đa 6
@@ -52,9 +52,12 @@ def test_anh_va_nguoi_nhan(shop, settings, tmp_path):  # noqa: F811
     assert APIClient().get(f'/api/v1/svc/photo/{pid}').status_code == 401
     g = lan.get(f'/api/v1/svc/photo/{pid}')
     assert g.status_code == 200 and g['Content-Type'] == 'image/jpeg'
+    g.close()
     assert lan.post(f'/api/v1/svc/photo/{pid}', {'hid': True}, format='json').status_code == 403
     assert chu.post(f'/api/v1/svc/photo/{pid}', {'hid': True}, format='json').json()['photos'][0]['hid']
-    assert lan.get(f'/api/v1/svc/photo/{pid}').status_code == 404 and chu.get(f'/api/v1/svc/photo/{pid}').status_code == 200
+    g = chu.get(f'/api/v1/svc/photo/{pid}')
+    assert lan.get(f'/api/v1/svc/photo/{pid}').status_code == 404 and g.status_code == 200
+    g.close()
     # Giữ ảnh: chỉ Chủ / Người nhà
     assert lan.post(f'{S}/{no}/keep', {'i': 1, 'keep': True}, format='json').status_code == 403
     # món 0 trả: không mang phiếu · món 1 chờ trả (không sửa được) đến hết hạn giữ hàng

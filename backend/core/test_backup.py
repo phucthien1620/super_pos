@@ -69,7 +69,7 @@ def test_list_now_download(settings, tmp_path):
     assert [(x['f'][:8], x['kind'], x['size']) for x in ls] == [('truoc-NX', 'nx', 300), ('dem-2026', 'dem', 300), ('truoc-re', 'reset', 300)]
     assert nha.post('/api/v1/system/backups', format='json').status_code == 403
     fk = tmp_path / 'fake.py'
-    fk.write_text(f"import sys\nopen('{d}/tay-20261020-101010.sql.gz', 'w').write('x' * 300)\nprint(sys.argv[1] + '-20261020-101010.sql.gz')\n")
+    fk.write_text(f"import sys\nopen({str(d / 'tay-20261020-101010.sql.gz')!r}, 'w').write('x' * 300)\nprint(sys.argv[1] + '-20261020-101010.sql.gz')\n")  # !r: đường dẫn Windows có dấu \\
     settings.BACKUP_CMD = f'{sys.executable} {fk}'
     r = chu.post('/api/v1/system/backups', format='json').json()
     assert r['made'] == 'tay-20261020-101010.sql.gz' and r['list'][0]['kind'] == 'tay'
@@ -114,6 +114,7 @@ esac
 '''
 
 
+@pytest.mark.skipif(os.name == 'nt', reason='cloud-loop.sh chỉ chạy trong Docker (Linux); Windows: WIN-1 đợt 2')
 def test_cloud_loop_push_and_keep(tmp_path):
     """GD-1: cloud-loop.sh với rclone giả: chưa cài thì on=0; đã cài → đẩy mọi bản đêm + ảnh, giữ 30 bản mới + bản đầu mỗi tháng (12 tháng)."""
     loop = os.path.join(os.path.dirname(__file__), '..', '..', 'deploy', 'cloud-loop.sh')

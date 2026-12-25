@@ -121,16 +121,39 @@ def lan_ip():
         return '127.0.0.1'
 
 
+def port_free(p):
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        try:
+            s.bind(('0.0.0.0', int(p)))
+            return True
+        except OSError:  # đang có chương trình dùng, hoặc Windows giữ cổng (IIS / http.sys: lỗi 10013)
+            return False
+
+
+def pick_port(want, choices, what):
+    """Cổng đặt tay thì dùng luôn; không thì lấy cổng trống đầu tiên (80 / 443 hay bị IIS, Skype, phần mềm khác chiếm)."""
+    if want:
+        return str(want)
+    for p in choices:
+        if port_free(p):
+            if p != choices[0]:
+                say(f'cổng {choices[0]} đang bị chương trình khác dùng → {what} dùng cổng {p}')
+            return str(p)
+    sys.exit(f'Không có cổng trống cho {what} (đã thử {", ".join(map(str, choices))})')
+
+
 def origin(host, port):
     return f'https://{host}' + ('' if port == '443' else f':{port}')
 
 
-def init(d, ip, https_port='443', owner=None, pin_stdin=False, http_port='80'):
+def init(d, ip, https_port=None, owner=None, pin_stdin=False, http_port=None):
     for sub in ('db', 'media', 'backups', 'bkreq', 'logs', 'caddy', 'caddy-cfg'):
         (d.root / sub).mkdir(parents=True, exist_ok=True)
     if d.cfg.exists():
         say(f'đã có {d.cfg}: giữ nguyên khoá cũ')
     else:
+        https_port = pick_port(https_port, (443, 8443, 9443), 'HTTPS')
+        http_port = pick_port(http_port, (80, 8080, 8081, 9080), 'HTTP')
         hosts = [ip, 'localhost', '127.0.0.1']
         hosts = list(dict.fromkeys(hosts))
         c = {
@@ -190,6 +213,7 @@ def start(d):
         manage(d, 'migrate', '--noinput', '-v0')
         say('bật máy chủ phần mềm (waitress)…')
         blog = open(d.logs / 'backend.log', 'a', encoding='utf-8')
+        names = ['máy chủ phần mềm (backend.log)', 'web HTTPS Caddy (caddy.log)']
         procs.append(subprocess.Popen([sys.executable, '-m', 'waitress', f'--listen={API}', '--threads=16', '--channel-timeout=300',
                                        'config.wsgi:application'], cwd=APP / 'backend', env=d.env(), stdout=blog, stderr=subprocess.STDOUT))
         say('bật web HTTPS (Caddy)…')
@@ -200,8 +224,11 @@ def start(d):
         say(f'ĐANG CHẠY. Mở trên máy quầy: {url}   (Ctrl+C để dừng; nhật ký ở {d.logs})')
         while all(p.poll() is None for p in procs):
             time.sleep(1)
-        bad = [p for p in procs if p.poll() is not None]
-        say('một phần đã dừng (mã ' + ', '.join(str(p.returncode) for p in bad) + f'): xem {d.logs}')
+        for n, p in zip(names, procs):
+            if p.poll() is not None:
+                f = d.logs / n.split('(')[1].rstrip(')')
+                tail = f.read_text(encoding='utf-8', errors='replace')[-800:] if f.exists() else ''
+                say(f'DỪNG: {n} thoát (mã {p.returncode}). Cuối {f}:\n{tail}')
         return 1
     except KeyboardInterrupt:
         say('đang dừng…')
@@ -238,8 +265,8 @@ def main():
     sp = ap.add_subparsers(dest='cmd', required=True)
     p = sp.add_parser('init')
     p.add_argument('--ip', default=None)
-    p.add_argument('--https-port', default='443')
-    p.add_argument('--http-port', default='80')
+    p.add_argument('--https-port', default=None, help='bỏ trống = 443, bận thì 8443…')
+    p.add_argument('--http-port', default=None, help='bỏ trống = 80, bận thì 8080…')
     p.add_argument('--owner')
     p.add_argument('--pin-stdin', action='store_true')
     sp.add_parser('start')
