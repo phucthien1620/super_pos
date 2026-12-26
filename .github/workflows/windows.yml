@@ -195,6 +195,7 @@ jobs:
             }
             return $false
           }
+          # trong hàm phải dùng Write-Host: echo trong hàm PowerShell thành giá trị trả về (lượt 3a-4: mọi kết quả Setup đều "qua", annotation mất)
           function Setup([string]$what) {
             Remove-Item "$env:DATA\logs\cai-LOI.txt" -ErrorAction SilentlyContinue
             $t0 = Get-Date
@@ -202,16 +203,16 @@ jobs:
             $null = $p.Handle   # giữ handle để đọc được ExitCode khi không dùng -Wait
             if (-not $p.WaitForExit(480000)) {
               Get-Process 'SuperPOS-Setup*' -ErrorAction SilentlyContinue | Stop-Process -Force
-              echo "::error title=$what · treo::quá 8 phút · $((Get-Content "C:\setup-$what.log" -Tail 8 -ErrorAction SilentlyContinue) -join ' | ')"; return $false
+              Write-Host "::error title=$what · treo::quá 8 phút · $((Get-Content "C:\setup-$what.log" -Tail 8 -ErrorAction SilentlyContinue) -join ' | ')"; return $false
             }
             if ($p.ExitCode -ne 0 -or (Test-Path "$env:DATA\logs\cai-LOI.txt")) {
-              echo "::error title=$what::mã $($p.ExitCode) · $((Get-Content "$env:DATA\logs\cai-LOI.txt" -ErrorAction SilentlyContinue) -join ' ')"; return $false
+              Write-Host "::error title=$what::mã $($p.ExitCode) · $((Get-Content "$env:DATA\logs\cai-LOI.txt" -ErrorAction SilentlyContinue) -join ' ')"; return $false
             }
-            if (-not (WaitUp 120)) { echo "::error title=$what::không lên lại"; return $false }
+            if (-not (WaitUp 120)) { Write-Host "::error title=$what::không lên lại"; return $false }
             $o = @(node e2e/win2-real.mjs sau 2>&1 | ForEach-Object { "$_" })
-            if ($LASTEXITCODE -ne 0) { echo "::error title=$what · dữ liệu::$(($o -join '%0A'))"; return $false }
+            if ($LASTEXITCODE -ne 0) { Write-Host "::error title=$what · dữ liệu::$(($o -join '%0A'))"; return $false }
             $bk = @(Get-ChildItem "$env:DATA\backups\truoc-capnhat-*.sql.gz").Count
-            echo "::notice title=$what::xong sau $([int]((Get-Date) - $t0).TotalSeconds) giây; dữ liệu giữ nguyên (win2-real sau qua); $bk bản truoc-capnhat"
+            Write-Host "::notice title=$what::xong sau $([int]((Get-Date) - $t0).TotalSeconds) giây; dữ liệu giữ nguyên (win2-real sau qua); $bk bản truoc-capnhat"
             return $true
           }
           $fail = 0
