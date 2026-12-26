@@ -20,6 +20,7 @@ MENU = [
     ('Cài sao lưu Google Drive', 'drive'),
     ('Thêm người dùng Chủ (khi quên PIN Chủ)', 'themchu'),
     ('Gom nhật ký lỗi gửi hỗ trợ', 'nhatky'),
+    ('Hỗ trợ từ xa (Tailscale + SSH): bật / tắt', 'hotro'),
 ]
 
 
@@ -87,6 +88,14 @@ def do(d, k):
         W.drive_cai(d)
     elif k == 'nhatky':
         W.gom_nhat_ky(d)
+    elif k == 'hotro':
+        W.ho_tro_trangthai(d)
+        print('Chỉ bật khi chủ tiệm đồng ý cho người hỗ trợ vào máy này qua Tailscale.')
+        c = input('1 = bật (dán khoá công khai của người hỗ trợ) · 2 = tắt · Enter = thôi: ').strip()
+        if c == '1':
+            W.ho_tro_bat(d, input('Khoá công khai (một dòng, bắt đầu bằng ssh-ed25519): ').strip())
+        elif c == '2':
+            W.ho_tro_tat(d)
 
 
 def agent(d):

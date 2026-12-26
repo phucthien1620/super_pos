@@ -162,6 +162,35 @@ jobs:
           Mark "hết bước (lỗi: $fail)"
           exit $fail
 
+      # Đợt 4: hỗ trợ từ xa = OpenSSH Server của Windows, tường lửa chỉ mở cho dải Tailscale, chỉ đăng nhập bằng khoá.
+      # Máy GitHub có thể không tải được OpenSSH Server (Windows Update) → bước này đỏ không làm đỏ cả lượt.
+      - name: Hỗ trợ từ xa (đợt 4)
+        if: always() && steps.cai.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 15
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $PY = "$env:APP\python\python.exe"; $W = "$env:APP\spos_win.py"
+          ssh-keygen -t ed25519 -f C:\ht-key -q -N ''
+          $t0 = Get-Date
+          $o = @(& $PY $W --data $env:DATA ho-tro bat --khoa-file C:\ht-key.pub 2>&1 | ForEach-Object { "$_" }); $code = $LASTEXITCODE; $o
+          if ($code -ne 0) { echo "::error title=hỗ trợ từ xa · bật::mã $code · $($o -join ' | ')"; exit 1 }
+          $sec = [int]((Get-Date) - $t0).TotalSeconds
+          $st = @(& $PY $W --data $env:DATA ho-tro trangthai 2>&1 | ForEach-Object { "$_" }) -join ' '
+          $opt = @('-i', 'C:\ht-key', '-o', 'StrictHostKeyChecking=no', '-o', 'UserKnownHostsFile=NUL', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15')
+          $r = @(ssh @opt "$env:USERNAME@127.0.0.1" 'cd /d "C:\Program Files\SuperPOS" && python\python.exe spos_win.py dichvu trangthai' 2>&1 | ForEach-Object { "$_" }); $rc = $LASTEXITCODE
+          $pw = @(ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o BatchMode=yes -o PubkeyAuthentication=no -o PreferredAuthentications=password,keyboard-interactive "$env:USERNAME@127.0.0.1" exit 2>&1 | ForEach-Object { "$_" }); $pc = $LASTEXITCODE
+          $fw = (netsh advfirewall firewall show rule name="Super POS ho tro (SSH qua Tailscale)" | Out-String)
+          $fail = 0
+          if ($rc -ne 0 -or -not ($r -match 'SuperPOS')) { echo "::error title=hỗ trợ từ xa · SSH bằng khoá::mã $rc · $($r -join ' | ')"; $fail++ }
+          if ($pc -eq 0) { echo "::error title=hỗ trợ từ xa · mật khẩu::đăng nhập bằng mật khẩu KHÔNG bị chặn"; $fail++ }
+          if ($fw -notmatch '100\.64\.0\.0/10') { echo "::error title=hỗ trợ từ xa · tường lửa::luật không giới hạn dải Tailscale · $($fw -replace '\s+', ' ')"; $fail++ }
+          & $PY $W --data $env:DATA ho-tro tat
+          $after = (Get-Service sshd -ErrorAction SilentlyContinue).Status
+          if ("$after" -ne 'Stopped') { echo "::error title=hỗ trợ từ xa · tắt::sshd vẫn $after"; $fail++ }
+          if (-not $fail) { echo "::notice title=hỗ trợ từ xa::bật $sec giây · $st · SSH bằng khoá chạy được spos_win.py (dichvu trangthai) · mật khẩu bị chặn · tường lửa chỉ dải Tailscale · tắt: sshd dừng" }
+          exit $fail
+
       - name: Người dùng mẫu + e2e trình duyệt
         if: always() && steps.cai.outcome == 'success'
         timeout-minutes: 30

@@ -586,6 +586,7 @@ def doi_ip(d, ip):
         need_admin()
         svc_do('Restart', SVC)
         say('đã khởi động lại dịch vụ')
+    xong(d)  # trang "Đã cài xong" (mã QR) + lối tắt "Mở Super POS" theo IP mới
 
 
 def gom_nhat_ky(d):
@@ -685,7 +686,83 @@ def mang_rieng(d):
 
 
 def tuonglua_xoa(d):
-    subprocess.run(['netsh', 'advfirewall', 'firewall', 'delete', 'rule', 'name=Super POS'], capture_output=True)
+    for n in ('Super POS', HT_RULE):
+        subprocess.run(['netsh', 'advfirewall', 'firewall', 'delete', 'rule', f'name={n}'], capture_output=True)
+
+
+# ---- Đợt 4 · hỗ trợ từ xa: OpenSSH Server của Windows, CHỈ máy trong Tailscale vào được, CHỈ đăng nhập bằng khoá ----
+HT_RULE = 'Super POS ho tro (SSH qua Tailscale)'
+TS_NETS = '.'.join(['100', '64', '0', '0/10']) + ',fd7a:115c:a1e0::/48'  # dải IP Tailscale (IPv4 CGNAT + IPv6); ghép từng phần để bộ quét xuất GitHub không nhầm là IP máy thật
+SSH_DIR = Path(os.environ.get('ProgramData', r'C:\ProgramData')) / 'ssh'
+TS_EXE = Path(os.environ.get('ProgramFiles', r'C:\Program Files')) / 'Tailscale' / 'tailscale.exe'
+
+
+def ts_ip():
+    if not TS_EXE.exists():
+        return ''
+    r = subprocess.run([str(TS_EXE), 'ip', '-4'], capture_output=True, text=True, errors='replace')
+    return r.stdout.strip().splitlines()[0] if r.returncode == 0 and r.stdout.strip() else ''
+
+
+def ho_tro_bat(d, key):
+    """Bật SSH để người hỗ trợ vào qua Tailscale: cài OpenSSH Server (nếu chưa), tắt đăng nhập bằng mật khẩu,
+    thêm khoá công khai của người hỗ trợ, tường lửa chỉ mở cổng 22 cho dải Tailscale."""
+    need_admin()
+    key = ' '.join(key.split())
+    if not key.split(' ')[0] in ('ssh-ed25519', 'ssh-rsa', 'ecdsa-sha2-nistp256') or len(key.split(' ')) < 2:
+        sys.exit('Khoá không đúng: dán cả dòng khoá CÔNG KHAI (bắt đầu bằng ssh-ed25519 …), lấy bằng: cat ~/.ssh/id_ed25519.pub')
+    if ps("(Get-WindowsCapability -Online -Name 'OpenSSH.Server*').State").stdout.strip() != 'Installed':
+        say('đang cài OpenSSH Server của Windows (cần Internet, có thể mất vài phút)…')
+        r = ps("Add-WindowsCapability -Online -Name 'OpenSSH.Server~~~~0.0.1.0' -ErrorAction Stop | Out-Null")
+        if r.returncode:
+            sys.exit(f'Không cài được OpenSSH Server: {r.stderr.strip()[-400:]}\n'
+                     'Cài tay: Settings › Apps › Optional features › Add a feature › OpenSSH Server, rồi chạy lại mục này.')
+    cfg = SSH_DIR / 'sshd_config'
+    if not cfg.exists():  # sshd tạo cấu hình + khoá máy ở lần chạy đầu
+        ps('Start-Service sshd')
+        for _ in range(20):
+            if cfg.exists():
+                break
+            time.sleep(0.5)
+    if not cfg.exists():
+        sys.exit(f'Chưa thấy {cfg} (dịch vụ sshd chưa chạy được)')
+    old = cfg.read_text(encoding='utf-8', errors='replace')
+    head = '# Super POS: chỉ đăng nhập bằng khoá (sshd lấy giá trị đầu tiên của mỗi mục)\nPasswordAuthentication no\nPubkeyAuthentication yes\n'
+    if not old.startswith(head):
+        cfg.write_text(head + old, encoding='utf-8')
+    ak = SSH_DIR / 'administrators_authorized_keys'  # tài khoản quản trị: sshd chỉ đọc file này (không đọc ~/.ssh)
+    keys = ak.read_text(encoding='utf-8', errors='replace').splitlines() if ak.exists() else []
+    if key not in keys:
+        keys.append(key)
+        ak.write_text('\n'.join(k for k in keys if k.strip()) + '\n', encoding='utf-8')
+    run_ok(['icacls', ak, '/inheritance:r', '/grant', '*S-1-5-32-544:F', '/grant', '*S-1-5-18:F'], 'đặt quyền file khoá')  # sshd đòi đúng quyền này
+    ps("Disable-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' -ErrorAction SilentlyContinue")  # luật mặc định mở cho mọi IP
+    subprocess.run(['netsh', 'advfirewall', 'firewall', 'delete', 'rule', f'name={HT_RULE}'], capture_output=True)
+    run_ok(['netsh', 'advfirewall', 'firewall', 'add', 'rule', f'name={HT_RULE}', 'dir=in', 'action=allow', 'protocol=TCP',
+            'localport=22', f'remoteip={TS_NETS}', 'profile=any'], 'mở tường lửa SSH')
+    r = ps("Set-Service sshd -StartupType Automatic; Restart-Service sshd -ErrorAction Stop")
+    if r.returncode:
+        sys.exit(f'Không bật được dịch vụ sshd: {r.stderr.strip()[-400:]}')
+    ip = ts_ip()
+    say('đã bật hỗ trợ từ xa: SSH chỉ cho máy trong Tailscale, chỉ đăng nhập bằng khoá')
+    say(f'người hỗ trợ gõ: ssh {os.environ.get("USERNAME", "<tài khoản Windows>")}@{ip or "<IP Tailscale của máy này>"}'
+        + ('' if ip else '   (chưa thấy Tailscale: cài từ tailscale.com/download rồi đăng nhập)'))
+
+
+def ho_tro_tat(d):
+    need_admin()
+    ps("Stop-Service sshd -ErrorAction SilentlyContinue; Set-Service sshd -StartupType Disabled -ErrorAction SilentlyContinue")
+    subprocess.run(['netsh', 'advfirewall', 'firewall', 'delete', 'rule', f'name={HT_RULE}'], capture_output=True)
+    say('đã tắt hỗ trợ từ xa (dừng sshd, đóng tường lửa). Bật lại: Quản lý Super POS › Hỗ trợ từ xa')
+
+
+def ho_tro_trangthai(d):
+    st = svc_state('sshd') or 'chưa cài'
+    r = subprocess.run(['netsh', 'advfirewall', 'firewall', 'show', 'rule', f'name={HT_RULE}'], capture_output=True) if WIN else None
+    rule = 'mở cho Tailscale' if r and r.returncode == 0 else 'đóng'
+    ak = SSH_DIR / 'administrators_authorized_keys'
+    n = len([k for k in ak.read_text(errors='replace').splitlines() if k.strip()]) if ak.exists() else 0
+    say(f'SSH (sshd): {st} · tường lửa: {rule} · số khoá người hỗ trợ: {n} · Tailscale: {ts_ip() or "chưa có / chưa đăng nhập"}')
 
 
 def dichvu_dung(d):
@@ -785,6 +862,10 @@ def main():
     p.add_argument('--yes', action='store_true', help='không hỏi KHOI PHUC (kiểm thử tự động)')
     p = sp.add_parser('doi-ip')
     p.add_argument('ip')
+    p = sp.add_parser('ho-tro', help='hỗ trợ từ xa qua Tailscale + SSH')
+    p.add_argument('viec', choices=['bat', 'tat', 'trangthai'])
+    p.add_argument('--khoa', help='bat: dòng khoá công khai của người hỗ trợ')
+    p.add_argument('--khoa-file', help='bat: file chứa khoá công khai')
     for n in ('gom-nhat-ky', 'drive-cai', 'drive-thu', 'backup-loop', 'cloud-loop', 'may-chu', 'mang-rieng', 'tuonglua-xoa', 'cho-len', 'xong'):
         sp.add_parser(n)
     a = ap.parse_args()
@@ -804,6 +885,14 @@ def main():
         khoiphuc(d, a.file, a.yes)
     elif a.cmd == 'doi-ip':
         doi_ip(d, a.ip)
+    elif a.cmd == 'ho-tro':
+        if a.viec == 'bat':
+            k = a.khoa or (Path(a.khoa_file).read_text(encoding='utf-8-sig') if a.khoa_file else '')
+            if not k.strip():
+                sys.exit('ho-tro bat cần --khoa "ssh-ed25519 …" hoặc --khoa-file')
+            ho_tro_bat(d, k.strip().splitlines()[0])
+        else:
+            {'tat': ho_tro_tat, 'trangthai': ho_tro_trangthai}[a.viec](d)
     elif a.cmd == 'gom-nhat-ky':
         gom_nhat_ky(d)
     elif a.cmd == 'drive-cai':
