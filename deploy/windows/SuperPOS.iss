@@ -42,7 +42,8 @@ SetupLogging=yes
 CloseApplications=yes
 
 [Languages]
-Name: "vi"; MessagesFile: "Vietnamese.isl"
+; câu nào bản dịch thiếu thì lấy tiếng Anh (Default.isl), không làm hỏng biên dịch
+Name: "vi"; MessagesFile: "compiler:Default.isl,Vietnamese.isl"
 
 [Files]
 Source: "{#Src}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
@@ -161,19 +162,19 @@ end;
 { IP mạng đang dùng (hỏi hệ điều hành đi ra mạng bằng IP nào, không gửi gì) + RAM, bằng PowerShell }
 procedure Detect(var Ip: String; var RamGb: Integer);
 var
-  Ps, Out: String;
+  Ps, OutF: String;
   S: AnsiString;
   Code, P: Integer;
 begin
   Ip := '127.0.0.1'; RamGb := 8;
   Ps := ExpandConstant('{tmp}\do.ps1');
-  Out := ExpandConstant('{tmp}\do.txt');
+  OutF := ExpandConstant('{tmp}\do.txt');
   SaveStringToFile(Ps,
     '$u = New-Object Net.Sockets.UdpClient; try { $u.Connect(''8.8.8.8'', 80); $ip = $u.Client.LocalEndPoint.Address.ToString() } catch { $ip = ''127.0.0.1'' }' + #13#10 +
     '$gb = [math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB)' + #13#10 +
-    'Set-Content -Path ''' + Out + ''' -Value "$ip $gb" -Encoding ascii' + #13#10, False);
+    'Set-Content -Path ''' + OutF + ''' -Value "$ip $gb" -Encoding ascii' + #13#10, False);
   if Exec('powershell.exe', '-NoProfile -ExecutionPolicy Bypass -File "' + Ps + '"', '', SW_HIDE, ewWaitUntilTerminated, Code) and
-     LoadStringFromFile(Out, S) then begin
+     LoadStringFromFile(OutF, S) then begin
     S := Trim(S);
     P := Pos(' ', S);
     if P > 0 then begin

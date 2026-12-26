@@ -103,8 +103,9 @@ if (-not $NoZip) {
 if (-not $NoSetup) {
   $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe", "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
   if (-not $iscc) { throw "Chưa có Inno Setup 6 (ISCC.exe): cài từ https://jrsoftware.org/isdl.php hoặc chạy với -NoSetup" }
-  & $iscc /Q "/DSrc=$Dst" "/DOutDir=$Out" "/DVer=$Ver" "$PSScriptRoot\SuperPOS.iss"
-  if ($LASTEXITCODE -ne 0) { throw "ISCC lỗi" }
+  $o = & $iscc /Q "/DSrc=$Dst" "/DOutDir=$Out" "/DVer=$Ver" "$PSScriptRoot\SuperPOS.iss" 2>&1 | Out-String
+  Write-Host $o
+  if ($LASTEXITCODE -ne 0) { throw "ISCC lỗi: $($o.Trim())" }
   $exe = Join-Path $Out "SuperPOS-Setup-$Ver.exe"
   Write-Host ("SETUP: $exe ({0} MB)" -f [math]::Round((Get-Item $exe).Length / 1MB))
 }
