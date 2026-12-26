@@ -47,12 +47,19 @@ jobs:
 
       # Đợt 3: cài như máy tiệm, bằng SuperPOS-Setup.exe chạy im lặng (các trang hỏi IP / Chủ / PIN lấy từ tham số)
       - name: Cài bằng SuperPOS-Setup.exe (im lặng)
+        id: cai
         timeout-minutes: 15
         run: |
           $ErrorActionPreference = 'Continue'
           Set-Content C:\pin.txt '204816' -Encoding ascii
           $t0 = Get-Date
-          $p = Start-Process $env:SETUP -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/LOG=C:\setup.log', '/IP=127.0.0.1', '/OWNER="Chủ"', '/PINFILE=C:\pin.txt' -Wait -PassThru
+          $p = Start-Process $env:SETUP -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/LOG=C:\setup.log', '/IP=127.0.0.1', '/OWNER="Chủ"', '/PINFILE=C:\pin.txt' -PassThru
+          $null = $p.Handle   # giữ handle để đọc được ExitCode khi không dùng -Wait
+          # chốt chặn: bộ cài im lặng không được treo (đứng ở một trang) → quá 10 phút thì dừng, in đuôi nhật ký
+          if (-not $p.WaitForExit(600000)) {
+            Get-Process 'SuperPOS-Setup*' -ErrorAction SilentlyContinue | Stop-Process -Force
+            echo "::error title=bộ cài treo::quá 10 phút · $((Get-Content C:\setup.log -Tail 8 -ErrorAction SilentlyContinue) -join ' | ')"; exit 1
+          }
           $sec = [int]((Get-Date) - $t0).TotalSeconds
           if ($p.ExitCode -ne 0 -or (Test-Path "$env:DATA\logs\cai-LOI.txt")) {
             Get-Content "$env:DATA\logs\cai-*.log" -ErrorAction SilentlyContinue
@@ -117,7 +124,7 @@ jobs:
           exit $fail
 
       - name: Sao lưu ngay + khôi phục (đợt 2)
-        if: always() && steps.build.outcome == 'success'
+        if: always() && steps.cai.outcome == 'success'
         timeout-minutes: 10
         working-directory: frontend
         run: |
@@ -143,7 +150,7 @@ jobs:
           echo "::notice title=sao lưu + khôi phục::Sao lưu ngay ($made) qua bkreq + khôi phục bằng spos_win.py: qua"
 
       - name: Dịch vụ tự lên lại (phần mềm chết · khởi động lại)
-        if: always() && steps.build.outcome == 'success'
+        if: always() && steps.cai.outcome == 'success'
         timeout-minutes: 10
         run: |
           $ErrorActionPreference = 'Continue'
@@ -173,7 +180,7 @@ jobs:
           exit $fail
 
       - name: Cập nhật đè + gỡ (giữ dữ liệu) + cài lại (đợt 3)
-        if: always() && steps.build.outcome == 'success'
+        if: always() && steps.cai.outcome == 'success'
         timeout-minutes: 20
         working-directory: frontend
         run: |
@@ -191,7 +198,12 @@ jobs:
           function Setup([string]$what) {
             Remove-Item "$env:DATA\logs\cai-LOI.txt" -ErrorAction SilentlyContinue
             $t0 = Get-Date
-            $p = Start-Process $env:SETUP -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', "/LOG=C:\setup-$what.log" -Wait -PassThru
+            $p = Start-Process $env:SETUP -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', "/LOG=C:\setup-$what.log" -PassThru
+            $null = $p.Handle   # giữ handle để đọc được ExitCode khi không dùng -Wait
+            if (-not $p.WaitForExit(480000)) {
+              Get-Process 'SuperPOS-Setup*' -ErrorAction SilentlyContinue | Stop-Process -Force
+              echo "::error title=$what · treo::quá 8 phút · $((Get-Content "C:\setup-$what.log" -Tail 8 -ErrorAction SilentlyContinue) -join ' | ')"; return $false
+            }
             if ($p.ExitCode -ne 0 -or (Test-Path "$env:DATA\logs\cai-LOI.txt")) {
               echo "::error title=$what::mã $($p.ExitCode) · $((Get-Content "$env:DATA\logs\cai-LOI.txt" -ErrorAction SilentlyContinue) -join ' ')"; return $false
             }
@@ -207,7 +219,9 @@ jobs:
           if (-not (Setup 'cập nhật đè')) { $fail++ }
           if (-not (Select-String "$env:DATA\config.env" -Pattern '^PIN_RATE=' -Quiet)) { echo "::error title=cập nhật đè::config.env bị ghi đè"; $fail++ }
           # 2 · gỡ (im lặng = giữ dữ liệu). unins000 tự chép sang thư mục tạm rồi chạy → chờ tới khi gỡ xong
-          Start-Process "$env:APP\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES' -Wait
+          $u = Start-Process "$env:APP\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES' -PassThru
+          $null = $u.Handle   # giữ handle để đọc được ExitCode khi không dùng -Wait
+          if (-not $u.WaitForExit(300000)) { echo "::error title=gỡ · treo::quá 5 phút" }
           $t0 = Get-Date
           while ((Test-Path "$env:APP\unins000.exe") -and ((Get-Date) - $t0).TotalSeconds -lt 180) { Start-Sleep 2 }
           Start-Sleep 3

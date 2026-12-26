@@ -68,7 +68,7 @@ Type: filesandordirs; Name: "{app}"
 var
   IpPage, ExtraPage, OwnerPage: TInputQueryWizardPage;
   HasData, HadApp, Failed: Boolean;
-  DetIp: String;
+  DetIp, SIp, SOwner, SPin, SExtra: String;   { cài im lặng: giá trị lấy từ tham số /IP /OWNER /PINFILE /EXTRA }
 
 function DataDir: String;
 begin
@@ -159,6 +159,30 @@ begin
   Result := (Dots = 3) and (N > 0);
 end;
 
+{ Kiểm từng trang; trả '' nếu đúng, không thì câu báo lỗi. Dùng chung cho trang (bấm Tiếp) và cài im lặng (tham số). }
+function CheckIp(Ip: String): String;
+begin
+  Result := '';
+  if not ValidIp(Ip) then Result := 'IP không đúng dạng (VD 192.168.1.10).';
+end;
+
+function CheckExtra(X: String): String;
+begin
+  Result := '';
+  if (X <> '') and not DirExists(ExtractFileDrive(X) + '\') then
+    Result := 'Không thấy ổ ' + ExtractFileDrive(X) + '. Bỏ trống nếu không có ổ khác.';
+end;
+
+function CheckOwner(Name, Pin, Pin2: String): String;
+begin
+  Result := '';
+  if (Name = '') or (Pos('"', Name) > 0) then Result := 'Nhập tên Chủ (không dùng dấu ngoặc kép).'
+  else begin
+    Result := WeakPin(Pin);
+    if (Result = '') and (Pin <> Pin2) then Result := 'Hai lần nhập PIN không khớp.';
+  end;
+end;
+
 { IP mạng đang dùng (hỏi hệ điều hành đi ra mạng bằng IP nào, không gửi gì) + RAM, bằng PowerShell }
 procedure Detect(var Ip: String; var RamGb: Integer);
 var
@@ -187,10 +211,27 @@ end;
 function InitializeSetup: Boolean;
 var
   Free, Total: Int64;
+  S: AnsiString;
+  E: String;
 begin
   Result := True;
   HasData := FileExists(DataDir + '\config.env');
   HadApp := FileExists(ExpandConstant('{autopf}\SuperPOS\spos_win.py'));
+  { Cài im lặng trên máy mới: kiểm tham số NGAY (trang hỏi không hiện, nếu để trang kiểm thì bộ cài đứng mãi ở trang đó) }
+  if WizardSilent and not HasData then begin
+    SIp := Trim(Param('IP')); SOwner := Trim(Param('OWNER')); SExtra := Trim(Param('EXTRA')); SPin := '';
+    if (Param('PINFILE') <> '') and LoadStringFromFile(Param('PINFILE'), S) then SPin := Trim(String(S));
+    E := CheckOwner(SOwner, SPin, SPin);
+    if (E = '') and (SIp <> '') then E := CheckIp(SIp);
+    if E = '' then E := CheckExtra(SExtra);
+    if E <> '' then begin
+      ForceDirectories(DataDir + '\logs');
+      SaveStringToFile(DataDir + '\logs\cai-LOI.txt', 'Tham số cài im lặng: ' + E + #13#10, True);
+      Log('Tham số cài im lặng sai: ' + E);
+      Result := False;
+      exit;
+    end;
+  end;
   if GetSpaceOnDisk64(ExtractFileDrive(ExpandConstant('{commonappdata}')) + '\', Free, Total) and (Free < Int64(10) * 1024 * 1024 * 1024) then begin
     SuppressibleMsgBox('Ổ đĩa ' + ExtractFileDrive(ExpandConstant('{commonappdata}')) + ' còn dưới 10 GB trống. Dọn bớt rồi cài lại.', mbError, MB_OK, IDOK);
     Result := False;
@@ -212,6 +253,7 @@ begin
     '(mục DHCP reservation / Static lease), để IP không tự đổi.');
   IpPage.Add('IP máy chủ trong mạng cửa hàng:', False);
   IpPage.Values[0] := DetIp;
+  if SIp <> '' then IpPage.Values[0] := SIp;
 
   ExtraPage := CreateInputQueryPage(IpPage.ID, 'Sao lưu thêm (tuỳ chọn)',
     'Mỗi đêm sao lưu vào ổ C. Có thêm ổ D: hoặc ổ cứng ngoài thì chép thêm một bản sang đó.',
@@ -224,6 +266,10 @@ begin
   OwnerPage.Add('Tên Chủ:', False);
   OwnerPage.Add('PIN 6 số:', True);
   OwnerPage.Add('Nhập lại PIN:', True);
+  if WizardSilent then begin
+    ExtraPage.Values[0] := SExtra;
+    OwnerPage.Values[0] := SOwner; OwnerPage.Values[1] := SPin; OwnerPage.Values[2] := SPin;
+  end;
 end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
@@ -234,29 +280,23 @@ end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;
 var
-  W, X: String;
+  E: String;
 begin
   Result := True;
+  if WizardSilent then exit;   { im lặng: đã kiểm ở InitializeSetup. MsgBox bị tắt mà trả False thì bộ cài treo }
+  E := '';
   if CurPageID = IpPage.ID then begin
     IpPage.Values[0] := Trim(IpPage.Values[0]);
-    if not ValidIp(IpPage.Values[0]) then begin
-      MsgBox('IP không đúng dạng (VD 192.168.1.10).', mbError, MB_OK); Result := False;
-    end;
-  end else if CurPageID = ExtraPage.ID then begin
-    X := Trim(ExtraPage.Values[0]);
-    if (X <> '') and not DirExists(ExtractFileDrive(X) + '\') then begin
-      MsgBox('Không thấy ổ ' + ExtractFileDrive(X) + '. Bỏ trống nếu không có ổ khác.', mbError, MB_OK); Result := False;
-    end;
-  end else if CurPageID = OwnerPage.ID then begin
+    E := CheckIp(IpPage.Values[0]);
+  end else if CurPageID = ExtraPage.ID then
+    E := CheckExtra(Trim(ExtraPage.Values[0]))
+  else if CurPageID = OwnerPage.ID then begin
     OwnerPage.Values[0] := Trim(OwnerPage.Values[0]);
-    W := WeakPin(OwnerPage.Values[1]);
-    if (OwnerPage.Values[0] = '') or (Pos('"', OwnerPage.Values[0]) > 0) then begin
-      MsgBox('Nhập tên Chủ (không dùng dấu ngoặc kép).', mbError, MB_OK); Result := False;
-    end else if W <> '' then begin
-      MsgBox(W, mbError, MB_OK); Result := False;
-    end else if OwnerPage.Values[1] <> OwnerPage.Values[2] then begin
-      MsgBox('Hai lần nhập PIN không khớp.', mbError, MB_OK); Result := False;
-    end;
+    E := CheckOwner(OwnerPage.Values[0], OwnerPage.Values[1], OwnerPage.Values[2]);
+  end;
+  if E <> '' then begin
+    MsgBox(E, mbError, MB_OK);
+    Result := False;
   end;
 end;
 
@@ -298,19 +338,13 @@ end;
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   App, Ip, Owner, Pin, PinFile, Extra, Args: String;
-  S: AnsiString;
   Code: Integer;
 begin
   if CurStep <> ssPostInstall then exit;
   App := ExpandConstant('{app}');
   if not HasData then begin
-    if WizardSilent then begin
-      Ip := Param('IP'); Owner := Param('OWNER'); Extra := Param('EXTRA');
-      if Ip = '' then Ip := DetIp;
-      if (Param('PINFILE') <> '') and LoadStringFromFile(Param('PINFILE'), S) then Pin := Trim(S) else Pin := '';
-    end else begin
-      Ip := IpPage.Values[0]; Owner := OwnerPage.Values[0]; Pin := OwnerPage.Values[1]; Extra := Trim(ExtraPage.Values[0]);
-    end;
+    { cài im lặng: InitializeWizard đã điền tham số vào các trang }
+    Ip := Trim(IpPage.Values[0]); Owner := Trim(OwnerPage.Values[0]); Pin := OwnerPage.Values[1]; Extra := Trim(ExtraPage.Values[0]);
     Step('Đang tạo cơ sở dữ liệu và tài khoản Chủ…');
     Args := 'init --ip ' + Ip;
     if Owner <> '' then begin
