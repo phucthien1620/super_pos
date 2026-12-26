@@ -115,37 +115,52 @@ jobs:
           $A = @("$env:APP\agent_win.py", '--data', $env:DATA)
           $PY = "$env:APP\python\python.exe"
           $fail = 0
+          # lượt 3b-1: bước đỏ mà MẤT HẾT đầu ra (kể cả annotation) → ghi từng việc vào file, bước Tóm tắt đọc lại
+          $M = 'C:\agent-step.log'
+          function Mark([string]$m) { Add-Content $M "$(Get-Date -Format HH:mm:ss) $m" }
           function Run([string]$title, [string[]]$cmd) {
-            $o = @(& node @cmd 2>&1 | ForEach-Object { "$_" }); $o | Out-Host   # Out-Host: không lẫn vào giá trị trả về của hàm
-            if ($LASTEXITCODE -ne 0) { Write-Host "::error title=$title::$(($o | Select-Object -Last 12) -join '%0A')"; return $false }
+            Mark "bắt đầu $title"
+            $o = @(& node @cmd 2>&1 | ForEach-Object { "$_" }); $code = $LASTEXITCODE
+            Add-Content $M $o; $o | Out-Host   # Out-Host: không lẫn vào giá trị trả về của hàm
+            Mark "xong $title (mã $code)"
+            if ($code -ne 0) { Write-Host "::error title=$title::$(($o | Select-Object -Last 12) -join '%0A')"; return $false }
             Write-Host "::notice title=$title::$(($o | Where-Object { $_ -match '^PASS' }) -join ' · ')"; return $true
           }
+          function Py([string]$what, [string[]]$cmd) {
+            Mark "bắt đầu $what"
+            $o = @(& $PY @cmd 2>&1 | ForEach-Object { "$_" }); $code = $LASTEXITCODE
+            Add-Content $M $o; $o | Out-Host
+            Mark "xong $what (mã $code)"
+            return $code
+          }
           # 1 · Agent thật (máy in Windows qua pywin32)
-          & $PY @A bat
+          $null = Py 'bat 1' ($A + 'bat')
           if (-not (Run 'Print Agent · nối máy chủ' @('e2e/win3b-real.mjs', 'on'))) { $fail++ }
           # 2 · máy in ảo: in bill K80 + phiếu A4 qua Chromium headless shell của bộ cài
           New-Item -ItemType Directory -Force C:\agent-out | Out-Null
           Add-Content "$env:DATA\agent\agent.env" "SPOS_OUT=C:\agent-out"
-          & $PY @A bat
+          $null = Py 'bat 2 (máy in ảo)' ($A + 'bat')
           $env:AGENT_OUT = 'C:\agent-out'
           if (-not (Run 'Print Agent · in' @('e2e/win3b-real.mjs', 'in'))) { $fail++ }
           # 3 · "Chỉ cài Print Agent": tải chứng chỉ gốc qua HTTPS, kiểm lại bằng chính nó, ghi agent.env (thư mục dữ liệu riêng)
           $port = ($env:SPOS_URL -split ':')[-1]; if ($port -notmatch '^\d+$') { $port = '443' }
           Set-Content C:\khoa.txt ('k' * 43) -Encoding ascii
-          $o = @(& $PY "$env:APP\agent_win.py" --data C:\agent-test cai --server "127.0.0.1:$port" --key-file C:\khoa.txt 2>&1 | ForEach-Object { "$_" })
+          $code = Py 'cai --server' @("$env:APP\agent_win.py", '--data', 'C:\agent-test', 'cai', '--server', "127.0.0.1:$port", '--key-file', 'C:\khoa.txt')
           $env2 = Get-Content C:\agent-test\agent\agent.env -ErrorAction SilentlyContinue
           $same = (Get-FileHash C:\agent-test\agent\ca.crt -ErrorAction SilentlyContinue).Hash -eq (Get-FileHash $env:NODE_EXTRA_CA_CERTS).Hash
-          if ($LASTEXITCODE -ne 0 -or -not $same -or (Test-Path C:\khoa.txt) -or -not ($env2 -match '^SPOS_SERVER=https://127\.0\.0\.1')) {
-            Write-Host "::error title=Chỉ Print Agent::mã $LASTEXITCODE · chứng chỉ khớp: $same · $($o -join ' | ')"; $fail++
+          if ($code -ne 0 -or -not $same -or (Test-Path C:\khoa.txt) -or -not ($env2 -match '^SPOS_SERVER=https://127\.0\.0\.1')) {
+            Write-Host "::error title=Chỉ Print Agent::mã $code · chứng chỉ khớp: $same · $(($env2 | Where-Object { $_ -notmatch 'KEY' }) -join ' | ')"; $fail++
           } else { echo "::notice title=Chỉ Print Agent::tải + kiểm chứng chỉ qua HTTPS, ghi agent.env, xoá file khoá tạm: qua" }
           # 4 · dừng Agent (cập nhật / gỡ dùng lệnh này)
-          & $PY @A dung
+          $null = Py 'dung' ($A + 'dung')
           Start-Sleep 2
           $left = @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like "$env:APP\*" -and ($_.CommandLine -match 'agent_win|spos_agent' -or $_.ExecutablePath -like "$env:APP\agent\*") }).Count
           if ($left) { echo "::error title=Print Agent · dừng::còn $left tiến trình"; $fail++ }
+          Mark "hết bước (lỗi: $fail)"
           exit $fail
 
       - name: Người dùng mẫu + e2e trình duyệt
+        if: always() && steps.cai.outcome == 'success'
         timeout-minutes: 30
         working-directory: frontend
         env:
@@ -327,6 +342,7 @@ jobs:
           Ann "$env:DATA\logs\cai-LOI.txt" "bộ cài: cai-LOI.txt" 30
           Ann "$env:DATA\logs\cai-agent.log" "bộ cài: cai-agent.log" 10
           Ann "$env:DATA\agent\agent.log" "Print Agent: agent.log (cuối)" 15
+          Ann C:\agent-step.log "bước Print Agent: từng việc" 40
           Ann C:\setup.log "nhật ký bộ cài (cuối)" 15
           Ann "$env:DATA\logs\backup.log" "backup.log (cuối)" 10
           Ann "$env:DATA\logs\cloud.log" "cloud.log (cuối)" 5
