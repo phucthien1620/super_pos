@@ -80,8 +80,6 @@ Name: "{group}\Bật lại Print Agent"; Filename: "{app}\python\pythonw.exe"; P
 Name: "{commonstartup}\Super POS Print Agent"; Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\agent_win.py"" chay"; WorkingDir: "{app}"; Components: agent
 
 [Run]
-; bật Agent ngay bằng tài khoản đang đăng nhập (không phải quyền quản trị của bộ cài), cả khi cài im lặng
-Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\agent_win.py"" chay"; WorkingDir: "{app}"; Flags: nowait runasoriginaluser; Components: agent; Check: AgentDaDat
 Filename: "{commonappdata}\SuperPOS\xong.html"; Description: "Mở trang hướng dẫn (địa chỉ bán hàng, mã QR cho điện thoại)"; Flags: postinstall shellexec skipifsilent nowait; Components: server
 
 [UninstallRun]
@@ -130,9 +128,16 @@ begin
   Result := RunScript(AppDir, 'spos_win.py', Args, LogName);
 end;
 
-function AgentDaDat: Boolean;
+{ Bật Print Agent ngay bằng tài khoản đang đăng nhập (không phải quyền quản trị của bộ cài), cả khi cài im lặng.
+  Gọi thẳng trong CurStepChanged (lượt 3b-2: dòng [Run] có Check không bật được Agent lần nào) }
+procedure StartAgent(App: String);
+var
+  Code: Integer;
 begin
-  Result := AgentReady;
+  if ExecAsOriginalUser(App + '\python\pythonw.exe', '"' + App + '\agent_win.py" chay', App, SW_HIDE, ewNoWait, Code) then
+    Log('Đã bật Print Agent (pythonw agent_win.py chay)')
+  else
+    Log(Format('Không bật được Print Agent: %s', [SysErrorMessage(Code)]));
 end;
 
 function Tail(LogName: String): String;
@@ -491,7 +496,7 @@ begin
       Code := RunScript(App, 'agent_win.py', 'cai --server "' + AgentPage.Values[0] + '" --key-file "' + KeyFile + '"', 'agent');
       DeleteFile(KeyFile);
     end;
-    if Code = 0 then AgentReady := True
+    if Code = 0 then begin AgentReady := True; StartAgent(App); end
     else Fail('Cài Print Agent bị lỗi (phần còn lại đã cài xong). Sửa xong thì vào menu Start › Quản lý Super POS › Print Agent trên máy này.', 'agent');
   end;
 end;

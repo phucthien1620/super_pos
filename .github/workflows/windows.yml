@@ -93,8 +93,11 @@ jobs:
           # Kiểm trong CHÍNH bước này: GitHub tắt tiến trình nền khi bước kết thúc (bước Print Agent tự bật lại)
           $alog = "$env:DATA\agent\agent.log"; $t2 = Get-Date
           while (((Get-Date) - $t2).TotalSeconds -lt 60 -and -not (Select-String -Path $alog -Pattern 'Print Agent →' -Quiet -ErrorAction SilentlyContinue)) { Start-Sleep 2 }
-          if (Select-String -Path $alog -Pattern 'Print Agent →' -Quiet -ErrorAction SilentlyContinue) { $ag = "Print Agent tự chạy sau $([int]((Get-Date) - $t2).TotalSeconds) giây" }
-          else { echo "::error title=Print Agent::bộ cài không bật được Agent · $((Get-Content $alog -Tail 10 -ErrorAction SilentlyContinue) -join ' | ')"; $fail++ }
+          $found = [bool](Select-String -Path $alog -Pattern 'Print Agent →' -Quiet -ErrorAction SilentlyContinue)
+          $pr = (Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'agent_win|spos_agent' } | ForEach-Object { $_.CommandLine }) -join ' ; '
+          $sl = (Select-String -Path C:\setup.log -Pattern 'Print Agent|agent_win' -ErrorAction SilentlyContinue | ForEach-Object { $_.Line.Trim() }) -join ' | '
+          $ag = "Print Agent: agent.log có 'Print Agent →': $found sau $([int]((Get-Date) - $t2).TotalSeconds) giây"
+          if (-not $found) { echo "::error title=Print Agent::bộ cài không bật được Agent · tiến trình: $pr · agent.log: $((Get-Content $alog -Tail 10 -ErrorAction SilentlyContinue) -join ' | ') · setup.log: $sl"; $fail++ }
           if ($fail) { exit 1 }
           echo "::notice title=bộ cài::cài im lặng $sec giây (máy chủ + Print Agent); 2 dịch vụ chạy; /chung-chi + .crt (cổng HTTP $hport), tường lửa, lối tắt menu Start + Startup, trang hướng dẫn: có; $ag"
 
@@ -116,12 +119,12 @@ jobs:
           $PY = "$env:APP\python\python.exe"
           $fail = 0
           # lượt 3b-1: bước đỏ mà MẤT HẾT đầu ra (kể cả annotation) → ghi từng việc vào file, bước Tóm tắt đọc lại
-          $M = 'C:\agent-step.log'
-          function Mark([string]$m) { Add-Content $M "$(Get-Date -Format HH:mm:ss) $m" }
+          $StepLog = 'C:\agent-step.log'
+          function Mark([string]$msg) { Add-Content $StepLog "$(Get-Date -Format HH:mm:ss) $msg" }   # tên $StepLog: PowerShell không phân biệt hoa thường, $M trùng tham số $m
           function Run([string]$title, [string[]]$cmd) {
             Mark "bắt đầu $title"
             $o = @(& node @cmd 2>&1 | ForEach-Object { "$_" }); $code = $LASTEXITCODE
-            Add-Content $M $o; $o | Out-Host   # Out-Host: không lẫn vào giá trị trả về của hàm
+            Add-Content $StepLog $o; $o | Out-Host   # Out-Host: không lẫn vào giá trị trả về của hàm
             Mark "xong $title (mã $code)"
             if ($code -ne 0) { Write-Host "::error title=$title::$(($o | Select-Object -Last 12) -join '%0A')"; return $false }
             Write-Host "::notice title=$title::$(($o | Where-Object { $_ -match '^PASS' }) -join ' · ')"; return $true
@@ -129,7 +132,7 @@ jobs:
           function Py([string]$what, [string[]]$cmd) {
             Mark "bắt đầu $what"
             $o = @(& $PY @cmd 2>&1 | ForEach-Object { "$_" }); $code = $LASTEXITCODE
-            Add-Content $M $o; $o | Out-Host
+            Add-Content $StepLog $o; $o | Out-Host
             Mark "xong $what (mã $code)"
             return $code
           }
@@ -337,17 +340,18 @@ jobs:
             Select-String -Path C:\e2e.log -Pattern '^FAIL|Error:|^===|hộp PIN còn mở' | Select-Object -First 40 | ForEach-Object { $_.Line } | Out-File C:\e2e-fail.log
             if (Select-String -Path C:\e2e-fail.log -Pattern '^FAIL|Error:' -Quiet) { Ann C:\e2e-fail.log "e2e: các dòng FAIL" 40 }
           }
-          Ann "$env:DATA\logs\backend.log" "backend.log (cuối)"
-          Ann "$env:DATA\logs\caddy.log" "caddy.log (cuối)" 10
+          # mỗi bước GitHub giữ ~10 annotation cảnh báo (lượt 3b-2 mất mấy cái cuối) → quan trọng trước
           Ann "$env:DATA\logs\cai-LOI.txt" "bộ cài: cai-LOI.txt" 30
-          Ann "$env:DATA\logs\cai-agent.log" "bộ cài: cai-agent.log" 10
-          Ann "$env:DATA\agent\agent.log" "Print Agent: agent.log (cuối)" 15
           Ann C:\agent-step.log "bước Print Agent: từng việc" 40
+          Ann "$env:DATA\agent\agent.log" "Print Agent: agent.log (cuối)" 20
+          Get-ChildItem C:\setup*.log -ErrorAction SilentlyContinue | ForEach-Object { Select-String -Path $_.FullName -Pattern 'Print Agent|agent_win' | ForEach-Object { "$($_.Filename): $($_.Line.Trim())" } } | Out-File C:\setup-agent.log
+          Ann C:\setup-agent.log "bộ cài: các dòng Print Agent (cài / cập nhật / cài lại)" 20
           Ann C:\setup.log "nhật ký bộ cài (cuối)" 15
-          Ann "$env:DATA\logs\backup.log" "backup.log (cuối)" 10
-          Ann "$env:DATA\logs\cloud.log" "cloud.log (cuối)" 5
-          Ann "$env:DATA\logs\winsw.out.log" "dịch vụ SuperPOS: winsw.out.log (cuối)" 15
+          Ann "$env:DATA\logs\backend.log" "backend.log (cuối)"
           Ann "$env:DATA\logs\winsw.err.log" "dịch vụ SuperPOS: winsw.err.log (cuối)" 15
+          Ann "$env:DATA\logs\winsw.out.log" "dịch vụ SuperPOS: winsw.out.log (cuối)" 15
+          Ann "$env:DATA\logs\caddy.log" "caddy.log (cuối)" 10
+          Ann "$env:DATA\logs\backup.log" "backup.log (cuối)" 10
           Ann "$env:DATA\logs\winsw.wrapper.log" "WinSW wrapper (cuối)" 10
           $pl = Get-ChildItem "$env:DATA\db\log\*.log" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1
           if ($pl) { Ann $pl.FullName "PostgreSQL $($pl.Name) (cuối)" 10 }

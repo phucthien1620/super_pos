@@ -96,15 +96,15 @@ def cai_xa(a, server, key_file):
     if len(key) < 20 or any(c.isspace() for c in key):
         sys.exit('Khoá Print Agent không đúng (dán đủ cả dòng khoá, lấy ở máy chủ: Quản lý Super POS › Tạo khoá Print Agent mới).')
     try:
-        pem = fetch(base + '/chung-chi-tiem.crt', ssl._create_unverified_context()).decode('ascii', 'replace')
+        raw = fetch(base + '/chung-chi-tiem.crt', ssl._create_unverified_context())
     except (urllib.error.URLError, OSError) as e:
         sys.exit(f'Không vào được máy chủ {base} ({e}). Kiểm: đúng địa chỉ (trang "Đã cài xong" trên máy chủ), máy chủ đang chạy, '
                  'cùng mạng cửa hàng, tường lửa máy chủ đã mở.')
-    if '-----BEGIN CERTIFICATE-----' not in pem:
+    if b'-----BEGIN CERTIFICATE-----' not in raw:
         sys.exit(f'{base} không trả chứng chỉ cửa hàng: dùng ĐÚNG IP in trên trang "Đã cài xong" của máy chủ '
                  '(máy chủ chỉ trả lời IP đó), hoặc đây không phải máy chủ Super POS.')
     a.make()
-    a.ca.write_text(pem, encoding='ascii')
+    a.ca.write_bytes(raw)  # đúng từng byte như máy chủ (write_text trên Windows đổi \n thành \r\n)
     try:
         fetch(base + '/api/v1/auth/users', ssl.create_default_context(cafile=str(a.ca)), 1)
     except ssl.SSLError as e:
