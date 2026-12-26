@@ -1,5 +1,5 @@
 ﻿; WIN-1 đợt 3 · Bộ cài Super POS (Inno Setup 6). build.ps1 dựng thư mục SuperPOS rồi gọi:
-;   ISCC.exe /DSrc=<out>\SuperPOS /DOutDir=<out> /DVer=2026.12.25 deploy\windows\SuperPOS.iss  →  SuperPOS-Setup-<Ver>.exe
+;   ISCC.exe /DSposSrc=<out>\SuperPOS /DSposOut=<out> /DSposVer=2026.12.25 deploy\windows\SuperPOS.iss  →  SuperPOS-Setup-<Ver>.exe
 ; Chạy trên máy đã cài = CẬP NHẬT (tự nhận ra: có %ProgramData%\SuperPOS\config.env): sao lưu truoc-capnhat → dừng dịch vụ → thay
 ; chương trình → bật lại (start tự migrate). Gỡ: hỏi xoá dữ liệu, mặc định GIỮ.
 ; Cài im lặng (kiểm thử tự động):
@@ -7,28 +7,28 @@
 ;   gỡ: "C:\Program Files\SuperPOS\unins000.exe" /VERYSILENT [/XOADULIEU]
 ; Mọi bước thật làm bằng spos_win.py (đã kiểm riêng); file này chỉ hỏi, gọi lệnh, báo lỗi. Nhật ký: %ProgramData%\SuperPOS\logs\cai-*.log
 
-#ifndef Src
-  #define Src "..\..\out-win\SuperPOS"
+#ifndef SposSrc
+  #define SposSrc "..\..\out-win\SuperPOS"
 #endif
-#ifndef OutDir
-  #define OutDir "..\..\out-win"
+#ifndef SposOut
+  #define SposOut "..\..\out-win"
 #endif
-#ifndef Ver
-  #define Ver "0.0.0"
+#ifndef SposVer
+  #define SposVer "0.0.0"
 #endif
 
 [Setup]
 AppId={{6F1C2B9E-8A41-4C55-9E2B-5B3D0A7C1E21}
 AppName=Super POS
-AppVersion={#Ver}
-AppVerName=Super POS {#Ver}
+AppVersion={#SposVer}
+AppVerName=Super POS {#SposVer}
 AppPublisher=Super POS
 DefaultDirName={autopf}\SuperPOS
 DisableDirPage=yes
 DisableProgramGroupPage=yes
 DefaultGroupName=Super POS
-OutputDir={#OutDir}
-OutputBaseFilename=SuperPOS-Setup-{#Ver}
+OutputDir={#SposOut}
+OutputBaseFilename=SuperPOS-Setup-{#SposVer}
 Compression=lzma2/normal
 SolidCompression=yes
 ArchitecturesAllowed=x64compatible
@@ -46,7 +46,7 @@ CloseApplications=yes
 Name: "vi"; MessagesFile: "compiler:Default.isl,Vietnamese.isl"
 
 [Files]
-Source: "{#Src}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
+Source: "{#SposSrc}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 
 [Icons]
 Name: "{group}\Quản lý Super POS"; Filename: "{app}\python\python.exe"; Parameters: """{app}\quanly.py"""; WorkingDir: "{app}"; Comment: "Trạng thái, sao lưu, khôi phục, đổi IP, khoá Print Agent, gom nhật ký"
