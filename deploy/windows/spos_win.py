@@ -17,6 +17,7 @@ Lệnh:
   dichvu cai|go|trangthai|batlai                                 cài / gỡ / xem / khởi động lại 2 dịch vụ (quyền quản trị)
   saoluu · khoiphuc FILE [--yes] · doi-ip IP · gom-nhat-ky · drive-cai · drive-thu
   backup-loop · cloud-loop                                       (start tự chạy, không gọi tay)
+  may-chu · mang-rieng · tuonglua-xoa · cho-len · xong · dichvu dung · dichvu cai --chi-csdl   (bộ cài SuperPOS.iss gọi)
 Thử trên Linux: đặt SPOS_PG_BIN, SPOS_CADDY, SPOS_APP (thư mục có backend/ + web/) để dùng bản Linux.
 """
 import argparse
@@ -183,7 +184,7 @@ def addr_conf(ip, https_port):
             'DJANGO_ALLOWED_HOSTS': ','.join(hosts), 'DJANGO_CSRF_ORIGINS': ','.join(origin(h, https_port) for h in hosts)}
 
 
-def init(d, ip, https_port=None, owner=None, pin_stdin=False, http_port=None):
+def init(d, ip, https_port=None, owner=None, pin_stdin=False, http_port=None, pin_file=None, backup_extra=''):
     for sub in ('db', 'media', 'backups', 'bkreq', 'logs', 'caddy', 'caddy-cfg'):
         (d.root / sub).mkdir(parents=True, exist_ok=True)
     if d.cfg.exists():
@@ -195,6 +196,7 @@ def init(d, ip, https_port=None, owner=None, pin_stdin=False, http_port=None):
             'DJANGO_SECRET_KEY': secrets.token_urlsafe(48), 'PIN_PEPPER': secrets.token_urlsafe(48), 'PIN_PEPPER_VERSION': '1',
             'POSTGRES_DB': 'superpos', 'POSTGRES_USER': 'superpos', 'POSTGRES_PASSWORD': secrets.token_urlsafe(24),
             **addr_conf(ip, https_port), 'HTTPS_PORT': https_port, 'HTTP_PORT': http_port, 'BACKUP_KEEP': '14',
+            'BACKUP_EXTRA': backup_extra or '',
         }
         body = '# Super POS · cấu hình máy chủ Windows. KHÔNG gửi file này cho ai (có khoá PIN + mật khẩu CSDL).\n'
         d.cfg.write_text(body + ''.join(f'{k}={v}\n' for k, v in c.items()), encoding='utf-8')
@@ -230,7 +232,12 @@ def init(d, ip, https_port=None, owner=None, pin_stdin=False, http_port=None):
         say('cập nhật cấu trúc dữ liệu (migrate)…')
         manage(d, 'migrate', '--noinput', '-v0')
         if owner:
-            if pin_stdin:
+            if pin_file:  # bộ cài: PIN ghi vào file tạm (Inno không đưa được stdin), đọc xong xoá ngay
+                pf = Path(pin_file)
+                pin = pf.read_text(encoding='utf-8').strip()
+                pf.unlink(missing_ok=True)
+                manage(d, 'adduser', owner, '--role', 'chu', '--pin-stdin', inp=pin + '\n')
+            elif pin_stdin:
                 manage(d, 'adduser', owner, '--role', 'chu', '--pin-stdin', inp=sys.stdin.readline())
             else:
                 manage(d, 'adduser', owner, '--role', 'chu')
@@ -411,8 +418,11 @@ def winsw_xml(d):
 """
 
 
-def dichvu_cai(d):
-    """2 dịch vụ tự chạy khi bật máy (không cần đăng nhập Windows), tự bật lại khi lỗi."""
+def dichvu_cai(d, chi_csdl=False):
+    """2 dịch vụ tự chạy khi bật máy (không cần đăng nhập Windows), tự bật lại khi lỗi.
+    chi_csdl: chỉ đăng ký + bật SuperPOS-DB (bộ cài lại sau khi gỡ: sao lưu trước khi phần mềm migrate). Sau khi dịch vụ CSDL đã chạy,
+    file dữ liệu mới thuộc NetworkService: pg_ctl start bằng tài khoản quản trị (bị hạ quyền, mất nhóm Administrators) không ghi được
+    → luôn bật CSDL qua dịch vụ."""
     need_admin()
     d.conf()
     if not svc_state(SVC_DB):
@@ -424,6 +434,10 @@ def dichvu_cai(d):
         subprocess.run(['sc', 'failure', SVC_DB, 'reset=', '86400', 'actions=', 'restart/10000/restart/10000/restart/60000'], capture_output=True)
         subprocess.run(['sc', 'description', SVC_DB, 'Super POS: cơ sở dữ liệu PostgreSQL (chỉ nghe 127.0.0.1:55432)'], capture_output=True)
         say(f'đã đăng ký dịch vụ {SVC_DB}')
+    if chi_csdl:
+        svc_do('Start', SVC_DB)
+        say(f'đã bật {SVC_DB}')
+        return
     if svc_state(SVC):  # cài lại (đổi thư mục / bản mới): WinSW 2 không có "refresh" → gỡ rồi cài
         subprocess.run([str(WINSW), 'stop'], capture_output=True)
         run_ok([WINSW, 'uninstall'], f'gỡ dịch vụ {SVC} cũ')
@@ -641,6 +655,109 @@ def drive_thu(d):
     say(f'Drive: {st.get("n", 0)} bản trên Drive, mới nhất {st.get("file") or "(chưa có bản đêm)"}')
 
 
+# ---------- đợt 3: các bước bộ cài (SuperPOS.iss) gọi ----------
+
+def may_chu(d):
+    """Chuẩn bị máy chủ: mở tường lửa (mạng Riêng tư + Miền), không cho máy ngủ / ngủ đông. Trả 3 nếu đang có mạng Công cộng."""
+    need_admin()
+    c = d.conf()
+    ports = ','.join(sorted({c.get('HTTPS_PORT', '443'), c.get('HTTP_PORT', '80')}, key=int))
+    tuonglua_xoa(d)
+    run_ok(['netsh', 'advfirewall', 'firewall', 'add', 'rule', 'name=Super POS', 'dir=in', 'action=allow', 'protocol=TCP',
+            f'localport={ports}', 'profile=private,domain'], 'mở tường lửa')
+    say(f'đã mở tường lửa cổng {ports} (mạng Riêng tư / Miền)')
+    for a in (['/change', 'standby-timeout-ac', '0'], ['/change', 'hibernate-timeout-ac', '0'], ['/hibernate', 'off']):
+        subprocess.run(['powercfg', *a], capture_output=True)
+    say('đã tắt ngủ / ngủ đông khi cắm điện')
+    pub = ps("@(Get-NetConnectionProfile | Where-Object NetworkCategory -eq 'Public').Count").stdout.strip()
+    if pub not in ('', '0'):
+        say('mạng đang để Công cộng (Public): máy quầy sẽ không vào được cho tới khi chuyển sang Riêng tư (Private)')
+        return 3
+    return 0
+
+
+def mang_rieng(d):
+    need_admin()
+    r = ps("Get-NetConnectionProfile | Where-Object NetworkCategory -eq 'Public' | Set-NetConnectionProfile -NetworkCategory Private")
+    if r.returncode:
+        sys.exit(f'Không chuyển được mạng sang Riêng tư: {r.stderr.strip()[-300:]}')
+    say('đã chuyển mạng sang Riêng tư (Private)')
+
+
+def tuonglua_xoa(d):
+    subprocess.run(['netsh', 'advfirewall', 'firewall', 'delete', 'rule', 'name=Super POS'], capture_output=True)
+
+
+def dichvu_dung(d):
+    """Bộ cập nhật: dừng cả 2 dịch vụ để thay được file chương trình (python.exe, postgres.exe đang mở)."""
+    need_admin()
+    for n in (SVC, SVC_DB):
+        if svc_state(n) == 'Running':
+            svc_do('Stop', n)
+            say(f'đã dừng {n}')
+
+
+def cho_len(d, secs=180):
+    """Chờ web HTTPS trả lời (bộ cài báo lỗi nếu quá thời gian)."""
+    import ssl
+    import urllib.request
+    c = d.conf()
+    url = f'https://127.0.0.1:{c.get("HTTPS_PORT", "443")}/api/v1/auth/users'
+    ctx = ssl.create_default_context()
+    ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE  # chỉ hỏi còn sống không; chứng chỉ kiểm ở chỗ khác
+    t0 = time.time()
+    while time.time() - t0 < secs:
+        try:
+            with urllib.request.urlopen(url, context=ctx, timeout=5) as r:
+                if r.status == 200:
+                    say(f'phần mềm đã chạy ({int(time.time() - t0)} giây)')
+                    return
+        except OSError:
+            pass
+        time.sleep(2)
+    sys.exit(f'Phần mềm chưa chạy sau {secs} giây: xem nhật ký ở {d.logs}')
+
+
+def xong(d):
+    """Trang "Đã cài xong" (mở cuối bộ cài, có lối tắt trong menu Start): địa chỉ, mã QR cho điện thoại, việc cần làm tiếp."""
+    from html import escape
+    c = d.conf()
+    ip, hp = c['DEFAULT_SNI'], c.get('HTTP_PORT', '80')
+    pos = origin(ip, c.get('HTTPS_PORT', '443'))
+    cert = f'http://{ip}' + ('' if hp == '80' else f':{hp}') + '/chung-chi'
+    try:
+        import segno  # gói thêm cho bản Windows (build.ps1), không có trong requirements backend
+
+        def qr(u):
+            return segno.make(u, error='m').svg_inline(scale=5, border=2)
+    except ImportError:
+        def qr(u):
+            return ''
+    extra = c.get('BACKUP_EXTRA', '')
+    page = f"""<!DOCTYPE html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Đã cài xong Super POS</title><style>
+body{{margin:0;font:15px/1.5 system-ui,"Segoe UI",sans-serif;color:#1f2937;background:#f5f6f8}} main{{max-width:760px;margin:0 auto;padding:16px}}
+h1{{font-size:22px;margin:8px 0}} h2{{font-size:16px;margin:0 0 6px}} .card{{background:#fff;border:1px solid #e5e7eb;border-radius:10px;padding:14px 16px;margin:12px 0}}
+.row{{display:flex;gap:16px;flex-wrap:wrap;align-items:center}} code{{background:#f3f4f6;padding:2px 6px;border-radius:4px;font-size:16px;word-break:break-all}}
+li{{margin:3px 0}} .muted{{color:#6b7280;font-size:13px}}</style></head><body><main>
+<h1>Đã cài xong Super POS</h1>
+<div class="card"><h2>1 · Mỗi máy quầy / điện thoại: cài chứng chỉ (một lần)</h2><div class="row">{qr(cert)}
+<div>Mở <code>{escape(cert)}</code><br>(điện thoại: quét mã bên cạnh) rồi làm theo hướng dẫn trên trang đó.</div></div></div>
+<div class="card"><h2>2 · Địa chỉ bán hàng</h2><div class="row">{qr(pos)}
+<div><code>{escape(pos)}</code><br>Lưu vào dấu trang (máy tính) / "Thêm vào Màn hình chính" (điện thoại).</div></div></div>
+<div class="card"><h2>3 · Việc nên làm ngay</h2><ol>
+<li><b>Giữ IP {escape(ip)} cố định</b> cho máy này trong modem (DHCP reservation). IP đổi thì máy quầy mất kết nối: sửa bằng <b>Quản lý Super POS › Đổi IP máy chủ</b>.</li>
+<li>Đăng nhập bằng tên Chủ + PIN vừa đặt, vào <b>Hệ thống › Thông tin cửa hàng</b> điền tên, địa chỉ, SĐT (in trên hoá đơn).</li>
+<li>Sao lưu: tự chạy mỗi đêm từ 02:00, giữ 14 bản trong <code>{escape(str(d.root / 'backups'))}</code>{' và chép thêm sang <code>' + escape(extra) + '</code>' if extra else ''}.
+Muốn có bản trên Google Drive: <b>Quản lý Super POS › Cài sao lưu Google Drive</b>.</li>
+<li>Máy chủ tự chạy khi bật máy, không cần đăng nhập Windows. Không tắt máy này trong giờ bán.</li>
+</ol><p class="muted">Menu Start › Super POS: Quản lý Super POS (trạng thái, sao lưu, khôi phục, đổi IP, khoá Print Agent, gom nhật ký) · Mở lại trang này.</p></div>
+</main></body></html>"""
+    (d.root / 'xong.html').write_text(page, encoding='utf-8')
+    (d.root / 'Mo Super POS.url').write_text(f'[InternetShortcut]\r\nURL={pos}/\r\n', encoding='utf-8')
+    say(f'trang hướng dẫn: {d.root / "xong.html"}')
+
+
 def main():
     ap = argparse.ArgumentParser(prog='spos_win')
     ap.add_argument('--data', default=str(DEFAULT_DATA), help='thư mục dữ liệu')
@@ -651,13 +768,16 @@ def main():
     p.add_argument('--http-port', default=None, help='bỏ trống = 80, bận thì 8080…')
     p.add_argument('--owner')
     p.add_argument('--pin-stdin', action='store_true')
+    p.add_argument('--pin-file', help='bộ cài: file tạm chứa PIN Chủ (đọc xong xoá)')
+    p.add_argument('--backup-extra', default='', help='thư mục sao lưu thêm (ổ D:, ổ ngoài)')
     p = sp.add_parser('start')
     p.add_argument('--dich-vu', action='store_true', help='chạy trong dịch vụ Windows (CSDL là dịch vụ riêng)')
     sp.add_parser('chay-thu')
     p = sp.add_parser('manage')
     p.add_argument('args', nargs=argparse.REMAINDER)
     p = sp.add_parser('dichvu')
-    p.add_argument('viec', choices=['cai', 'go', 'trangthai', 'batlai'])
+    p.add_argument('viec', choices=['cai', 'go', 'trangthai', 'batlai', 'dung'])
+    p.add_argument('--chi-csdl', action='store_true', help='cai: chỉ dịch vụ CSDL')
     p = sp.add_parser('saoluu')
     p.add_argument('--tag', default='tay')
     p = sp.add_parser('khoiphuc')
@@ -665,16 +785,19 @@ def main():
     p.add_argument('--yes', action='store_true', help='không hỏi KHOI PHUC (kiểm thử tự động)')
     p = sp.add_parser('doi-ip')
     p.add_argument('ip')
-    for n in ('gom-nhat-ky', 'drive-cai', 'drive-thu', 'backup-loop', 'cloud-loop'):
+    for n in ('gom-nhat-ky', 'drive-cai', 'drive-thu', 'backup-loop', 'cloud-loop', 'may-chu', 'mang-rieng', 'tuonglua-xoa', 'cho-len', 'xong'):
         sp.add_parser(n)
     a = ap.parse_args()
     d = Data(a.data)
     if a.cmd == 'init':
-        init(d, a.ip or lan_ip(), a.https_port, a.owner, a.pin_stdin, a.http_port)
+        init(d, a.ip or lan_ip(), a.https_port, a.owner, a.pin_stdin, a.http_port, a.pin_file, a.backup_extra)
     elif a.cmd == 'start':
         sys.exit(start(d, a.dich_vu))
     elif a.cmd == 'dichvu':
-        {'cai': dichvu_cai, 'go': dichvu_go, 'trangthai': dichvu_trangthai, 'batlai': dichvu_batlai}[a.viec](d)
+        if a.viec == 'cai':
+            dichvu_cai(d, a.chi_csdl)
+        else:
+            {'go': dichvu_go, 'trangthai': dichvu_trangthai, 'batlai': dichvu_batlai, 'dung': dichvu_dung}[a.viec](d)
     elif a.cmd == 'saoluu':
         saoluu(d, a.tag)
     elif a.cmd == 'khoiphuc':
@@ -687,6 +810,10 @@ def main():
         drive_cai(d)
     elif a.cmd == 'drive-thu':
         drive_thu(d)
+    elif a.cmd == 'may-chu':
+        sys.exit(may_chu(d))
+    elif a.cmd in ('mang-rieng', 'tuonglua-xoa', 'cho-len', 'xong'):
+        {'mang-rieng': mang_rieng, 'tuonglua-xoa': tuonglua_xoa, 'cho-len': cho_len, 'xong': xong}[a.cmd](d)
     elif a.cmd == 'backup-loop':
         if not wait_port(PG_PORT, 300):
             sys.exit('CSDL chưa chạy')

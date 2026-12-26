@@ -9,7 +9,9 @@ param(
   [string]$CaddyVer = "2.11.9",
   [string]$RcloneVer = "1.68.2",  # cùng bản với container cloud (rclone/rclone:1.68.2)
   [string]$WinswVer = "2.12.0",   # bản NET461: 650 KB, .NET 4.8 có sẵn trên Windows 10/11
-  [switch]$NoZip
+  [string]$Ver = (Get-Date -Format "yyyy.MM.dd.HHmm"),   # số phiên bản bộ cài (tên file SuperPOS-Setup-<Ver>.exe)
+  [switch]$NoZip,
+  [switch]$NoSetup
 )
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"   # Invoke-WebRequest nhanh hơn nhiều khi tắt thanh tiến độ
@@ -43,6 +45,9 @@ $Python = "$Dst\python\python.exe"
 & $Python -m ensurepip
 & $Python -m pip install -q --no-warn-script-location --disable-pip-version-check -r "$Repo\backend\requirements.txt"
 if ($LASTEXITCODE -ne 0) { throw "pip install lỗi" }
+# chỉ bản Windows: segno vẽ mã QR cho trang "Đã cài xong" (thuần Python, ~100 KB)
+& $Python -m pip install -q --no-warn-script-location --disable-pip-version-check "segno==1.6.6"
+if ($LASTEXITCODE -ne 0) { throw "pip install segno lỗi" }
 
 # 2 · PostgreSQL (chỉ bin, lib, share; bỏ pgAdmin, tài liệu) + thư viện VC++ chép từ Python (postgres.exe cần VCRUNTIME140.dll)
 $pg = Get-File "https://get.enterprisedb.com/postgresql/postgresql-$PgVer-windows-x64-binaries.zip" "pg-$PgVer.zip"
@@ -82,6 +87,7 @@ if ($LASTEXITCODE -ne 0) { throw "chép backend lỗi" }
 
 # 6 · Tệp chạy
 foreach ($f in "spos_win.py", "backup.py", "quanly.py", "Caddyfile", "chung-chi.html", "chay-thu.bat", "quanly.bat") { Copy-Item "$PSScriptRoot\$f" "$Dst\$f" }
+"$Ver" | Set-Content -Encoding ascii "$Dst\VERSION"
 
 $mb = [math]::Round(((Get-ChildItem -Recurse $Dst | Measure-Object Length -Sum).Sum) / 1MB)
 Write-Host "XONG: $Dst ($mb MB)"
@@ -91,4 +97,14 @@ if (-not $NoZip) {
   & $Tar -a -c -f $zip -C $Out SuperPOS
   if ($LASTEXITCODE -ne 0) { throw "nén zip lỗi" }
   Write-Host ("ZIP: $zip ({0} MB)" -f [math]::Round((Get-Item $zip).Length / 1MB))
+}
+
+# 7 · Bộ cài SuperPOS-Setup-<Ver>.exe (Inno Setup 6: máy GitHub có sẵn; máy khác cài từ jrsoftware.org)
+if (-not $NoSetup) {
+  $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe", "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+  if (-not $iscc) { throw "Chưa có Inno Setup 6 (ISCC.exe): cài từ https://jrsoftware.org/isdl.php hoặc chạy với -NoSetup" }
+  & $iscc /Q "/DSrc=$Dst" "/DOutDir=$Out" "/DVer=$Ver" "$PSScriptRoot\SuperPOS.iss"
+  if ($LASTEXITCODE -ne 0) { throw "ISCC lỗi" }
+  $exe = Join-Path $Out "SuperPOS-Setup-$Ver.exe"
+  Write-Host ("SETUP: $exe ({0} MB)" -f [math]::Round((Get-Item $exe).Length / 1MB))
 }
