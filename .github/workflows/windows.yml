@@ -5,7 +5,7 @@ name: Windows (WIN-1)
 on:
   push:
     branches: [main]
-    paths: ['backend/**', 'frontend/**', 'deploy/windows/**', '.github/workflows/windows.yml']
+    paths: ['backend/**', 'frontend/**', 'agent/**', 'deploy/windows/**', '.github/workflows/windows.yml']
   workflow_dispatch:
 
 jobs:
@@ -39,7 +39,7 @@ jobs:
       - name: Dựng thư mục SuperPOS
         id: build
         run: |
-          try { deploy/windows/build.ps1 -Out $env:OUT }
+          try { deploy/windows/build.ps1 -Out $env:OUT -NoZip }
           catch { echo "::error title=dựng::$(("$_" -split "`r?`n" | Where-Object { $_ }) -join ' | ')"; exit 1 }
           $exe = (Get-ChildItem "$env:OUT\SuperPOS-Setup-*.exe" | Select-Object -First 1).FullName
           "SETUP=$exe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
@@ -53,7 +53,7 @@ jobs:
           $ErrorActionPreference = 'Continue'
           Set-Content C:\pin.txt '204816' -Encoding ascii
           $t0 = Get-Date
-          $p = Start-Process $env:SETUP -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/LOG=C:\setup.log', '/IP=127.0.0.1', '/OWNER="Chủ"', '/PINFILE=C:\pin.txt' -PassThru
+          $p = Start-Process $env:SETUP -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/LOG=C:\setup.log', '/IP=127.0.0.1', '/OWNER="Chủ"', '/PINFILE=C:\pin.txt', '/TYPE=maychuagent' -PassThru
           $null = $p.Handle   # giữ handle để đọc được ExitCode khi không dùng -Wait
           # chốt chặn: bộ cài im lặng không được treo (đứng ở một trang) → quá 10 phút thì dừng, in đuôi nhật ký
           if (-not $p.WaitForExit(600000)) {
@@ -85,15 +85,65 @@ jobs:
           $crt = Invoke-WebRequest "http://localhost:$hport/chung-chi-tiem.crt" -TimeoutSec 10
           if ($cc.StatusCode -ne 200 -or $crt.Headers['Content-Type'] -notmatch 'x509') { echo "::error title=chứng chỉ::trang /chung-chi hoặc file .crt lỗi"; $fail++ }
           if ((netsh advfirewall firewall show rule name="Super POS" | Out-String) -notmatch $port) { echo "::error title=tường lửa::thiếu luật Super POS"; $fail++ }
-          foreach ($f in "$env:DATA\xong.html", "$env:DATA\Mo Super POS.url", "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Super POS\Quản lý Super POS.lnk") {
+          foreach ($f in "$env:DATA\xong.html", "$env:DATA\Mo Super POS.url", "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Super POS\Quản lý Super POS.lnk",
+                         "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\StartUp\Super POS Print Agent.lnk", "$env:DATA\agent\agent.env", "$env:APP\agent\ms-playwright") {
             if (-not (Test-Path -LiteralPath $f)) { echo "::error title=bộ cài::thiếu $f"; $fail++ }
           }
+          # đợt 3b: bộ cài tự bật Print Agent (runasoriginaluser) → trong 60 giây Agent ghi "Print Agent →" vào agent.log.
+          # Kiểm trong CHÍNH bước này: GitHub tắt tiến trình nền khi bước kết thúc (bước Print Agent tự bật lại)
+          $alog = "$env:DATA\agent\agent.log"; $t2 = Get-Date
+          while (((Get-Date) - $t2).TotalSeconds -lt 60 -and -not (Select-String -Path $alog -Pattern 'Print Agent →' -Quiet -ErrorAction SilentlyContinue)) { Start-Sleep 2 }
+          if (Select-String -Path $alog -Pattern 'Print Agent →' -Quiet -ErrorAction SilentlyContinue) { $ag = "Print Agent tự chạy sau $([int]((Get-Date) - $t2).TotalSeconds) giây" }
+          else { echo "::error title=Print Agent::bộ cài không bật được Agent · $((Get-Content $alog -Tail 10 -ErrorAction SilentlyContinue) -join ' | ')"; $fail++ }
           if ($fail) { exit 1 }
-          echo "::notice title=bộ cài::cài im lặng $sec giây; 2 dịch vụ chạy; /chung-chi + .crt (cổng HTTP $hport), tường lửa, lối tắt menu Start, trang hướng dẫn: có"
+          echo "::notice title=bộ cài::cài im lặng $sec giây (máy chủ + Print Agent); 2 dịch vụ chạy; /chung-chi + .crt (cổng HTTP $hport), tường lửa, lối tắt menu Start + Startup, trang hướng dẫn: có; $ag"
 
       - name: Chromium cho e2e
         working-directory: frontend
         run: npx playwright install chromium | Out-Null
+
+      # Đợt 3b: Print Agent của bộ cài (Python nhúng + pywin32 + Chromium headless shell) nối máy chủ, in thật ở chế độ máy in ảo;
+      # thử luôn đường "Chỉ cài Print Agent" (máy quầy) bằng thư mục dữ liệu riêng. Cuối bước dừng Agent: e2e chạy như cũ (không có Agent).
+      - name: Print Agent (đợt 3b)
+        id: agent
+        timeout-minutes: 10
+        working-directory: frontend
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $env:REAL_URL = "$env:SPOS_URL/"
+          $env:NODE_EXTRA_CA_CERTS = "$env:DATA\caddy\caddy\pki\authorities\local\root.crt"
+          $A = @("$env:APP\agent_win.py", '--data', $env:DATA)
+          $PY = "$env:APP\python\python.exe"
+          $fail = 0
+          function Run([string]$title, [string[]]$cmd) {
+            $o = @(& node @cmd 2>&1 | ForEach-Object { "$_" }); $o | Out-Host   # Out-Host: không lẫn vào giá trị trả về của hàm
+            if ($LASTEXITCODE -ne 0) { Write-Host "::error title=$title::$(($o | Select-Object -Last 12) -join '%0A')"; return $false }
+            Write-Host "::notice title=$title::$(($o | Where-Object { $_ -match '^PASS' }) -join ' · ')"; return $true
+          }
+          # 1 · Agent thật (máy in Windows qua pywin32)
+          & $PY @A bat
+          if (-not (Run 'Print Agent · nối máy chủ' @('e2e/win3b-real.mjs', 'on'))) { $fail++ }
+          # 2 · máy in ảo: in bill K80 + phiếu A4 qua Chromium headless shell của bộ cài
+          New-Item -ItemType Directory -Force C:\agent-out | Out-Null
+          Add-Content "$env:DATA\agent\agent.env" "SPOS_OUT=C:\agent-out"
+          & $PY @A bat
+          $env:AGENT_OUT = 'C:\agent-out'
+          if (-not (Run 'Print Agent · in' @('e2e/win3b-real.mjs', 'in'))) { $fail++ }
+          # 3 · "Chỉ cài Print Agent": tải chứng chỉ gốc qua HTTPS, kiểm lại bằng chính nó, ghi agent.env (thư mục dữ liệu riêng)
+          $port = ($env:SPOS_URL -split ':')[-1]; if ($port -notmatch '^\d+$') { $port = '443' }
+          Set-Content C:\khoa.txt ('k' * 43) -Encoding ascii
+          $o = @(& $PY "$env:APP\agent_win.py" --data C:\agent-test cai --server "127.0.0.1:$port" --key-file C:\khoa.txt 2>&1 | ForEach-Object { "$_" })
+          $env2 = Get-Content C:\agent-test\agent\agent.env -ErrorAction SilentlyContinue
+          $same = (Get-FileHash C:\agent-test\agent\ca.crt -ErrorAction SilentlyContinue).Hash -eq (Get-FileHash $env:NODE_EXTRA_CA_CERTS).Hash
+          if ($LASTEXITCODE -ne 0 -or -not $same -or (Test-Path C:\khoa.txt) -or -not ($env2 -match '^SPOS_SERVER=https://127\.0\.0\.1')) {
+            Write-Host "::error title=Chỉ Print Agent::mã $LASTEXITCODE · chứng chỉ khớp: $same · $($o -join ' | ')"; $fail++
+          } else { echo "::notice title=Chỉ Print Agent::tải + kiểm chứng chỉ qua HTTPS, ghi agent.env, xoá file khoá tạm: qua" }
+          # 4 · dừng Agent (cập nhật / gỡ dùng lệnh này)
+          & $PY @A dung
+          Start-Sleep 2
+          $left = @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like "$env:APP\*" -and ($_.CommandLine -match 'agent_win|spos_agent' -or $_.ExecutablePath -like "$env:APP\agent\*") }).Count
+          if ($left) { echo "::error title=Print Agent · dừng::còn $left tiến trình"; $fail++ }
+          exit $fail
 
       - name: Người dùng mẫu + e2e trình duyệt
         timeout-minutes: 30
@@ -196,10 +246,10 @@ jobs:
             return $false
           }
           # trong hàm phải dùng Write-Host: echo trong hàm PowerShell thành giá trị trả về (lượt 3a-4: mọi kết quả Setup đều "qua", annotation mất)
-          function Setup([string]$what) {
+          function Setup([string]$what, [string[]]$more = @()) {
             Remove-Item "$env:DATA\logs\cai-LOI.txt" -ErrorAction SilentlyContinue
             $t0 = Get-Date
-            $p = Start-Process $env:SETUP -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', "/LOG=C:\setup-$what.log" -PassThru
+            $p = Start-Process $env:SETUP -ArgumentList (@('/VERYSILENT', '/SUPPRESSMSGBOXES', "/LOG=C:\setup-$what.log") + $more) -PassThru
             $null = $p.Handle   # giữ handle để đọc được ExitCode khi không dùng -Wait
             if (-not $p.WaitForExit(480000)) {
               Get-Process 'SuperPOS-Setup*' -ErrorAction SilentlyContinue | Stop-Process -Force
@@ -212,7 +262,10 @@ jobs:
             $o = @(node e2e/win2-real.mjs sau 2>&1 | ForEach-Object { "$_" })
             if ($LASTEXITCODE -ne 0) { Write-Host "::error title=$what · dữ liệu::$(($o -join '%0A'))"; return $false }
             $bk = @(Get-ChildItem "$env:DATA\backups\truoc-capnhat-*.sql.gz").Count
-            Write-Host "::notice title=$what::xong sau $([int]((Get-Date) - $t0).TotalSeconds) giây; dữ liệu giữ nguyên (win2-real sau qua); $bk bản truoc-capnhat"
+            # đợt 3b: bộ cài bật lại Print Agent (giữ khoá + máy in ảo đã đặt)
+            $a = @(node e2e/win3b-real.mjs on 2>&1 | ForEach-Object { "$_" })
+            if ($LASTEXITCODE -ne 0) { Write-Host "::error title=$what · Print Agent::$(($a -join '%0A'))"; return $false }
+            Write-Host "::notice title=$what::xong sau $([int]((Get-Date) - $t0).TotalSeconds) giây; dữ liệu giữ nguyên (win2-real sau qua); $bk bản truoc-capnhat; Print Agent chạy lại"
             return $true
           }
           $fail = 0
@@ -228,11 +281,13 @@ jobs:
           Start-Sleep 3
           $left = @(Get-Service SuperPOS, SuperPOS-DB -ErrorAction SilentlyContinue).Count
           $rule = (netsh advfirewall firewall show rule name="Super POS" | Out-String) -match 'Super POS'
-          if ($left -or $rule -or (Test-Path "$env:APP\spos_win.py") -or -not (Test-Path "$env:DATA\db\PG_VERSION")) {
-            echo "::error title=gỡ::còn dịch vụ: $left · còn luật tường lửa: $rule · còn chương trình: $(Test-Path "$env:APP\spos_win.py") · còn dữ liệu: $(Test-Path "$env:DATA\db\PG_VERSION")"; $fail++
-          } else { echo "::notice title=gỡ::gỡ hết dịch vụ, tường lửa, chương trình; dữ liệu còn nguyên" }
+          $lnk = Test-Path -LiteralPath "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\StartUp\Super POS Print Agent.lnk"
+          $ag = @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'agent_win|spos_agent' }).Count
+          if ($left -or $rule -or $lnk -or $ag -or (Test-Path "$env:APP\spos_win.py") -or -not (Test-Path "$env:DATA\db\PG_VERSION")) {
+            echo "::error title=gỡ::còn dịch vụ: $left · còn luật tường lửa: $rule · còn lối tắt Startup: $lnk · còn Agent chạy: $ag · còn chương trình: $(Test-Path "$env:APP\spos_win.py") · còn dữ liệu: $(Test-Path "$env:DATA\db\PG_VERSION")"; $fail++
+          } else { echo "::notice title=gỡ::gỡ hết dịch vụ, tường lửa, chương trình, Print Agent; dữ liệu còn nguyên" }
           # 3 · cài lại trên dữ liệu cũ: không hỏi IP / Chủ, sao lưu trước khi bật, dùng tiếp dữ liệu
-          if (-not (Setup 'cài lại')) { $fail++ }
+          if (-not (Setup 'cài lại' @('/TYPE=maychuagent'))) { $fail++ }   # gỡ rồi thì bộ cài không còn nhớ kiểu cũ
           & "$env:APP\python\python.exe" "$env:APP\spos_win.py" --data $env:DATA dichvu trangthai
           exit $fail
 
@@ -270,6 +325,8 @@ jobs:
           Ann "$env:DATA\logs\backend.log" "backend.log (cuối)"
           Ann "$env:DATA\logs\caddy.log" "caddy.log (cuối)" 10
           Ann "$env:DATA\logs\cai-LOI.txt" "bộ cài: cai-LOI.txt" 30
+          Ann "$env:DATA\logs\cai-agent.log" "bộ cài: cai-agent.log" 10
+          Ann "$env:DATA\agent\agent.log" "Print Agent: agent.log (cuối)" 15
           Ann C:\setup.log "nhật ký bộ cài (cuối)" 15
           Ann "$env:DATA\logs\backup.log" "backup.log (cuối)" 10
           Ann "$env:DATA\logs\cloud.log" "cloud.log (cuối)" 5

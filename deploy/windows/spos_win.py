@@ -823,7 +823,7 @@ def main():
     elif a.cmd == 'chay-thu':
         sys.exit(chay_thu(d))
     elif a.cmd == 'manage':
-        started = pg_start(d)
+        started = db_on(d)  # đã có dịch vụ CSDL thì bật qua dịch vụ (file dữ liệu thuộc NetworkService, pg_ctl bằng tay không ghi được)
         try:
             sys.exit(manage(d, *a.args, check=False))
         finally:

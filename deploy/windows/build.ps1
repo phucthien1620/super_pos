@@ -1,6 +1,6 @@
 ﻿# WIN-1 · Dựng thư mục Super POS cho Windows (đợt 1: zip chạy thử · đợt 2: + WinSW, rclone, sao lưu, quản lý). Chạy trên Windows 10/11 64-bit có Node 22:
 #   powershell -ExecutionPolicy Bypass -File deploy\windows\build.ps1 [-Out C:\spos-out]
-# Kết quả: <Out>\SuperPOS\ (python, pgsql, caddy, rclone, winsw.exe, app\backend, app\web, spos_win.py, backup.py, quanly.py, …) + <Out>\SuperPOS-win.zip
+# Kết quả: <Out>\SuperPOS\ (python, pgsql, caddy, rclone, winsw.exe, agent, app\backend, app\web, spos_win.py, backup.py, quanly.py, agent_win.py, …) + <Out>\SuperPOS-win.zip
 # File tải về giữ ở <Out>\dl (chạy lại không tải lại). In SHA256 từng file để ghim ở đợt 3.
 param(
   [string]$Out = "$PSScriptRoot\..\..\out-win",
@@ -73,6 +73,20 @@ Move-Item "$Dl\rclone\rclone-v$RcloneVer-windows-amd64\rclone.exe" "$Dst\rclone\
 $ws = Get-File "https://github.com/winsw/winsw/releases/download/v$WinswVer/WinSW.NET461.exe" "winsw-$WinswVer.exe"
 Copy-Item $ws "$Dst\winsw.exe"
 
+# 3c · Print Agent (đợt 3b): playwright + pillow + pywin32 vào chung Python nhúng; Chromium bản headless shell (đủ để Agent dựng trang in,
+#      nhỏ hơn Chromium đầy đủ) vào agent\ms-playwright: agent_win.py đặt PLAYWRIGHT_BROWSERS_PATH tới đó
+& $Python -m pip install -q --no-warn-script-location --disable-pip-version-check -r "$Repo\agent\requirements.txt"
+if ($LASTEXITCODE -ne 0) { throw "pip install thư viện Print Agent lỗi" }
+New-Item -ItemType Directory -Force "$Dst\agent" | Out-Null
+Copy-Item "$Repo\agent\spos_agent.py" "$Dst\agent\spos_agent.py"
+$env:PLAYWRIGHT_BROWSERS_PATH = "$Dst\agent\ms-playwright"
+try {
+  & $Python -m playwright install --only-shell chromium
+  if ($LASTEXITCODE -ne 0) { throw "tải Chromium cho Print Agent lỗi" }
+} finally { Remove-Item Env:PLAYWRIGHT_BROWSERS_PATH }
+& $Python -c "import playwright, PIL, win32print; from importlib.metadata import version as v; print('Print Agent: playwright', v('playwright'), '· pillow', v('pillow'), '· pywin32', v('pywin32'))"
+if ($LASTEXITCODE -ne 0) { throw "thư viện Print Agent không nạp được" }
+
 # 4 · Giao diện (bản thật, không VITE_MOCK)
 Push-Location "$Repo\frontend"
 try {
@@ -86,7 +100,7 @@ Copy-Item -Recurse "$Repo\frontend\dist" "$Dst\app\web"
 if ($LASTEXITCODE -ne 0) { throw "chép backend lỗi" }
 
 # 6 · Tệp chạy
-foreach ($f in "spos_win.py", "backup.py", "quanly.py", "Caddyfile", "chung-chi.html", "chay-thu.bat", "quanly.bat") { Copy-Item "$PSScriptRoot\$f" "$Dst\$f" }
+foreach ($f in "spos_win.py", "backup.py", "quanly.py", "agent_win.py", "Caddyfile", "chung-chi.html", "chay-thu.bat", "quanly.bat") { Copy-Item "$PSScriptRoot\$f" "$Dst\$f" }
 "$Ver" | Set-Content -Encoding ascii "$Dst\VERSION"
 
 $mb = [math]::Round(((Get-ChildItem -Recurse $Dst | Measure-Object Length -Sum).Sum) / 1MB)

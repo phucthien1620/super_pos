@@ -4,6 +4,7 @@
 ; chương trình → bật lại (start tự migrate). Gỡ: hỏi xoá dữ liệu, mặc định GIỮ.
 ; Cài im lặng (kiểm thử tự động):
 ;   SuperPOS-Setup.exe /VERYSILENT /SUPPRESSMSGBOXES /IP=127.0.0.1 /OWNER="Chủ" /PINFILE=C:\pin.txt [/EXTRA=D:\]
+;   máy chủ + Print Agent: thêm /TYPE=maychuagent · chỉ Print Agent (máy quầy): /TYPE=agent /SERVER=192.168.1.10[:8443] /AGENTKEYFILE=C:\khoa.txt
 ;   gỡ: "C:\Program Files\SuperPOS\unins000.exe" /VERYSILENT [/XOADULIEU]
 ; Mọi bước thật làm bằng spos_win.py (đã kiểm riêng); file này chỉ hỏi, gọi lệnh, báo lỗi. Nhật ký: %ProgramData%\SuperPOS\logs\cai-*.log
 
@@ -45,18 +46,46 @@ CloseApplications=yes
 ; câu nào bản dịch thiếu thì lấy tiếng Anh (Default.isl), không làm hỏng biên dịch
 Name: "vi"; MessagesFile: "compiler:Default.isl,Vietnamese.isl"
 
+; đợt 3b: 3 kiểu cài. Một tiệm chỉ có MỘT Print Agent (máy cắm máy in bill / tem): trên máy chủ, hoặc trên một máy quầy.
+[Types]
+Name: "maychu"; Description: "Máy chủ (giữ dữ liệu; máy quầy và điện thoại vào máy này)"
+Name: "maychuagent"; Description: "Máy chủ + Print Agent (máy chủ này cắm máy in bill / tem)"
+Name: "agent"; Description: "Chỉ Print Agent (máy quầy cắm máy in; máy chủ là máy khác)"
+
+[Components]
+Name: "server"; Description: "Máy chủ Super POS (cơ sở dữ liệu, web, sao lưu)"; Types: maychu maychuagent
+Name: "agent"; Description: "Print Agent (in bill, tem ra máy in cắm ở máy này)"; Types: maychuagent agent
+
 [Files]
-Source: "{#SposSrc}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
+; chung: Python nhúng, spos_win.py, agent_win.py, quanly.py, VERSION
+Source: "{#SposSrc}\*"; DestDir: "{app}"; Excludes: "\pgsql,\caddy,\rclone,\app,\agent,\winsw.exe,\backup.py,\Caddyfile,\chung-chi.html,\chay-thu.bat"; Flags: recursesubdirs ignoreversion
+Source: "{#SposSrc}\pgsql\*"; DestDir: "{app}\pgsql"; Components: server; Flags: recursesubdirs createallsubdirs ignoreversion
+Source: "{#SposSrc}\caddy\*"; DestDir: "{app}\caddy"; Components: server; Flags: recursesubdirs ignoreversion
+Source: "{#SposSrc}\rclone\*"; DestDir: "{app}\rclone"; Components: server; Flags: recursesubdirs ignoreversion
+Source: "{#SposSrc}\app\*"; DestDir: "{app}\app"; Components: server; Flags: recursesubdirs createallsubdirs ignoreversion
+Source: "{#SposSrc}\winsw.exe"; DestDir: "{app}"; Components: server; Flags: ignoreversion
+Source: "{#SposSrc}\backup.py"; DestDir: "{app}"; Components: server; Flags: ignoreversion
+Source: "{#SposSrc}\Caddyfile"; DestDir: "{app}"; Components: server; Flags: ignoreversion
+Source: "{#SposSrc}\chung-chi.html"; DestDir: "{app}"; Components: server; Flags: ignoreversion
+Source: "{#SposSrc}\chay-thu.bat"; DestDir: "{app}"; Components: server; Flags: ignoreversion
+Source: "{#SposSrc}\agent\*"; DestDir: "{app}\agent"; Components: agent; Flags: recursesubdirs createallsubdirs ignoreversion
 
 [Icons]
 Name: "{group}\Quản lý Super POS"; Filename: "{app}\python\python.exe"; Parameters: """{app}\quanly.py"""; WorkingDir: "{app}"; Comment: "Trạng thái, sao lưu, khôi phục, đổi IP, khoá Print Agent, gom nhật ký"
-Name: "{group}\Mở Super POS"; Filename: "{commonappdata}\SuperPOS\Mo Super POS.url"
-Name: "{group}\Hướng dẫn sau khi cài (địa chỉ, mã QR)"; Filename: "{commonappdata}\SuperPOS\xong.html"
+Name: "{group}\Mở Super POS"; Filename: "{commonappdata}\SuperPOS\Mo Super POS.url"; Components: server
+Name: "{group}\Mở Super POS"; Filename: "{commonappdata}\SuperPOS\agent\Mo Super POS.url"; Components: agent and not server
+Name: "{group}\Hướng dẫn sau khi cài (địa chỉ, mã QR)"; Filename: "{commonappdata}\SuperPOS\xong.html"; Components: server
+; Print Agent chạy trong phiên đăng nhập (máy in Windows gắn với người dùng), không cửa sổ (pythonw); agent_win.py chỉ cho chạy một bản
+Name: "{group}\Bật lại Print Agent"; Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\agent_win.py"" bat"; WorkingDir: "{app}"; Components: agent
+Name: "{commonstartup}\Super POS Print Agent"; Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\agent_win.py"" chay"; WorkingDir: "{app}"; Components: agent
 
 [Run]
-Filename: "{commonappdata}\SuperPOS\xong.html"; Description: "Mở trang hướng dẫn (địa chỉ bán hàng, mã QR cho điện thoại)"; Flags: postinstall shellexec skipifsilent nowait
+; bật Agent ngay bằng tài khoản đang đăng nhập (không phải quyền quản trị của bộ cài), cả khi cài im lặng
+Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\agent_win.py"" chay"; WorkingDir: "{app}"; Flags: nowait runasoriginaluser; Components: agent; Check: AgentDaDat
+Filename: "{commonappdata}\SuperPOS\xong.html"; Description: "Mở trang hướng dẫn (địa chỉ bán hàng, mã QR cho điện thoại)"; Flags: postinstall shellexec skipifsilent nowait; Components: server
 
 [UninstallRun]
+Filename: "{app}\python\python.exe"; Parameters: """{app}\agent_win.py"" dung"; Flags: runhidden waituntilterminated; RunOnceId: "agent"
 Filename: "{app}\python\python.exe"; Parameters: """{app}\spos_win.py"" --data ""{commonappdata}\SuperPOS"" dichvu go"; Flags: runhidden waituntilterminated; RunOnceId: "dichvu"
 Filename: "{app}\python\python.exe"; Parameters: """{app}\spos_win.py"" --data ""{commonappdata}\SuperPOS"" tuonglua-xoa"; Flags: runhidden waituntilterminated; RunOnceId: "tuonglua"
 
@@ -66,9 +95,10 @@ Type: filesandordirs; Name: "{app}"
 
 [Code]
 var
-  IpPage, ExtraPage, OwnerPage: TInputQueryWizardPage;
-  HasData, HadApp, Failed: Boolean;
+  IpPage, ExtraPage, OwnerPage, AgentPage: TInputQueryWizardPage;
+  HasData, HadApp, HasAgentEnv, Failed, AgentReady: Boolean;
   DetIp, SIp, SOwner, SPin, SExtra: String;   { cài im lặng: giá trị lấy từ tham số /IP /OWNER /PINFILE /EXTRA }
+  SServer, SAgentKey: String;                 { cài im lặng kiểu agent: /SERVER /AGENTKEYFILE }
 
 function DataDir: String;
 begin
@@ -80,19 +110,29 @@ begin
   Result := ExpandConstant('{param:' + Name + '|}');
 end;
 
-{ Chạy spos_win.py (bản trong AppDir), ghi đầu ra vào logs\cai-<Log>.log. Trả mã thoát. }
-function RunPy(AppDir, Args, LogName: String): Integer;
+{ Chạy spos_win.py / agent_win.py (bản trong AppDir), ghi đầu ra vào logs\cai-<Log>.log. Trả mã thoát. }
+function RunScript(AppDir, Script, Args, LogName: String): Integer;
 var
   Lf, Cmd: String;
   Code: Integer;
 begin
   ForceDirectories(DataDir + '\logs');
   Lf := DataDir + '\logs\cai-' + LogName + '.log';
-  Cmd := '/C ""' + AppDir + '\python\python.exe" "' + AppDir + '\spos_win.py" --data "' + DataDir + '" ' + Args + ' > "' + Lf + '" 2>&1"';
+  Cmd := '/C ""' + AppDir + '\python\python.exe" "' + AppDir + '\' + Script + '" --data "' + DataDir + '" ' + Args + ' > "' + Lf + '" 2>&1"';
   if not Exec(ExpandConstant('{cmd}'), Cmd, AppDir, SW_HIDE, ewWaitUntilTerminated, Code) then
     Code := -1;
-  Log(Format('spos_win.py %s → mã %d (nhật ký %s)', [Args, Code, Lf]));
+  Log(Format('%s %s → mã %d (nhật ký %s)', [Script, Args, Code, Lf]));
   Result := Code;
+end;
+
+function RunPy(AppDir, Args, LogName: String): Integer;
+begin
+  Result := RunScript(AppDir, 'spos_win.py', Args, LogName);
+end;
+
+function AgentDaDat: Boolean;
+begin
+  Result := AgentReady;
 end;
 
 function Tail(LogName: String): String;
@@ -173,6 +213,15 @@ begin
     Result := 'Không thấy ổ ' + ExtractFileDrive(X) + '. Bỏ trống nếu không có ổ khác.';
 end;
 
+function CheckAgent(Server, Key: String): String;
+begin
+  Result := '';
+  if (Server = '') or (Pos(' ', Server) > 0) or (Pos('"', Server) > 0) then
+    Result := 'Nhập địa chỉ máy chủ như trên trang "Đã cài xong" của máy chủ (VD 192.168.1.10 hoặc 192.168.1.10:8443).'
+  else if (Length(Key) < 20) or (Pos(' ', Key) > 0) or (Pos('"', Key) > 0) then
+    Result := 'Dán đủ khoá Print Agent (lấy ở máy chủ: menu Start › Quản lý Super POS › Tạo khoá Print Agent mới).';
+end;
+
 function CheckOwner(Name, Pin, Pin2: String): String;
 begin
   Result := '';
@@ -217,8 +266,24 @@ begin
   Result := True;
   HasData := FileExists(DataDir + '\config.env');
   HadApp := FileExists(ExpandConstant('{autopf}\SuperPOS\spos_win.py'));
-  { Cài im lặng trên máy mới: kiểm tham số NGAY (trang hỏi không hiện, nếu để trang kiểm thì bộ cài đứng mãi ở trang đó) }
-  if WizardSilent and not HasData then begin
+  HasAgentEnv := FileExists(DataDir + '\agent\agent.env');
+  { Cài im lặng: kiểm tham số NGAY (trang hỏi không hiện, nếu để trang kiểm thì bộ cài đứng mãi ở trang đó) }
+  E := '';
+  if WizardSilent and (Lowercase(Param('TYPE')) = 'agent') then begin
+    if HasData then E := 'máy này đang là máy chủ (có dữ liệu), không cài kiểu "Chỉ Print Agent" được'
+    else if not HasAgentEnv then begin
+      SServer := Trim(Param('SERVER'));
+      if (Param('AGENTKEYFILE') <> '') and LoadStringFromFile(Param('AGENTKEYFILE'), S) then SAgentKey := Trim(String(S));
+      E := CheckAgent(SServer, SAgentKey);
+    end;
+    if E <> '' then begin
+      ForceDirectories(DataDir + '\logs');
+      SaveStringToFile(DataDir + '\logs\cai-LOI.txt', 'Tham số cài im lặng: ' + E + #13#10, True);
+      Log('Tham số cài im lặng sai: ' + E);
+      Result := False;
+      exit;
+    end;
+  end else if WizardSilent and not HasData then begin
     SIp := Trim(Param('IP')); SOwner := Trim(Param('OWNER')); SExtra := Trim(Param('EXTRA')); SPin := '';
     if (Param('PINFILE') <> '') and LoadStringFromFile(Param('PINFILE'), S) then SPin := Trim(String(S));
     E := CheckOwner(SOwner, SPin, SPin);
@@ -247,7 +312,8 @@ begin
     SuppressibleMsgBox(Format('Máy này có %d GB RAM (nên có từ 4 GB, tốt nhất 8 GB). Vẫn cài được nhưng có thể chậm khi nhiều máy quầy cùng bán.', [Ram]),
       mbInformation, MB_OK, IDOK);
 
-  IpPage := CreateInputQueryPage(wpWelcome, 'Địa chỉ máy chủ',
+  { các trang đi SAU trang chọn kiểu cài (máy chủ / máy chủ + Print Agent / chỉ Print Agent) }
+  IpPage := CreateInputQueryPage(wpSelectComponents, 'Địa chỉ máy chủ',
     'Máy quầy và điện thoại mở phần mềm qua địa chỉ này.',
     'Bộ cài đã điền IP máy này đang dùng. Nên cắm dây mạng (LAN) vào modem và đặt IP này CỐ ĐỊNH trong modem ' +
     '(mục DHCP reservation / Static lease), để IP không tự đổi.');
@@ -266,16 +332,31 @@ begin
   OwnerPage.Add('Tên Chủ:', False);
   OwnerPage.Add('PIN 6 số:', True);
   OwnerPage.Add('Nhập lại PIN:', True);
+
+  AgentPage := CreateInputQueryPage(OwnerPage.ID, 'Print Agent: nối với máy chủ',
+    'Máy này in bill / tem cho cả tiệm. Phần mềm vẫn chạy trên máy chủ.',
+    'Địa chỉ: xem trang "Đã cài xong" trên máy chủ (menu Start › Super POS › Hướng dẫn sau khi cài). ' +
+    'Khoá: trên máy chủ mở menu Start › Quản lý Super POS › Tạo khoá Print Agent mới, chép cả dòng khoá. ' +
+    'Mỗi tiệm chỉ một Print Agent: tạo khoá mới thì Print Agent cũ ngừng in.');
+  AgentPage.Add('Địa chỉ máy chủ (VD 192.168.1.10 hoặc 192.168.1.10:8443):', False);
+  AgentPage.Add('Khoá Print Agent:', False);
+
   if WizardSilent then begin
     ExtraPage.Values[0] := SExtra;
     OwnerPage.Values[0] := SOwner; OwnerPage.Values[1] := SPin; OwnerPage.Values[2] := SPin;
+    AgentPage.Values[0] := SServer; AgentPage.Values[1] := SAgentKey;
   end;
 end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
 begin
   { đã có dữ liệu (cập nhật / cài lại sau khi gỡ giữ dữ liệu): giữ IP, Chủ, khoá cũ }
-  Result := HasData and ((PageID = IpPage.ID) or (PageID = ExtraPage.ID) or (PageID = OwnerPage.ID));
+  Result := False;
+  if (PageID = IpPage.ID) or (PageID = ExtraPage.ID) or (PageID = OwnerPage.ID) then
+    Result := HasData or not WizardIsComponentSelected('server')
+  else if PageID = AgentPage.ID then
+    { máy chủ + Agent: khoá tự tạo · cập nhật máy quầy đã đặt: giữ máy chủ + khoá cũ (đổi: Quản lý Super POS) }
+    Result := not WizardIsComponentSelected('agent') or WizardIsComponentSelected('server') or HasAgentEnv;
 end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;
@@ -285,7 +366,12 @@ begin
   Result := True;
   if WizardSilent then exit;   { im lặng: đã kiểm ở InitializeSetup. MsgBox bị tắt mà trả False thì bộ cài treo }
   E := '';
-  if CurPageID = IpPage.ID then begin
+  if (CurPageID = wpSelectComponents) and HasData and not WizardIsComponentSelected('server') then
+    E := 'Máy này đang là máy chủ Super POS (có dữ liệu bán hàng). Chọn "Máy chủ" hoặc "Máy chủ + Print Agent".'
+  else if CurPageID = AgentPage.ID then begin
+    AgentPage.Values[0] := Trim(AgentPage.Values[0]); AgentPage.Values[1] := Trim(AgentPage.Values[1]);
+    E := CheckAgent(AgentPage.Values[0], AgentPage.Values[1]);
+  end else if CurPageID = IpPage.ID then begin
     IpPage.Values[0] := Trim(IpPage.Values[0]);
     E := CheckIp(IpPage.Values[0]);
   end else if CurPageID = ExtraPage.ID then
@@ -302,11 +388,16 @@ end;
 
 function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoTypeInfo, MemoComponentsInfo, MemoGroupInfo, MemoTasksInfo: String): String;
 begin
-  if HasData then
-    Result := 'CẬP NHẬT Super POS (giữ nguyên dữ liệu, IP, tài khoản).' + NewLine +
+  if not WizardIsComponentSelected('server') then begin
+    Result := MemoTypeInfo + NewLine;
+    if HasAgentEnv then Result := Result + Space + 'Cập nhật Print Agent (giữ máy chủ + khoá đã đặt)'
+    else Result := Result + Space + 'Máy chủ: ' + AgentPage.Values[0] + NewLine + NewLine +
+      'Bộ cài sẽ: cho máy này tin chứng chỉ HTTPS của cửa hàng, bật Print Agent (tự chạy mỗi khi đăng nhập Windows).';
+  end else if HasData then
+    Result := MemoTypeInfo + NewLine + 'CẬP NHẬT Super POS (giữ nguyên dữ liệu, IP, tài khoản).' + NewLine +
       'Trước khi thay sẽ sao lưu dữ liệu hiện tại (truoc-capnhat-…), dừng phần mềm khoảng 1–2 phút.'
   else
-    Result := 'Cài mới Super POS' + NewLine + Space + 'Máy chủ: ' + IpPage.Values[0] + NewLine + Space + 'Chủ: ' + OwnerPage.Values[0] + NewLine +
+    Result := MemoTypeInfo + NewLine + 'Cài mới Super POS' + NewLine + Space + 'Máy chủ: ' + IpPage.Values[0] + NewLine + Space + 'Chủ: ' + OwnerPage.Values[0] + NewLine +
       Space + 'Sao lưu thêm: ' + Trim(ExtraPage.Values[0]) + NewLine + NewLine +
       'Bộ cài sẽ: mở tường lửa cho máy quầy, tắt chế độ ngủ của máy, cài 2 dịch vụ tự chạy khi bật máy.';
 end;
@@ -317,8 +408,11 @@ var
   App: String;
 begin
   Result := '';
+  App := ExpandConstant('{autopf}\SuperPOS');
+  { Agent đang chạy giữ pythonw.exe / Chromium: dừng trước khi thay file (bản cũ chưa có Agent thì bỏ qua) }
+  if HadApp and FileExists(App + '\agent_win.py') then
+    RunScript(App, 'agent_win.py', 'dung', 'agentdung');
   if HasData and HadApp then begin
-    App := ExpandConstant('{autopf}\SuperPOS');
     WizardForm.PreparingLabel.Caption := 'Đang sao lưu dữ liệu hiện tại…';
     if RunPy(App, 'saoluu --tag truoc-capnhat', 'saoluu') <> 0 then begin
       Result := 'Không sao lưu được dữ liệu hiện tại nên CHƯA cập nhật gì (phần mềm vẫn chạy bản cũ).' + #13#10 + Tail('saoluu');
@@ -337,11 +431,12 @@ end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 var
-  App, Ip, Owner, Pin, PinFile, Extra, Args: String;
+  App, Ip, Owner, Pin, PinFile, Extra, Args, KeyFile: String;
   Code: Integer;
 begin
   if CurStep <> ssPostInstall then exit;
   App := ExpandConstant('{app}');
+  if WizardIsComponentSelected('server') then begin
   if not HasData then begin
     { cài im lặng: InitializeWizard đã điền tham số vào các trang }
     Ip := Trim(IpPage.Values[0]); Owner := Trim(OwnerPage.Values[0]); Pin := OwnerPage.Values[1]; Extra := Trim(ExtraPage.Values[0]);
@@ -381,6 +476,33 @@ begin
     exit;
   end;
   RunPy(App, 'xong', 'xong');
+  end;
+
+  { Print Agent: trên máy chủ thì khoá tự tạo (đã có thì giữ); máy quầy thì nối máy chủ bằng địa chỉ + khoá đã nhập }
+  if WizardIsComponentSelected('agent') then begin
+    Step('Đang cài Print Agent…');
+    if WizardIsComponentSelected('server') then
+      Code := RunScript(App, 'agent_win.py', 'cai --tu-may-chu', 'agent')
+    else if HasAgentEnv then
+      Code := 0
+    else begin
+      KeyFile := ExpandConstant('{tmp}\khoa-agent.txt');  { agent_win.py đọc xong xoá: khoá không nằm trên dòng lệnh }
+      SaveStringToFile(KeyFile, AgentPage.Values[1], False);
+      Code := RunScript(App, 'agent_win.py', 'cai --server "' + AgentPage.Values[0] + '" --key-file "' + KeyFile + '"', 'agent');
+      DeleteFile(KeyFile);
+    end;
+    if Code = 0 then AgentReady := True
+    else Fail('Cài Print Agent bị lỗi (phần còn lại đã cài xong). Sửa xong thì vào menu Start › Quản lý Super POS › Print Agent trên máy này.', 'agent');
+  end;
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if (CurPageID = wpFinished) and AgentReady and not WizardIsComponentSelected('server') then
+    WizardForm.FinishedLabel.Caption := 'Print Agent đã chạy trên máy này và tự chạy mỗi khi đăng nhập Windows.' + #13#10#13#10 +
+      'Kiểm: trên máy bất kỳ vào Hệ thống › Mẫu in › Máy in: thấy "Print Agent đang chạy trên máy chính ' + GetComputerNameString + '", ' +
+      'chọn máy in cho từng loại (Bill K80 / Chứng từ / Tem) rồi bấm In thử.' + #13#10#13#10 +
+      'Máy này cũng đã tin chứng chỉ HTTPS của cửa hàng: mở Super POS bằng lối tắt trong menu Start.';
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
@@ -389,6 +511,10 @@ var
 begin
   if CurUninstallStep <> usPostUninstall then exit;
   if not DirExists(DataDir) then exit;
+  if not FileExists(DataDir + '\config.env') and not DirExists(DataDir + '\db') then begin
+    DelTree(DataDir, True, True, True);  { máy chỉ cài Print Agent: không có dữ liệu bán hàng, chỉ cài đặt Agent + nhật ký }
+    exit;
+  end;
   if UninstallSilent then
     Del := Pos('/XOADULIEU', Uppercase(GetCmdTail)) > 0
   else

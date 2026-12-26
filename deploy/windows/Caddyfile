@@ -15,6 +15,14 @@
 	handle /api/* {
 		reverse_proxy {$SPOS_API:127.0.0.1:8000}
 	}
+	# đợt 3b: bộ cài "Chỉ cài Print Agent" trên máy quầy tải chứng chỉ gốc qua HTTPS (cổng HTTP có thể đã đổi), rồi kiểm lại bằng chính nó
+	handle /chung-chi-tiem.crt {
+		root * "{$SPOS_CA}"
+		rewrite * /root.crt
+		header Content-Type application/x-x509-ca-cert
+		header Content-Disposition "attachment; filename=chung-chi-tiem.crt"
+		file_server
+	}
 	handle {
 		root * "{$SPOS_WEB}"
 		try_files {path} /index.html

@@ -3,6 +3,11 @@
 Chương trình nhỏ chạy trên **máy chính** (máy cắm máy in bill ZY307 và máy in tem). Mọi máy trong tiệm bấm **In**, máy chủ xếp lệnh, Agent lấy lệnh và in ra máy in.
 Agent tự hỏi máy chủ khoảng mỗi giây, nên **không cần mở cổng** trên máy chính.
 
+> **Tiệm dùng bộ cài Windows (`SuperPOS-Setup-….exe`, WIN-1):** không cần làm các bước dưới đây.
+> - Chạy bộ cài, chọn **"Máy chủ + Print Agent"** (máy chủ cắm máy in) hoặc **"Chỉ Print Agent"** (máy quầy cắm máy in: dán địa chỉ máy chủ + khoá).
+> - Bộ cài kèm sẵn Python + Chromium, tự chạy Agent mỗi khi đăng nhập Windows. Cài đặt + nhật ký ở `C:\ProgramData\SuperPOS\agent\`.
+> - Đổi máy chủ / khoá: menu Start › Quản lý Super POS › Print Agent trên máy này.
+
 ## Cài một lần
 1. Cài **Python 3.12** từ python.org. Khi cài, tích **Add python.exe to PATH**.
 2. Chép thư mục `agent` này vào máy chính, ví dụ `C:\SuperPOS\agent`.

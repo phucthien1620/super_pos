@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 
+import agent_win as A
 import spos_win as W
 
 MENU = [
@@ -14,7 +15,8 @@ MENU = [
     ('Mở thư mục sao lưu', 'mothumuc'),
     ('Khôi phục từ một bản sao lưu', 'khoiphuc'),
     ('Đổi IP máy chủ', 'doiip'),
-    ('Tạo khoá Print Agent mới', 'agentkey'),
+    ('Tạo khoá Print Agent mới (cho máy quầy cắm máy in)', 'agentkey'),
+    ('Print Agent trên máy này: trạng thái / đặt lại máy chủ + khoá', 'agent'),
     ('Cài sao lưu Google Drive', 'drive'),
     ('Thêm người dùng Chủ (khi quên PIN Chủ)', 'themchu'),
     ('Gom nhật ký lỗi gửi hỗ trợ', 'nhatky'),
@@ -62,6 +64,12 @@ def do(d, k):
         ip0 = W.lan_ip()
         ip = input(f'IP mới của máy chủ [{ip0}]: ').strip() or ip0
         W.doi_ip(d, ip)
+    elif k == 'agent':
+        agent(d)
+    elif k == 'agentkey' and (d.root / 'agent' / 'agent.env').exists() and \
+            input('Máy này đang chạy Print Agent: tạo khoá mới thì Agent trên máy này NGỪNG IN (mỗi tiệm một Agent).\n'
+                  'Chỉ làm khi chuyển máy in sang máy quầy khác. Gõ CO để tiếp: ').strip().upper() != 'CO':
+        print('(đã huỷ)')
     elif k in ('agentkey', 'themchu'):
         started = W.db_on(d)  # dịch vụ đang chạy thì CSDL đã bật sẵn
         try:
@@ -79,6 +87,28 @@ def do(d, k):
         W.drive_cai(d)
     elif k == 'nhatky':
         W.gom_nhat_ky(d)
+
+
+def agent(d):
+    a = A.Dir(d.root)
+    A.trangthai(a)
+    if not A.AGENT.exists():
+        print('Bản cài này chưa có Print Agent: chạy lại bộ cài, chọn kiểu "Máy chủ + Print Agent" hoặc "Chỉ Print Agent".')
+        return
+    if input('\nĐặt lại máy chủ + khoá cho Print Agent trên máy này? Gõ CO để tiếp (Enter = thôi): ').strip().upper() != 'CO':
+        return
+    if d.cfg.exists():  # máy chủ: Agent nối chính máy này, cấp khoá mới
+        sys.argv = ['agent_win', '--data', str(d.root), 'cai', '--tu-may-chu', '--moi']
+    else:
+        old = A.read_env(a.env).get('SPOS_SERVER', '')
+        srv = input(f'Địa chỉ máy chủ [{old}]: ').strip() or old
+        key = input('Khoá Print Agent (máy chủ › Quản lý Super POS › Tạo khoá Print Agent mới): ').strip()
+        a.make()
+        kf = a.p / 'khoa-tam.txt'
+        kf.write_text(key, encoding='utf-8')
+        sys.argv = ['agent_win', '--data', str(d.root), 'cai', '--server', srv, '--key-file', str(kf)]
+    A.main()
+    A.bat(a)
 
 
 def main():
